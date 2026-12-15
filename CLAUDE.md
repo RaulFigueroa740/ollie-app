@@ -56,6 +56,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   step count; `checkIn` / `sayAside`) and the task keeps going. "Also …", "after that …", "when you're done …"
   (`isFollowUp`) are queued and sent when the task finishes (`sendQueued`, prefixed "[You said you'd do this next…]").
   Anything else still replaces the task (with the cut-in note above). Stop clears the queue.
+- **Owner vs. other Macs:** `AgentBridge.ownerPersona` and `Memory.ownerSeed` are written for Raul (his name, school portal +
+  grades, Vega, Atlas, family chat names, his Chrome profile). On any other account (`isOwner` = `NSUserName()` is
+  `yourname`), `forOthers` swaps those for neutral text using the Mac account's own name, drops the portal/Vega lines, and
+  `Memory.othersSeed` is a blank-slate memory. Check with `Ollie --persona-others`. Keep new personal details in the owner-only parts.
+  The install package for family is built from `dist/` (see `dist/README-build.md`).
 - **Persona rules** (`AgentBridge.persona`): WHO YOU ARE (personality, small talk, mood matching), STAY ON TRACK
   (do every part, finish long jobs, verify, "it" = the latest task, how to treat cut-in/queued notes), REPORTS
   (messages via `Resources/messages.py`, Gmail in Chrome, grades from the school portal's Progress page; details on a

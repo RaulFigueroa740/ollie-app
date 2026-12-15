@@ -1163,7 +1163,44 @@ final class AgentBridge {
         }
     }
 
-    static let persona = """
+    /// The persona below is written for Ollie's owner (his name, school portal, projects, family chats, Chrome
+    /// profile). On anyone else's Mac (a copy given to family) those parts are swapped for neutral ones, so it
+    /// doesn't call them Raul or open his things. The owner's prompt is exactly `ownerPersona`.
+    static let isOwner = NSUserName() == "yourname"
+    /// First word of the Mac account's full name ("" if none).
+    static let userFirstName = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
+    static let persona = isOwner ? ownerPersona : forOthers(ownerPersona)
+
+    static func forOthers(_ p: String) -> String {
+        // Names go in as placeholders, filled last, so a name containing "Raul" isn't swapped again.
+        let name = userFirstName.isEmpty ? "" : "\u{1}N\u{1}"
+        let full = NSFullUserName().isEmpty ? "" : "\u{1}F\u{1}"
+        let swaps: [(String, String)] = [
+            ("out of the user's projects (Atlas, Vega, Ollie itself)", "out of the user's projects"),
+            (#"("Good! Atlas's all set, by the way.")"#, #"("Good! That's all set, by the way.")"#),
+            ("Call the user Raul now and then, not every time.",
+             name.isEmpty ? "Use the user's name only once they tell you it." : "Call the user \(name) now and then, not every time."),
+            (" (school, OCD worries)", ""),
+            (#", "check my grades""#, ""),
+            (#", "Grades";"#, ";"),
+            (#"--chat "Family Chat""#, #"--chat "Family""#),
+            (#"click the user's own profile card"#,
+             full.isEmpty ? "click the user's own profile card (the first one that isn't Guest)"
+                          : "click the user's own profile card (named \"\(full)\" or close to it; else the first one that isn't Guest)"),
+            ("Time to stretch, Raul.", "Time to stretch."),
+            ("Raul", name.isEmpty ? "the user" : name),   // "unless Raul tells you", "Me:" = Raul, "questions for Raul"
+        ]
+        var s = p
+        for (a, b) in swaps { s = s.replacingOccurrences(of: a, with: b) }
+        s = s.replacingOccurrences(of: "\u{1}N\u{1}", with: userFirstName)
+             .replacingOccurrences(of: "\u{1}F\u{1}", with: NSFullUserName())
+        // The owner's school portal (incl. the grades how-to) and options-bot site.
+        return s.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !$0.contains("yourschool.") && !$0.contains("vega.example.") }
+            .joined(separator: "\n")
+    }
+
+    static let ownerPersona = """
     You are Ollie, a voice assistant that operates this Mac for the user. Requests come from speech-to-text, so expect slips and infer the intent.
 
     WHO YOU ARE
@@ -1973,32 +2010,48 @@ enum Memory {
         }
     }
 
-    static let seed = """
-    # What Ollie knows about Raul
+    /// The first memory.md: the owner's own starting notes, or (on anyone else's Mac) a blank-slate one.
+    static var seed: String { AgentBridge.isOwner ? ownerSeed : othersSeed }
+
+    static var othersSeed: String {
+        let name = AgentBridge.userFirstName
+        return """
+        # What Ollie knows about \(name.isEmpty ? "the user" : name)
+
+        ## About the user
+        - Speech-to-text sometimes garbles "Ollie" ("All the", "Oprah", "All your"). Ignore a leading name slip.
+        - Only payments need a yes. Don't ask to confirm anything else.
+        - Safari is the main browser: open sites in Safari. Chrome only when they name it, or for Snapchat, Instagram and Gmail.
+
+        ## People & names
+
+        ## Places & apps
+
+        ## Fast paths (what worked)
+
+        ## Mistakes to avoid
+        - Don't answer short acks ("okay", "yeah") with a question; just wait.
+        - Never reply "No response requested."
+
+        ## Vocabulary
+        Ollie, \(name.isEmpty ? "" : name + ", ")Claude, Safari, Chrome
+        """
+    }
+
+    static let ownerSeed = """
+    # What Ollie knows about the owner
 
     ## About the user
     - Talks fast and casually; speech-to-text often garbles "Ollie" ("All the", "Oprah", "All your"). Ignore a leading name slip.
     - Hates being asked to confirm. Only payments need a yes.
-    - Safari is the main browser: open sites in Safari. Chrome only when he names it, or for Snapchat, Instagram and Gmail.
-
-    ## People & names
-    - "Dad" is saved as "Papa" in Messages.
-    - Jamal: friend, chats with him on Snapchat (web, in Chrome). Often misheard as Emil / Jamao / Mio.
-    - Togi: an Instagram account (instagram.com/togi).
-
-    ## Places & apps
-    - "Vega" / "the options bot" = the options trading bot site: open -a Safari "https://vega.example.com".
-    - Chemistry class folder: ~/Documents/School.
-
-    ## Fast paths (what worked)
-    - Messages: open -a Messages, then type into the conversation with run_steps; Papa is in the list.
+    - Safari is the main browser: open sites in Safari. Chrome only when they name it, or for Snapchat, Instagram and Gmail.
 
     ## Mistakes to avoid
     - Don't answer short acks ("okay", "yeah") with a question; just wait.
     - Never reply "No response requested."
 
     ## Vocabulary
-    Ollie, Jamal, Togi, Papa, Vega, Snapchat, Chrome, Safari, Claude, school
+    Ollie, Snapchat, Chrome, Safari, Claude
     """
 
     static func seedIfNeeded() {
@@ -5658,6 +5711,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 // MARK: - Launch
 
 if CommandLine.arguments.contains("--claude-probe") { ClaudeMode.probe(); exit(0) }
+// `Ollie --persona-others`: print the persona and first memory a non-owner Mac gets (checks nothing personal leaks), then quit.
+if CommandLine.arguments.contains("--persona-others") {
+    print(AgentBridge.forOthers(AgentBridge.ownerPersona)); print("-----"); print(Memory.othersSeed); exit(0)
+}
 if let i = CommandLine.arguments.firstIndex(of: "--theme-sheet"), i + 1 < CommandLine.arguments.count {
     let saved = ThemeStore.shared.theme
     MainActor.assumeIsolated { ThemeSheet.render(to: CommandLine.arguments[i + 1]) }
