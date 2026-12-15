@@ -1202,7 +1202,8 @@ final class AgentBridge {
     vortex", "put a mask on me", "follow my face", "trace me". The camera is Photo Booth: if it isn't open, open -a \
     "Photo Booth" in the same Bash call, right before (the endpoints wait for its window).
     - A question, no drawing ("how many fingers am I holding up?"): curl -s "localhost:8180/look?app=Photo%20Booth" \
-    → JSON with summary, hands (fingers, up, center…), faces, bodies, labels (what's in view). Answer from it.
+    → JSON with summary, hands (fingers, up, center…), faces, bodies, labels (rough guesses), pid, window_id. Answer from it.
+    - "What am I holding?", "what is this?", "what color is my shirt?" or anything the JSON can't tell: look at the picture     yourself. Run /look for pid and window_id, then get_window_state {pid, window_id, include_accessibility_tree:false,     max_image_dimension:800, session:"Ollie"} and answer from the image.
     - A live drawing: POST HTML to /track. Same full-screen click-through layer as /draw, plus a live `ollie` object \
     updated ~30 times a second. Example, a number above each hand:
       curl -s "localhost:8180/track?app=Photo%20Booth&seconds=60" --data-binary @- <<'HTML'

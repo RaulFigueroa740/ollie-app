@@ -102,7 +102,8 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   `window.ollie` (`__ollieTrack(json)`; runtime `ScreenShow.trackRuntime`, with `ollie.onFrame`, `ollie.canvas()`, `ollie.clear`,
   `ollie.path`). `POST /track?app=Photo%20Booth&seconds=60` with an HTML body starts it (default 60 s, 0 = until cleared); `/draw`,
   `/clear` or the drawing timing out stops it. `GET /look?app=…` is a one-off screenshot + Vision (adds `summary` and
-  `labels`) for questions like "how many fingers". Left/right on faces are as seen on screen (Photo Booth mirrors).
+  `labels`, `pid`, `window_id`) for questions like "how many fingers"; for "what am I holding" the persona has the agent
+  view the window's image itself with cua-driver `get_window_state` (`include_accessibility_tree:false`). Tracking runs ~25–30 fps. Left/right on faces are as seen on screen (Photo Booth mirrors).
   Needs **Screen Recording** for Ollie; without it both endpoints return an error and macOS is asked.
 - **To-do list:** lives in the Apple Notes note named "To do" (a bulleted list). The persona reads it with
   `osascript -l JavaScript` and, for "what do I have today", shows it as a card titled "Today". Adding a task inserts a

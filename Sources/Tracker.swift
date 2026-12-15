@@ -21,6 +21,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
     /// What to watch: one window (by id) or a whole display. `frame` is in global top-left coordinates.
     struct Target {
         var name: String
+        var pid: Int32 = 0
         var windowID: CGWindowID
         var frame: CGRect
         var filter: SCContentFilter
@@ -40,6 +41,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
     private var bodies: [Tracked] = []
     private var frames = 0, fpsStart = Date(), fps = 0.0
     private var latestJSON = "{}"
+    private var lastLog = Date.distantPast
 
     private let capQ = DispatchQueue(label: "ollie.track.capture", qos: .userInteractive)
     private let visQ = DispatchQueue(label: "ollie.track.vision", qos: .userInteractive)
@@ -133,7 +135,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
                 if let front, front.processIdentifier != me { frontApp = norm(front.localizedName ?? "") }
             }
             let infos = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
-            var pick: (CGWindowID, CGRect, String)?
+            var pick: (CGWindowID, CGRect, String, Int32)?
             for w in infos {
                 guard (w[kCGWindowLayer as String] as? Int) == 0,
                       let pid = w[kCGWindowOwnerPID as String] as? Int32, pid != me,
@@ -144,14 +146,14 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
                 guard r.width > 150, r.height > 120 else { continue }
                 let o = norm(owner)
                 if frontApp.isEmpty || o == frontApp || o.contains(frontApp) || (frontApp.count >= 4 && frontApp.contains(o)) {
-                    pick = (id, r, owner); break
+                    pick = (id, r, owner, pid); break
                 }
             }
-            if let (id, r, owner) = pick {
+            if let (id, r, owner, pid) = pick {
                 let c = try content()
                 if let w = c.windows.first(where: { $0.windowID == id }) {
                     guard let s = screen(for: r) else { throw TrackError("no screen for that window") }
-                    return Target(name: owner, windowID: id, frame: r, filter: SCContentFilter(desktopIndependentWindow: w), screen: s)
+                    return Target(name: owner, pid: pid, windowID: id, frame: r, filter: SCContentFilter(desktopIndependentWindow: w), screen: s)
                 }
             }
             if Date() > deadline {
@@ -274,7 +276,11 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
         let el = Date().timeIntervalSince(fpsStart)
         if el > 1 { fps = Double(frames) / el; frames = 0; fpsStart = Date() }
         var d = dict
-        d["fps"] = (fps * 10).rounded() / 10
+        d["fps"] = Int(fps.rounded())
+        if Date().timeIntervalSince(lastLog) > 5 {
+            lastLog = Date()
+            olog("tracker: \(Int(fps.rounded())) fps, \(hands.count) hands, \(faces.count) faces, \(bodies.count) bodies")
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: d),
               let json = String(data: data, encoding: .utf8) else { return }
         latestJSON = json
@@ -304,6 +310,13 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
             d = analyze(VNImageRequestHandler(cgImage: img, orientation: .up, options: [:]), frame: t.frame, origin: o, smooth: false, classify: true)
         }
         d["app"] = t.name
+        if t.windowID != 0 { d["pid"] = Int(t.pid); d["window_id"] = Int(t.windowID) }
+        // Keep it short for the agent: no point lists.
+        let keepHand: Set = ["fingers", "up", "center", "top", "box"]
+        let keepFace: Set = ["center", "box", "size", "angle", "eyes", "mouth"]
+        d["hands"] = ((d["hands"] as? [[String: Any]]) ?? []).map { $0.filter { keepHand.contains($0.key) } }
+        d["faces"] = ((d["faces"] as? [[String: Any]]) ?? []).map { $0.filter { keepFace.contains($0.key) } }
+        d["bodies"] = ((d["bodies"] as? [[String: Any]]) ?? []).map { $0.filter { $0.key == "center" } }
         let hs = (d["hands"] as? [[String: Any]]) ?? []
         let fs = (d["faces"] as? [[String: Any]]) ?? []
         let bs = (d["bodies"] as? [[String: Any]]) ?? []
@@ -366,6 +379,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
         var newFaces: [Tracked] = []
         for f in faceReq.results ?? [] where f.confidence > 0.5 {
             let bb = f.boundingBox
+            if bb.width * frame.width < max(40, frame.width * 0.06) { continue }
             func region(_ r: VNFaceLandmarkRegion2D?) -> [CGPoint] {
                 guard let r else { return [] }
                 return r.normalizedPoints.map { map(CGPoint(x: bb.minX + $0.x * bb.width, y: bb.minY + $0.y * bb.height)) }
@@ -513,7 +527,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
             "box": ["x": Self.r1(tl.x), "y": Self.r1(tl.y), "w": Self.r1(w), "h": Self.r1(h)],
             "center": Self.pt(f.center),
             "size": Self.r1(w),
-            "angle": (angle * 1000).rounded() / 1000,
+            "angle": NSDecimalNumber(string: String(format: "%.3f", angle)),
         ]
         var eyes: [String: Any] = [:]
         if let le { eyes["left"] = Self.pt(le) }
@@ -535,6 +549,6 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
         guard !ps.isEmpty else { return .zero }
         return CGPoint(x: ps.map(\.x).reduce(0, +) / CGFloat(ps.count), y: ps.map(\.y).reduce(0, +) / CGFloat(ps.count))
     }
-    static func r1(_ v: CGFloat) -> Double { (Double(v) * 10).rounded() / 10 }
-    static func pt(_ p: CGPoint) -> [String: Double] { ["x": r1(p.x), "y": r1(p.y)] }
+    static func r1(_ v: CGFloat) -> Int { Int(v.rounded()) }
+    static func pt(_ p: CGPoint) -> [String: Int] { ["x": r1(p.x), "y": r1(p.y)] }
 }
