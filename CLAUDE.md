@@ -243,5 +243,5 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   `NotchReveal` grows a mask from the notch's own size to the strip and shrinks it back on hide. The old chat window
   (`FullView`, `CompactView`, `IrisReveal`) is unused. Macs without a notch get a 24 pt top-center island.
   Hovering the strip drops it open (`Ollie.notchOpen`, panel grows by `NotchView.extra`): Sound on/off, Speed (cycles Turbo/Fast/Smart),
-  New chat, Hide, and a type box. It closes 0.5 s after the mouse leaves, unless you're typing.
+  New chat, Hide, and a type box. It closes 0.5 s after the mouse leaves unless a message is half-typed (`AppDelegate.watchMouseLeave` polls the mouse, since SwiftUI's hover-exit stops arriving once the type box has focus).
   `OrbAnchor.full` is the orb's spot in the strip (cursor and shockwave start there).

@@ -2739,8 +2739,12 @@ struct NotchView: View {
     func hover(_ inside: Bool) {
         closeWork?.cancel()
         if inside { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { o.notchOpen = true }; return }
+        // Close once the mouse leaves, unless there's a half-typed message. Focus alone doesn't keep it open:
+        // the type box keeps focus after sending, which used to leave the panel stuck open.
         let w = DispatchWorkItem {
-            if o.draft.trimmed.isEmpty && !typing { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { o.notchOpen = false } }
+            guard o.draft.trimmed.isEmpty else { return }
+            typing = false
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { o.notchOpen = false }
         }
         closeWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
@@ -4404,6 +4408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                 let f = self.panel.frame
                 self.panel.setFrame(NSRect(x: f.minX, y: f.maxY - h, width: f.width, height: h), display: true)
             }
+            self.watchMouseLeave(open)
             if open { resize(NotchView.size.height + NotchView.extra) }  // grow the window first, then the shape springs open
             else {  // let the shape finish closing, then shrink the window
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if !Ollie.shared.notchOpen { resize(NotchView.size.height) } }
@@ -4558,6 +4563,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     /// Rebuilt every time it opens so checkmarks and the Fn status are current.
+    /// While the notch panel is open, close it 0.5 s after the mouse leaves (unless something's typed).
+    /// SwiftUI's hover-exit isn't enough: once the type box has focus it stops arriving.
+    private var leaveTimer: Timer?
+    private var outsideSince: Date?
+    func watchMouseLeave(_ open: Bool) {
+        leaveTimer?.invalidate()
+        leaveTimer = nil
+        outsideSince = nil
+        guard open else { return }
+        leaveTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let o = Ollie.shared
+            guard o.notchOpen else { return }
+            let inside = NSMouseInRect(NSEvent.mouseLocation, self.panel.frame.insetBy(dx: -2, dy: -2), false)
+            if inside || !o.draft.trimmed.isEmpty { self.outsideSince = nil; return }
+            guard let since = self.outsideSince else { self.outsideSince = Date(); return }
+            guard Date().timeIntervalSince(since) >= 0.5 else { return }
+            self.panel.makeFirstResponder(nil)   // drop the type box's focus
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { o.notchOpen = false }
+        }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let o = Ollie.shared
