@@ -1894,6 +1894,7 @@ final class Ollie: ObservableObject {
     private static let acks: Set<String> = ["okay", "ok", "k", "yeah", "yep", "alright", "all right", "cool", "got it",
                                             "okay okay", "okay okay okay", "nice", "bet", "word", "thanks", "thank you"]
     private static let eyesOnPhrases: Set<String> = ["eyes on", "open your eyes", "watch my hand", "watch my hands", "gesture mode", "start gestures"]
+    private static let eyesCalibratePhrases: Set<String> = ["calibrate eyes", "calibrate my hand", "learn my hand", "teach gestures", "train gestures", "recalibrate"]
     private static let eyesOffPhrases: Set<String> = ["eyes off", "close your eyes", "stop watching", "stop gestures", "gestures off"]
     /// Ollie's last finished reply (did it end with a question?).
     private var lastAnswer = ""
@@ -1906,6 +1907,7 @@ final class Ollie: ObservableObject {
             if self.eyesHint != hint { self.eyesHint = hint }
         }
         Eyes.shared.onGesture = { [weak self] text, icon in self?.note(text, icon: icon) }
+        Eyes.shared.onSay = { [weak self] text in self?.announce(text) }
         io.onPartial = { [weak self] t in
             guard let self else { return }
             if t.isEmpty { self.partial = ""; self.hearing = false; return }
@@ -2005,6 +2007,7 @@ final class Ollie: ObservableObject {
         if ClaudeMode.shared.handle(text) { return }   // "Claude mode", and everything said while in it
         if Self.eyesOnPhrases.contains(norm) { setEyes(true); return }
         if Self.eyesOffPhrases.contains(norm) { setEyes(false); return }
+        if Self.eyesCalibratePhrases.contains(norm) { Eyes.shared.calibrate(); return }
         if Self.stopPhrases.contains(norm) || (words.count <= 3 && words.first == "stop") {
             stop()
             return
@@ -2060,7 +2063,7 @@ final class Ollie: ObservableObject {
         guard on != Eyes.shared.isOn else { return }
         if on {
             Eyes.shared.start()
-            announce("Eyes on.", chat: "Eyes on: fist→spread opens Chrome, swipe switches tabs, squeeze closes all")
+            announce("Eyes on.", chat: "Eyes on: 👍 Chrome · ✊ close all · ✋ swipe windows · ☝️ point, 🤏 click · flick ☝️ up/down")
         } else {
             Eyes.shared.stop()
             announce("Eyes off.")
@@ -4272,8 +4275,10 @@ final class ScreenServer {
         case "/eyes":
             // ?on=1 / ?on=0 turns Ollie's eyes (camera hand gestures) on or off; no query = status.
             let on = Self.query(path)["on"]
+            let cal = Self.query(path)["calibrate"] != nil
             let now: Bool = DispatchQueue.main.sync {
-                if let on { Ollie.shared.setEyes(on == "1" || on == "true") }
+                if cal { Eyes.shared.calibrate() }
+                else if let on { Ollie.shared.setEyes(on == "1" || on == "true") }
                 return Eyes.shared.isOn
             }
             text = now ? "eyes on: thumbs up opens Chrome, fist closes everything, swipe switches windows, point + pinch clicks, flick up/down scrolls" : "eyes off"
