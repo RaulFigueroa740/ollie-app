@@ -1851,6 +1851,8 @@ final class Ollie: ObservableObject {
     @Published var listening = false  // mic is live
     @Published var fnReady = true     // Fn key watcher has permission
     @Published var holding = false    // Fn is held (or the orb was tapped): capturing your voice
+    @Published var eyesOn = false     // Eyes: watching the camera for hand gestures
+    @Published var eyesHint = ""      // what the eyes see right now ("✋ Open hand", "Opening Chrome")
     @Published var notchOpen = false { didSet { onNotchOpen?(notchOpen) } }
     var onNotchOpen: ((Bool) -> Void)?
     @Published var compact = false { didSet { onCompactChange?(compact) } }
@@ -1891,11 +1893,19 @@ final class Ollie: ObservableObject {
     /// Bare acknowledgements: only worth sending when Ollie just asked something.
     private static let acks: Set<String> = ["okay", "ok", "k", "yeah", "yep", "alright", "all right", "cool", "got it",
                                             "okay okay", "okay okay okay", "nice", "bet", "word", "thanks", "thank you"]
+    private static let eyesOnPhrases: Set<String> = ["eyes on", "open your eyes", "watch my hand", "watch my hands", "gesture mode", "start gestures"]
+    private static let eyesOffPhrases: Set<String> = ["eyes off", "close your eyes", "stop watching", "stop gestures", "gestures off"]
     /// Ollie's last finished reply (did it end with a question?).
     private var lastAnswer = ""
 
     init() {
         speed = agent.speed
+        Eyes.shared.onStatus = { [weak self] on, hint in
+            guard let self else { return }
+            if self.eyesOn != on { self.eyesOn = on }
+            if self.eyesHint != hint { self.eyesHint = hint }
+        }
+        Eyes.shared.onGesture = { [weak self] text, icon in self?.note(text, icon: icon) }
         io.onPartial = { [weak self] t in
             guard let self else { return }
             if t.isEmpty { self.partial = ""; self.hearing = false; return }
@@ -1993,6 +2003,8 @@ final class Ollie: ObservableObject {
         let words = norm.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'")).inverted).filter { !$0.isEmpty }
         if words.isEmpty || words.allSatisfy({ Self.filler.contains($0) }) { return }
         if ClaudeMode.shared.handle(text) { return }   // "Claude mode", and everything said while in it
+        if Self.eyesOnPhrases.contains(norm) { setEyes(true); return }
+        if Self.eyesOffPhrases.contains(norm) { setEyes(false); return }
         if Self.stopPhrases.contains(norm) || (words.count <= 3 && words.first == "stop") {
             stop()
             return
@@ -2039,6 +2051,27 @@ final class Ollie: ObservableObject {
         hearing = false
         partial = ""
         state = .idle
+    }
+
+    /// Eyes on/off (triple-tap Fn, "eyes on", menu). Says so out loud.
+    func toggleEyes() { setEyes(!Eyes.shared.isOn) }
+
+    func setEyes(_ on: Bool) {
+        guard on != Eyes.shared.isOn else { return }
+        if on {
+            Eyes.shared.start()
+            announce("Eyes on.", chat: "Eyes on: fist→spread opens Chrome, swipe switches tabs, squeeze closes all")
+        } else {
+            Eyes.shared.stop()
+            announce("Eyes off.")
+        }
+    }
+
+    /// A triple tap's half-heard capture: throw it away so nothing is sent.
+    func dropCapture() {
+        io.cancelCapture()
+        hearing = false
+        partial = ""
     }
 
     func newChat() {
@@ -2758,6 +2791,7 @@ struct NotchView: View {
         case .thinking: return "Thinking…"
         case .working: return o.lastAction ?? "Working…"
         case .speaking, .idle, .error:
+            if o.eyesOn, !o.eyesHint.isEmpty, o.display != .speaking { return "👁 " + o.eyesHint }
             if let r = o.items.last(where: { $0.kind == .ollie || $0.kind == .system }), !r.text.isEmpty { return r.text }
             return o.fnReady ? "Hold \(k) and talk" : "Turn on Accessibility for Ollie"
         }
@@ -4235,12 +4269,20 @@ final class ScreenServer {
                 status = "400 Bad Request"
                 text = "error: \(error.localizedDescription)"
             }
+        case "/eyes":
+            // ?on=1 / ?on=0 turns Ollie's eyes (camera hand gestures) on or off; no query = status.
+            let on = Self.query(path)["on"]
+            let now: Bool = DispatchQueue.main.sync {
+                if let on { Ollie.shared.setEyes(on == "1" || on == "true") }
+                return Eyes.shared.isOn
+            }
+            text = now ? "eyes on: fist→spread opens Chrome, swipe switches tabs, squeeze closes everything" : "eyes off"
         case "/clear":
             DispatchQueue.main.async { ScreenShow.shared.clear() }
             text = "cleared"
         default:
             status = "404 Not Found"
-            text = "use POST /show, /draw, /track, /clear or GET /look"
+            text = "use POST /show, /draw, /track, /clear, GET /look or /eyes"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
@@ -4390,11 +4432,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
     }
 
+    private var tapTimes: [Date] = []
+
     func fnUp(_ held: TimeInterval) {
         let o = Ollie.shared
         let interrupted = o.interruptedOnDown
         o.pttEnd()
-        guard held < 0.3 else { return }  // a hold: the command is on its way
+        guard held < 0.3 else { tapTimes = []; return }  // a hold: the command is on its way
+        // Triple tap: Ollie's eyes (hand gestures) on or off.
+        let now = Date()
+        tapTimes = tapTimes.filter { now.timeIntervalSince($0) < 1.2 } + [now]
+        if tapTimes.count >= 3 {
+            tapTimes = []
+            olog("fn triple tap: eyes \(Eyes.shared.isOn ? "off" : "on")")
+            o.dropCapture()
+            revealWork?.cancel()
+            if !isShown { showAnimated() }
+            o.toggleEyes()
+            return
+        }
         guard !o.continuedOnDown else { olog("fn tap continued the previous hold: sending it"); return }
         olog("fn tap")
         if !shownBeforeFn {
@@ -4497,6 +4553,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item(ClaudeMode.shared.active ? "Exit Claude Mode" : "Claude Mode  (say “Claude mode”)", #selector(toggleClaudeMode), on: ClaudeMode.shared.active)
         item(Learner.shared.running ? "Learning…" : "Learn From Recent Tasks", Learner.shared.running ? nil : #selector(learnNow))
         item("Open Ollie's Memory", #selector(openMemory))
+        item("Eyes: Hand Gestures  (triple-tap \(k))", #selector(toggleEyes), on: Eyes.shared.isOn)
         let w = Whisper.shared
         item(w.installed ? "Whisper Transcription" + (w.enabled && !w.ready ? " (loading…)" : "") : "Whisper Transcription (not installed)",
              w.installed ? #selector(toggleWhisper) : nil, on: w.enabled && w.installed)
@@ -4576,6 +4633,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         Memory.seedIfNeeded()
         NSWorkspace.shared.open(URL(fileURLWithPath: Memory.file))
     }
+    @objc func toggleEyes() { Ollie.shared.toggleEyes() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
     @objc func toggleMute() { Ollie.shared.muted.toggle() }
     @objc func pickSpeed(_ sender: NSMenuItem) { Ollie.shared.speed = AgentBridge.Speed.allCases[sender.tag] }

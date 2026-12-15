@@ -105,6 +105,16 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   `labels`, `pid`, `window_id`) for questions like "how many fingers"; for "what am I holding" the persona has the agent
   view the window's image itself with cua-driver `get_window_state` (`include_accessibility_tree:false`). Tracking runs ~25–30 fps. Left/right on faces are as seen on screen (Photo Booth mirrors).
   Needs **Screen Recording** for Ollie; without it both endpoints return an error and macOS is asked.
+- **Eyes (`Eyes`, in `Sources/Eyes.swift`):** camera hand gestures. Triple-tap the talk key (3 taps < 0.3 s each, within
+  1.2 s; `AppDelegate.fnUp`), say "eyes on"/"eyes off", menu → Eyes, or `GET /eyes?on=1|0` on 127.0.0.1:8180. Opens the
+  built-in camera (AVCaptureSession, 640x480, not mirrored; x is flipped in code so +x is the user's right) and runs Vision
+  hand pose (1 hand) on every frame. Each gesture fires the instant it's seen (two matching frames, no holds):
+  fist → spread hand opens Chrome (`open -a`); open hand swiped sideways ≥ 0.16 frame-heights within 0.35 s sends ⌃Tab /
+  ⌃⇧Tab to the front app (a swipe back within 0.7 s is ignored as the return stroke); open hand → fist quits every
+  regular app with an on-screen window (`terminate`, so unsaved work still prompts) and hides Finder. The shape an
+  open/close leaves (`consumed`) can't start the opposite one, so closing then relaxing the hand doesn't open Chrome;
+  a hand that appears already open does nothing until it changes. Fast motion (`movingUntil`) blocks open/close.
+  The notch line shows "👁" + what it sees. Turns itself off after 3 min with no hand. Needs **Camera** (`NSCameraUsageDescription`).
 - **To-do list:** lives in the Apple Notes note named "To do" (a bulleted list). The persona reads it with
   `osascript -l JavaScript` and, for "what do I have today", shows it as a card titled "Today". Adding a task inserts a
   new `<li>` before the last `</ul>` of the note's body. The first time, macOS asks to let Ollie control Notes.
@@ -161,6 +171,7 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   chat rows · FullView · CompactView · open/close animation (IrisReveal, OrbPop, Shockwave) ·
   FnKeyWatcher · OrbCursor · ScreenShow/ScreenServer · AppDelegate (panel, menu bar, hotkey).
 - `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
+- `Sources/Eyes.swift`: camera hand gestures (open Chrome, switch tabs, close everything).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.
 - `Resources/Info.plist`: bundle id `local.ollie.agent`, LSUIElement, mic + speech usage strings.

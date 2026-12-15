@@ -31,6 +31,8 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <key>NSCameraUsageDescription</key>
+    <string>Ollie watches your hand for gestures (open Chrome, switch tabs, close everything) while its eyes are on.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Ollie turns what you say into text on this Mac so it can act on it.</string>
 </dict>
