@@ -4330,6 +4330,11 @@ final class ScreenServer {
                 return Eyes.shared.isOn
             }
             text = now ? "eyes on: thumbs up opens Chrome, a close-up fist held 1 s closes everything, swipe sideways switches windows, swipe up/down scrolls, pinch opens or closes YouTube comments, snap turns eyes off" : "eyes off"
+        case "/dash":
+            // ?dir=1 / -1: play the notch orb's dash (what a window or desktop swipe does), for testing.
+            let d = Int(Self.query(path)["dir"] ?? "1") ?? 1
+            NotchDash.shared.go(d, slow: max(1, Double(Self.query(path)["slow"] ?? "1") ?? 1))
+            text = "dash \(d > 0 ? "right" : "left")"
         case "/clear":
             DispatchQueue.main.async { ScreenShow.shared.clear() }
             text = "cleared"
@@ -4449,6 +4454,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             let a = o.compact ? OrbAnchor.compact : OrbAnchor.full(f.size)
             return CGPoint(x: f.minX + a.x * f.width, y: OrbCursor.mainHeight - (f.maxY - a.y * f.height))
         }
+
+        // Swiping to another window or desktop: the panel turns into its orb and dashes across.
+        NotchDash.shared.panel = { [weak self] in self?.panel }
+        NotchDash.shared.isShown = { [weak self] in self?.isShown ?? false }
+        NotchDash.shared.watchSpaces()
 
         setupStatusItem()
         o.$state.receive(on: RunLoop.main).sink { [weak self] s in self?.updateStatus(s) }.store(in: &bag)

@@ -676,6 +676,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             AXUIElementSetMessagingTimeout(a, 0.25)
             if let fw = ax(a, kAXFocusedWindowAttribute), (ax(fw as! AXUIElement, "AXFullScreen") as? Bool) == true {
                 key(dir > 0 ? 124 : 123, flags: [.maskControl, .maskSecondaryFn, .maskNumericPad])
+                NotchDash.shared.lead(dir)
                 olog("eyes: desktop \(dir > 0 ? "right" : "left")")
                 return
             }
@@ -704,6 +705,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         guard wins.count >= 2 else {
             // Nothing else on this desktop: go to the next desktop instead.
             key(dir > 0 ? 124 : 123, flags: [.maskControl, .maskSecondaryFn, .maskNumericPad])
+            NotchDash.shared.lead(dir)
             olog("eyes: \(wins.count) window(s) here, desktop \(dir > 0 ? "right" : "left")")
             return
         }
@@ -724,6 +726,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         AXUIElementPerformAction(t.el, kAXRaiseAction as CFString)
         AXUIElementSetAttributeValue(t.app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         DispatchQueue.main.async { NSRunningApplication(processIdentifier: t.pid)?.activate() }
+        NotchDash.shared.go(dir)   // the notch orb dashes over with the swipe
         olog("eyes: window → \(t.name) \"\(t.title.prefix(40))\"")
     }
 

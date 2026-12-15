@@ -179,6 +179,14 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   utterance on the next release (`continuedHold`; a tap then sends it instead of hiding the panel). A tap (< 0.3 s) with nothing to interrupt shows/hides the panel;
   a tap while Ollie works stops the task. Fn used with another key (Fn+arrow) cancels the
   capture. When Accessibility is off, `Ollie.fnReady` is false and an amber banner shows.
+- **Notch dash (`NotchDash`, in `Sources/NotchDash.swift`):** switching windows or desktops while the panel is shown, the
+  panel folds into its orb, the orb shoots off the side you're going toward, comes back in from the other side and the panel
+  reopens (~0.8 s, on a click-through overlay above the panel). It plays *during* the switch: trackpad swipes are read from
+  Dock swipe gesture events (a listen-only tap on event types 29/30; HID type field 110 = 23, phase 132, progress 124,
+  horizontal when 123 = 1) and fire once progress passes 0.04 (not at the first/last desktop, where it only rubber-bands).
+  Eyes' window swipe and ⌃←/⌃→ fire it directly (`lead`). `activeSpaceDidChange` is the fallback (Mission Control etc.)
+  and is skipped when a swipe already led. Direction for that comes from the desktop's index (private `CGSCopyManagedDisplaySpaces`).
+  Test: `curl '127.0.0.1:8180/dash?dir=-1&slow=8'` (slow motion).
 - **Themes (`Theme`, `ThemeStore`, in `Sources/Theme.swift`):** one theme colors every Ollie surface: the notch panel
   (black at the notch fading to the theme's color, plus ambient particles), the orb's state palettes (`OllieState.palette`
   reads `Theme.current`), the orb cursor (trail, glow, particles, label edge), the shockwave and the checklist cards.
