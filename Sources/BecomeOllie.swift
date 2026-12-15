@@ -414,7 +414,7 @@ struct BoxOverlayView: View {
     private func hintPill(accent: Color) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "viewfinder").foregroundStyle(accent)
-            Text("You're Ollie · drag a box to ask · hold \(TalkKey.current.name) to say what · esc to leave")
+            Text("You're Ollie · drag a box to ask · hold \(TalkKey.current.name) to say what · double-tap \(TalkKey.current.name) or esc to leave")
                 .foregroundStyle(.white.opacity(0.9))
         }
         .font(.system(size: 12, weight: .medium, design: .rounded))

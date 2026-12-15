@@ -4623,6 +4623,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     private var tapTimes: [Date] = []
+    /// A double tap waits a beat for a third tap (eyes) before it toggles "become Ollie".
+    private var doubleTapWork: DispatchWorkItem?
 
     func fnUp(_ held: TimeInterval) {
         let o = Ollie.shared
@@ -4634,11 +4636,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         tapTimes = tapTimes.filter { now.timeIntervalSince($0) < 1.2 } + [now]
         if tapTimes.count >= 3 {
             tapTimes = []
+            doubleTapWork?.cancel()
+            doubleTapWork = nil
             olog("fn triple tap: eyes \(Eyes.shared.isOn ? "off" : "on")")
             o.dropCapture()
             revealWork?.cancel()
             if !isShown { showAnimated() }
             o.toggleEyes()
+            return
+        }
+        // Double tap: become Ollie (your cursor is the orb; drag a box to ask) or back to you.
+        if tapTimes.count == 2, now.timeIntervalSince(tapTimes[0]) < 0.45 {
+            o.dropCapture()
+            revealWork?.cancel()
+            if !isShown { showAnimated() }   // the first tap may have hidden it
+            doubleTapWork?.cancel()
+            let w = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.doubleTapWork = nil
+                self.tapTimes = []
+                olog("fn double tap: become ollie \(BecomeOllie.shared.isOn ? "off" : "on")")
+                Ollie.shared.toggleBecome()
+            }
+            doubleTapWork = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: w)
             return
         }
         guard !o.continuedOnDown else { olog("fn tap continued the previous hold: sending it"); return }
@@ -4766,7 +4787,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item(Learner.shared.running ? "Learning…" : "Learn From Recent Tasks", Learner.shared.running ? nil : #selector(learnNow))
         item("Open Ollie's Memory", #selector(openMemory))
         item("Eyes: Hand Gestures  (triple-tap \(k))", #selector(toggleEyes), on: Eyes.shared.isOn)
-        item("Become Ollie  (say “become Ollie”)", #selector(toggleBecome), on: BecomeOllie.shared.isOn)
+        item("Become Ollie  (double-tap \(k))", #selector(toggleBecome), on: BecomeOllie.shared.isOn)
         let w = Whisper.shared
         item(w.installed ? "Whisper Transcription" + (w.enabled && !w.ready ? " (loading…)" : "") : "Whisper Transcription (not installed)",
              w.installed ? #selector(toggleWhisper) : nil, on: w.enabled && w.installed)
