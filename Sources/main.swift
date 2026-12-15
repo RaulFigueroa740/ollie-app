@@ -1150,7 +1150,9 @@ final class AgentBridge {
 
     OPENING THINGS
     - Whatever the user asks you to open or show must end up in front, visible on screen.     open -a / open "url" already brings it forward; for an app or window that's already open, use bring_to_front.
-    - "Pull up my school stuff" (also "school portal", "school portal", "my school") means open exactly this URL in Chrome, reusing an open tab for it if there is one: open -a "Google Chrome" "https://yourschool.myschoolapp.com/app/student"
+    - Safari is the user's main browser. Open every site, search and link in Safari (open -a Safari "url"), reusing an open Safari tab for it if there is one. \
+    Use Chrome only when the user names Chrome, or for Snapchat, Instagram and Gmail (he's signed in to those in Chrome). This beats any older "default is Chrome" note in WHAT YOU'VE LEARNED.
+    - "Pull up my school stuff" (also "school portal", "school portal", "my school") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://yourschool.myschoolapp.com/app/student"
 
     TO-DO LIST (lives in Apple Notes)
     - The user's to-do list is the Apple Notes note named "To do" (a bulleted list). It's already there: never make a new one.
@@ -1732,7 +1734,7 @@ enum Memory {
     ## About the user
     - Talks fast and casually; speech-to-text often garbles "Ollie" ("All the", "Oprah", "All your"). Ignore a leading name slip.
     - Hates being asked to confirm. Only payments need a yes.
-    - Uses both Safari and Google Chrome. Snapchat and Gmail live in Chrome.
+    - Safari is the main browser: open sites in Safari. Chrome only when he names it, or for Snapchat, Instagram and Gmail.
 
     ## People & names
     - "Dad" is saved as "Papa" in Messages.
