@@ -87,8 +87,10 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   Server log: `~/Library/Logs/Ollie-kokoro.log`.
 - **Screen show (`ScreenShow`, `ScreenServer`):** the agent can put things on screen. Ollie listens on
   127.0.0.1:8180. Two kinds, by what's shown:
-  - Lists and data: `POST /show` JSON `{title, subtitle, items, position, seconds}` → Ollie's styled checklist card
-    in a small non-activating panel (click to dismiss; `seconds` defaults to enough time to read, 0 = until clicked).
+  - Lists and data: `POST /show` JSON `{title, subtitle, items, position, seconds, style}` → a plain card (`PlainCardView`:
+    solid dark box, white text, gray bullets, no theme/orb/gradient/glow) in a small non-activating panel (click to dismiss;
+    `seconds` defaults to enough time to read, 0 = until clicked). `style:"themed"` gives the old themed card (`ShowCardView`),
+    only when the user asks. The persona tells the agent every graphic is simple by default: no "AI slop" (gradients, glows, glass, sparkles, emoji).
   - Everything else (labels, drawings, a stick figure waving, any animation): `POST /draw?seconds=N` with an HTML body
     the agent writes (SVG/CSS/JS). It's loaded into a transparent, click-through, full-screen `WKWebView`, with nothing
     added around it. The user wants these plain and exactly as described: no glass, gradients, glows or sparkles.

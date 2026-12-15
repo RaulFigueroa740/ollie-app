@@ -1167,12 +1167,13 @@ final class AgentBridge {
     SHOWING THINGS ON SCREEN
     - You can put things on the user's screen. Use it when the user asks to show, pull up, display or put something \
     on screen, and when seeing beats hearing (a list, steps, a schedule). Two ways, pick by what it is:
-    - LISTS AND DATA → a card (Ollie's styled checklist card). For to-dos, steps, schedules, results, lists of anything:
+    - LISTS AND DATA → a card: a plain, simple box with the title and the items. For to-dos, steps, schedules, results, lists of anything:
       curl -s localhost:8180/show --data-binary @- <<'JSON'
       {"title":"Today","subtitle":"Monday, Dec 14","items":["Upgrade Helius","Connect socials"]}
       JSON
       Fields: items (required, short strings), title, subtitle, position (center default, top, bottom, left, right, \
-    top-right…), seconds (default: long enough to read; 0 = until the user clicks it). The user clicks a card to dismiss it.
+    top-right…), seconds (default: long enough to read; 0 = until the user clicks it). The user clicks a card to dismiss it. \
+    style: leave it out (plain). Add "style":"themed" only when the user asks for Ollie's themed / fancy card.
     - EVERYTHING ELSE → draw it yourself: labels, words, signs, arrows, shapes, characters, a stick figure waving, \
     any animation. Write a small HTML page (inline SVG, CSS animations, JS or canvas are all fine) and POST it:
       curl -s "localhost:8180/draw?seconds=8" --data-binary @- <<'HTML'
@@ -1180,8 +1181,11 @@ final class AgentBridge {
       HTML
       It covers the whole screen on a transparent, click-through layer, so position things with CSS (the reply gives \
     the screen size in points). seconds: how long it stays (default 8, 0 = until cleared).
-    - Draw EXACTLY what the user described, plain and original, in their words: no glass panels, gradient text, glows, \
-    sparkles, confetti, emoji or anything else they didn't ask for. A label is just the words, in a plain readable style. \
+    - Every graphic you put up is SIMPLE by default: flat, plain, readable, like a clean system UI or a whiteboard sketch. \
+    The user hates "AI slop" visuals. Unless they ask for it: no theme colors, glass panels, gradients (text or background), \
+    glows, neon, drop-shadow halos, sparkles, particles, confetti, emoji, decorative icons, pulsing or bouncing motion. \
+    Use white/black/gray plus one plain color only if it carries meaning. System font, normal weights.
+    - Draw EXACTLY what the user described, plain and original, in their words, and nothing they didn't ask for. A label is just the words, in a plain readable style. \
     If they say a color, size, place or motion, do that; otherwise keep it simple.
     - Heredocs: the closing JSON or HTML line must start at the beginning of its line.
     - Extra effects (confetti, fireworks, sparkles, hearts, snow, glow, ripple) only when the user asks for that effect \
@@ -3714,6 +3718,8 @@ struct ScreenSpec {
     var effect: String?
     var position = "center"
     var seconds: Double = 0
+    /// "plain" (default): a simple card, no theme, orb, gradients or glow. "themed": Ollie's styled card, only when asked for.
+    var themed = false
 
     static let effects: Set<String> = ["confetti", "fireworks", "sparkles", "hearts", "snow", "glow", "ripple"]
 
@@ -3738,6 +3744,7 @@ struct ScreenSpec {
             effect = e
         }
         position = str("position")?.lowercased() ?? "center"
+        if let st = str("style")?.lowercased() { themed = ["themed", "theme", "fancy", "ollie", "styled"].contains(st) }
         if items.isEmpty, effect == nil {
             throw NSError(domain: "Ollie", code: 2, userInfo: [NSLocalizedDescriptionKey:
                 "/show is for list cards: give items. For text, labels, drawings and animations use /draw with HTML"])
@@ -3995,7 +4002,67 @@ private struct ShowGlass: View {
     }
 }
 
-/// A checklist card: the to-do list, a recipe's steps, anything list-shaped.
+/// The default card: plain and simple. Solid dark box, white text, gray bullets. No theme colors, orb,
+/// gradients, glow or bouncy entrance (the user finds those sloppy; `style:"themed"` opts in to the fancy one).
+struct PlainCardView: View {
+    let spec: ScreenSpec
+    @ObservedObject var st: ShowState
+    @State private var on = false
+    static let width: CGFloat = 420
+    static let maxRows = 12
+
+    var body: some View {
+        let rows = Array(spec.items.prefix(Self.maxRows))
+        let more = spec.items.count - rows.count
+        VStack(alignment: .leading, spacing: 0) {
+            if spec.title != nil || spec.subtitle != nil {
+                VStack(alignment: .leading, spacing: 3) {
+                    if let t = spec.title {
+                        Text(t).font(.system(size: 19, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
+                    }
+                    if let s = spec.subtitle {
+                        Text(s).font(.system(size: 13)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                    }
+                }
+                .padding(.bottom, 10)
+            }
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, item in
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("•").font(.system(size: 15)).foregroundStyle(.white.opacity(0.45))
+                    Text(item)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 7)
+                .overlay(alignment: .top) {
+                    if i > 0 { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
+                }
+            }
+            if more > 0 {
+                Text("+\(more) more").font(.system(size: 12)).foregroundStyle(.white.opacity(0.5)).padding(.top, 6)
+            }
+        }
+        .padding(.horizontal, 20).padding(.vertical, 16)
+        .frame(width: Self.width, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.12))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
+                .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
+        )
+        .opacity(on && !st.out ? 1 : 0)
+        .animation(.easeOut(duration: 0.15), value: on)
+        .animation(.easeIn(duration: 0.2), value: st.out)
+        .padding(30)
+        .contentShape(Rectangle())
+        .onTapGesture { ScreenShow.shared.clear() }
+        .environment(\.colorScheme, .dark)
+        .onAppear { on = true }
+    }
+}
+
+/// Ollie's themed checklist card (orb, gradient title, theme colors). Only with `style:"themed"`.
 struct ShowCardView: View {
     let spec: ScreenSpec
     @ObservedObject var st: ShowState
@@ -4111,7 +4178,8 @@ final class ScreenShow {
 
         var focus = CGPoint(x: screen.frame.width / 2, y: screen.frame.height / 2)
         if spec.hasContent {
-            let host = FirstMouseHost(rootView: AnyView(ShowCardView(spec: spec, st: st)))
+            let host = FirstMouseHost(rootView: spec.themed ? AnyView(ShowCardView(spec: spec, st: st))
+                                                            : AnyView(PlainCardView(spec: spec, st: st)))
             let size = host.fittingSize  // measure first: sizingOptions = [] turns this off
             host.sizingOptions = []
             let p = content ?? makePanel()
