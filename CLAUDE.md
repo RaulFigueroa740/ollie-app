@@ -179,6 +179,14 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   utterance on the next release (`continuedHold`; a tap then sends it instead of hiding the panel). A tap (< 0.3 s) with nothing to interrupt shows/hides the panel;
   a tap while Ollie works stops the task. Fn used with another key (Fn+arrow) cancels the
   capture. When Accessibility is off, `Ollie.fnReady` is false and an amber banner shows.
+- **Themes (`Theme`, `ThemeStore`, in `Sources/Theme.swift`):** one theme colors every Ollie surface: the notch panel
+  (black at the notch fading to the theme's color, plus ambient particles), the orb's state palettes (`OllieState.palette`
+  reads `Theme.current`), the orb cursor (trail, glow, particles, label edge), the shockwave and the checklist cards.
+  Themes: Aurora (default, the original colors), Christmas (red/green/gold, snow, a Santa hat on every orb), Liquid Glass
+  (real `glassEffect` on macOS 26+, blur fallback), Sunset, Ocean, Forest, Neon, Halloween, Midnight, Candy, Gold.
+  Pick one with the theme row's → arrow in the open notch panel (tap the row to step, right-click for the list), menu → Theme,
+  or by voice ("Christmas theme", "next theme"). Stored as `ollie.theme`. `Ollie --theme-sheet out.png` renders every
+  theme's open panel and orbs into one image and quits (NSView parts like the text field show as placeholders there).
 - **Commands (`Ollie.command`):** filler-only input ("um") is ignored, and so is a bare "okay"/"yeah" unless
   Ollie's last reply was a question. Replies like "No response requested." are never shown or spoken. "stop", "cancel",
   "never mind" and similar stop everything. A new command while Ollie works replaces the task.
@@ -195,6 +203,7 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
 - `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
 - `Sources/Eyes.swift`: camera hand gestures (calibration, learned shapes, window switching, YouTube comments, snap off).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
+- `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
 - `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.
 - `Resources/Info.plist`: bundle id `local.ollie.agent`, LSUIElement, mic + speech usage strings.
 - `Resources/make_icon.swift`: draws the orb icon.

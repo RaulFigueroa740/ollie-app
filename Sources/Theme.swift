@@ -1,0 +1,384 @@
+import SwiftUI
+import AppKit
+
+// MARK: - Themes
+//
+// One theme colors every Ollie surface: the notch panel, the orb (in the notch, on cards and as the cursor),
+// the cursor's trail and label, the shockwave and the checklist cards. Pick it with the arrow in the open
+// notch panel, the menu bar's Theme menu, or by saying "<name> theme". Stored in UserDefaults `ollie.theme`.
+
+enum ThemeParticles { case none, snow, embers, bubbles, stars, fireflies, hearts }
+
+struct Theme: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let symbol: String          // SF Symbol shown in the theme row
+    let idle, listening, thinking, working, speaking: [UInt32]
+    var error: [UInt32] = [0xF43F5E, 0xF97316, 0xFB7185]
+    let accent: UInt32          // send button, "on" chips, cursor label edge
+    var panel: UInt32 = 0x000000 // the notch panel fades from black (at the notch) to this at the bottom
+    var particles: ThemeParticles = .none
+    var particleColors: [UInt32] = [0xFFFFFF]
+    var glass = false           // Liquid Glass panel, chips and cards
+    var hat = false             // Santa hat on the orb
+    var title: [UInt32]? = nil  // card title gradient (default: the idle palette)
+
+    static func == (a: Theme, b: Theme) -> Bool { a.id == b.id }
+
+    func palette(_ s: OllieState) -> [Color] {
+        let hex: [UInt32]
+        switch s {
+        case .idle: hex = idle
+        case .listening: hex = listening
+        case .thinking: hex = thinking
+        case .working: hex = working
+        case .speaking: hex = speaking
+        case .error: hex = error
+        }
+        return hex.map { Color(hex: $0) }
+    }
+    var accentColor: Color { Color(hex: accent) }
+    var panelColor: Color { Color(hex: panel) }
+    var titleColors: [Color] { (title ?? idle).map { Color(hex: $0) } }
+    var particleColorList: [Color] { particleColors.map { Color(hex: $0) } }
+
+    static var current: Theme { ThemeStore.shared.theme }
+
+    static let all: [Theme] = [
+        Theme(id: "aurora", name: "Aurora", symbol: "sparkles",
+              idle: [0x6366F1, 0xA855F7, 0x22D3EE], listening: [0x22D3EE, 0x3B82F6, 0x2DD4BF],
+              thinking: [0xA855F7, 0xEC4899, 0x6366F1], working: [0xFB923C, 0xF472B6, 0x8B5CF6],
+              speaking: [0x34D399, 0x22D3EE, 0x60A5FA], accent: 0xA78BFA,
+              title: [0xC4B5FD, 0x67E8F9, 0xF9A8D4]),
+        Theme(id: "christmas", name: "Christmas", symbol: "tree.fill",
+              idle: [0xEF4444, 0x22C55E, 0xFACC15], listening: [0x22C55E, 0x16A34A, 0xFDE68A],
+              thinking: [0xDC2626, 0xFACC15, 0x15803D], working: [0xF59E0B, 0xEF4444, 0x22C55E],
+              speaking: [0x4ADE80, 0xFDE047, 0xF87171], accent: 0xF87171, panel: 0x0F2E1A,
+              particles: .snow, hat: true, title: [0xFCA5A5, 0xFDE68A, 0x86EFAC]),
+        Theme(id: "glass", name: "Liquid Glass", symbol: "drop.fill",
+              idle: [0xBAE6FD, 0xC4B5FD, 0xF0F9FF], listening: [0x67E8F9, 0xBAE6FD, 0xFFFFFF],
+              thinking: [0xC4B5FD, 0xF0ABFC, 0xBFDBFE], working: [0xFDE68A, 0xFBCFE8, 0xBAE6FD],
+              speaking: [0xA7F3D0, 0xBAE6FD, 0xFFFFFF], accent: 0x7DD3FC, glass: true,
+              title: [0xFFFFFF, 0xBAE6FD, 0xE9D5FF]),
+        Theme(id: "sunset", name: "Sunset", symbol: "sun.horizon.fill",
+              idle: [0xFB923C, 0xF472B6, 0xA855F7], listening: [0xFDBA74, 0xF97316, 0xFDE68A],
+              thinking: [0xF472B6, 0xC026D3, 0xFB7185], working: [0xF59E0B, 0xEF4444, 0xEC4899],
+              speaking: [0xFCD34D, 0xFB923C, 0xF9A8D4], accent: 0xFB923C, panel: 0x2E0F22,
+              title: [0xFDBA74, 0xF9A8D4, 0xD8B4FE]),
+        Theme(id: "ocean", name: "Ocean", symbol: "water.waves",
+              idle: [0x0EA5E9, 0x14B8A6, 0x3B82F6], listening: [0x22D3EE, 0x06B6D4, 0x67E8F9],
+              thinking: [0x3B82F6, 0x6366F1, 0x0EA5E9], working: [0x2DD4BF, 0x0EA5E9, 0x818CF8],
+              speaking: [0x5EEAD4, 0x7DD3FC, 0x38BDF8], accent: 0x38BDF8, panel: 0x052436,
+              particles: .bubbles, particleColors: [0x7DD3FC, 0x5EEAD4], title: [0x7DD3FC, 0x5EEAD4, 0xA5B4FC]),
+        Theme(id: "forest", name: "Forest", symbol: "leaf.fill",
+              idle: [0x22C55E, 0x84CC16, 0x14B8A6], listening: [0x4ADE80, 0xA3E635, 0x2DD4BF],
+              thinking: [0x16A34A, 0x65A30D, 0x0D9488], working: [0xEAB308, 0x84CC16, 0x22C55E],
+              speaking: [0x86EFAC, 0xBEF264, 0x5EEAD4], accent: 0x4ADE80, panel: 0x0A2410,
+              particles: .fireflies, particleColors: [0xD9F99D, 0xFDE68A], title: [0x86EFAC, 0xD9F99D, 0x5EEAD4]),
+        Theme(id: "neon", name: "Neon", symbol: "bolt.fill",
+              idle: [0xFF00E5, 0x00F0FF, 0x7C3AED], listening: [0x00F0FF, 0x00FF9C, 0x3B82F6],
+              thinking: [0xFF00E5, 0x7C3AED, 0xFF2E63], working: [0xFFE600, 0xFF00E5, 0x00F0FF],
+              speaking: [0x00FF9C, 0x00F0FF, 0xFFE600], accent: 0xFF00E5, panel: 0x1A0026,
+              title: [0xFF00E5, 0x00F0FF, 0x00FF9C]),
+        Theme(id: "halloween", name: "Halloween", symbol: "moon.stars.fill",
+              idle: [0xF97316, 0x7C3AED, 0x84CC16], listening: [0xFB923C, 0xA3E635, 0xFDBA74],
+              thinking: [0x7C3AED, 0xF97316, 0x4C1D95], working: [0xEA580C, 0x84CC16, 0xA855F7],
+              speaking: [0xFDBA74, 0xBEF264, 0xC4B5FD], accent: 0xF97316, panel: 0x1F0B2E,
+              particles: .embers, particleColors: [0xF97316, 0xFBBF24], title: [0xFDBA74, 0xD8B4FE, 0xBEF264]),
+        Theme(id: "midnight", name: "Midnight", symbol: "moon.fill",
+              idle: [0xCBD5E1, 0x818CF8, 0x94A3B8], listening: [0xF8FAFC, 0x94A3B8, 0xE2E8F0],
+              thinking: [0xA5B4FC, 0xCBD5E1, 0x64748B], working: [0xFDE68A, 0xE5E7EB, 0x94A3B8],
+              speaking: [0xFFFFFF, 0xCBD5E1, 0xA5B4FC], accent: 0xC7D2FE, panel: 0x0B1028,
+              particles: .stars, title: [0xFFFFFF, 0xC7D2FE, 0xCBD5E1]),
+        Theme(id: "candy", name: "Candy", symbol: "heart.fill",
+              idle: [0xF9A8D4, 0xA7F3D0, 0xC4B5FD], listening: [0x99F6E4, 0xF9A8D4, 0xBFDBFE],
+              thinking: [0xF0ABFC, 0xFBCFE8, 0xC4B5FD], working: [0xFDE68A, 0xFDA4AF, 0xA7F3D0],
+              speaking: [0xA7F3D0, 0xFBCFE8, 0xFEF08A], accent: 0xF9A8D4, panel: 0x2E1028,
+              particles: .hearts, particleColors: [0xF9A8D4, 0xFDA4AF, 0xC4B5FD], title: [0xF9A8D4, 0xC4B5FD, 0xA7F3D0]),
+        Theme(id: "gold", name: "Gold", symbol: "crown.fill",
+              idle: [0xFACC15, 0xD97706, 0xFDE68A], listening: [0xFEF08A, 0xFBBF24, 0xFFFBEB],
+              thinking: [0xF59E0B, 0xB45309, 0xFCD34D], working: [0xFB923C, 0xFACC15, 0xD97706],
+              speaking: [0xFDE68A, 0xFFFFFF, 0xFBBF24], accent: 0xFBBF24, panel: 0x241803,
+              particles: .stars, particleColors: [0xFDE68A, 0xFBBF24], title: [0xFDE68A, 0xFBBF24, 0xFFFBEB]),
+    ]
+
+    /// "christmas theme", "theme ocean", "switch to the liquid glass theme" → that theme.
+    static func spoken(_ norm: String) -> Theme? {
+        guard norm.contains("theme") else { return nil }
+        let words = norm.split(whereSeparator: { !$0.isLetter }).map(String.init)
+        guard words.count <= 6 else { return nil }
+        let rest = words.filter { !["theme", "switch", "to", "the", "use", "set", "change", "make", "it", "ollie", "mode", "please"].contains($0) }
+        let said = rest.joined(separator: " ")
+        if said == "next" || said == "another" { return ThemeStore.shared.neighbor(1) }
+        if said == "glass" || said == "liquid" { return all.first { $0.glass } }
+        if said == "xmas" || said == "holiday" || said == "santa" { return all.first { $0.id == "christmas" } }
+        if said == "default" || said == "normal" || said == "original" { return all[0] }
+        return all.first { $0.name.lowercased() == said || $0.id == said }
+    }
+}
+
+final class ThemeStore: ObservableObject {
+    static let shared = ThemeStore()
+    @Published var theme: Theme {
+        didSet { UserDefaults.standard.set(theme.id, forKey: "ollie.theme") }
+    }
+    init() {
+        let id = UserDefaults.standard.string(forKey: "ollie.theme")
+        theme = Theme.all.first { $0.id == id } ?? Theme.all[0]
+    }
+    var index: Int { Theme.all.firstIndex(of: theme) ?? 0 }
+    func neighbor(_ step: Int) -> Theme {
+        let n = Theme.all.count
+        return Theme.all[((index + step) % n + n) % n]
+    }
+    func next(_ step: Int = 1) {
+        withAnimation(.easeInOut(duration: 0.35)) { theme = neighbor(step) }
+    }
+}
+
+// MARK: - Themed surfaces
+
+/// A themed rounded fill: Liquid Glass when the theme has it (macOS 26+), else a soft white wash.
+struct ThemedFill<S: InsettableShape>: View {
+    var shape: S
+    var strength: Double = 0.07
+    @ObservedObject private var store = ThemeStore.shared
+    var body: some View {
+        if store.theme.glass {
+            GlassSurface(shape: shape, tint: 0.12)
+        } else {
+            shape.fill(.white.opacity(strength))
+        }
+    }
+}
+
+/// Liquid Glass in `shape` (macOS 26+), falling back to a behind-window blur with a bright rim.
+struct GlassSurface<S: InsettableShape>: View {
+    var shape: S
+    var tint: Double = 0.28
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            Color.clear.glassEffect(.regular.tint(.black.opacity(tint)), in: shape)
+        } else {
+            VisualEffect().clipShape(shape)
+                .overlay(shape.fill(.black.opacity(tint)))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.08)],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: 1))
+        }
+    }
+}
+
+/// The notch panel's backdrop for the current theme: black at the notch, fading to the theme's color,
+/// with its particles drifting over it. Liquid Glass shows real glass instead.
+struct ThemedPanelBackground: View {
+    var height: CGFloat
+    @ObservedObject private var store = ThemeStore.shared
+    var body: some View {
+        let th = store.theme
+        ZStack {
+            if th.glass {
+                GlassSurface(shape: Notch.shape, tint: 0.3)
+            } else {
+                Notch.shape.fill(LinearGradient(stops: [.init(color: .black, location: 0),
+                                                        .init(color: .black, location: 0.3),
+                                                        .init(color: th.panelColor, location: 1)],
+                                                startPoint: .top, endPoint: .bottom))
+            }
+            if th.particles != .none {
+                ThemeParticlesView(kind: th.particles, colors: th.particleColorList, density: 0.5)
+                    .clipShape(Notch.shape)
+                    .allowsHitTesting(false)
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+/// Small ambient particles: snow falls, embers and bubbles rise, stars twinkle, fireflies drift, hearts float up.
+struct ThemeParticlesView: View {
+    var kind: ThemeParticles
+    var colors: [Color]
+    var density: Double = 1
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
+            Canvas { ctx, size in
+                let t = tl.date.timeIntervalSinceReferenceDate
+                var r = SeededRandom(17)
+                let count = Int(Double(max(8, Int(size.width * size.height / 900))) * density)
+                for i in 0..<count {
+                    let x0 = r.range(0, 1), y0 = r.range(0, 1), sp = r.range(0.5, 1.5), ph = r.range(0, 6.28), s = r.range(0.6, 1.4)
+                    let col = colors[i % colors.count]
+                    switch kind {
+                    case .none: return
+                    case .snow:
+                        let h = size.height + 10
+                        let y = (y0 * h + t * 14 * sp).truncatingRemainder(dividingBy: h) - 5
+                        let x = x0 * size.width + 6 * sin(t * 0.8 + ph)
+                        let rad = 0.8 + 1.2 * s
+                        ctx.fill(Path(ellipseIn: CGRect(x: x - rad, y: y - rad, width: rad * 2, height: rad * 2)),
+                                 with: .color(col.opacity(0.55 + 0.3 * s / 1.4)))
+                    case .embers, .bubbles, .hearts:
+                        let h = size.height + 16
+                        let y = size.height + 8 - (y0 * h + t * 12 * sp).truncatingRemainder(dividingBy: h)
+                        let x = x0 * size.width + 5 * sin(t * 1.3 + ph)
+                        let fade = min(1, max(0, y / size.height)) * 0.8 + 0.1
+                        if kind == .embers {
+                            let rad = 0.7 + 0.9 * s
+                            ctx.fill(Path(ellipseIn: CGRect(x: x - rad, y: y - rad, width: rad * 2, height: rad * 2)),
+                                     with: .color(col.opacity(fade)))
+                        } else if kind == .bubbles {
+                            let rad = 1.5 + 2 * s
+                            ctx.stroke(Path(ellipseIn: CGRect(x: x - rad, y: y - rad, width: rad * 2, height: rad * 2)),
+                                       with: .color(col.opacity(0.5 * fade)), lineWidth: 0.8)
+                        } else {
+                            ctx.fill(Self.heart(CGPoint(x: x, y: y), 2.2 + 1.6 * s), with: .color(col.opacity(0.6 * fade)))
+                        }
+                    case .stars:
+                        let tw = 0.5 + 0.5 * sin(t * 2.2 * sp + ph)
+                        let rad = 0.5 + 0.8 * s * tw
+                        let c = CGPoint(x: x0 * size.width, y: y0 * size.height)
+                        ctx.fill(Path(ellipseIn: CGRect(x: c.x - rad, y: c.y - rad, width: rad * 2, height: rad * 2)),
+                                 with: .color(col.opacity(0.25 + 0.65 * tw)))
+                    case .fireflies:
+                        let x = (x0 * size.width + 10 * sin(t * 0.5 * sp + ph))
+                        let y = (y0 * size.height + 6 * cos(t * 0.6 * sp + ph * 1.7))
+                        let glow = max(0, sin(t * 1.4 * sp + ph))
+                        let rad = 1 + 2.5 * glow
+                        ctx.fill(Path(ellipseIn: CGRect(x: x - rad, y: y - rad, width: rad * 2, height: rad * 2)),
+                                 with: .color(col.opacity(0.15 * glow)))
+                        ctx.fill(Path(ellipseIn: CGRect(x: x - 0.9, y: y - 0.9, width: 1.8, height: 1.8)),
+                                 with: .color(col.opacity(0.2 + 0.8 * glow)))
+                    }
+                }
+            }
+        }
+    }
+
+    static func heart(_ c: CGPoint, _ s: CGFloat) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: c.x, y: c.y + s * 0.85))
+        p.addCurve(to: CGPoint(x: c.x, y: c.y - s * 0.3), control1: CGPoint(x: c.x - s * 0.55, y: c.y + s * 0.5),
+                   control2: CGPoint(x: c.x - s, y: c.y - s * 0.25))
+        p.addCurve(to: CGPoint(x: c.x, y: c.y + s * 0.85), control1: CGPoint(x: c.x + s, y: c.y - s * 0.25),
+                   control2: CGPoint(x: c.x + s * 0.55, y: c.y + s * 0.5))
+        return p
+    }
+}
+
+/// A little Santa hat, drawn in a box about the orb's size and perched on its top-right.
+struct SantaHat: View {
+    var size: CGFloat
+    var body: some View {
+        Canvas { ctx, sz in
+            let w = sz.width, h = sz.height
+            var cone = Path()
+            cone.move(to: CGPoint(x: 0.12 * w, y: 0.78 * h))
+            cone.addQuadCurve(to: CGPoint(x: 0.9 * w, y: 0.3 * h), control: CGPoint(x: 0.3 * w, y: -0.12 * h))
+            cone.addQuadCurve(to: CGPoint(x: 0.88 * w, y: 0.78 * h), control: CGPoint(x: 0.72 * w, y: 0.36 * h))
+            cone.closeSubpath()
+            ctx.fill(cone, with: .linearGradient(Gradient(colors: [Color(hex: 0xF87171), Color(hex: 0xB91C1C)]),
+                                                 startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: w, y: h)))
+            let brim = CGRect(x: 0.02 * w, y: 0.68 * h, width: 0.96 * w, height: 0.24 * h)
+            ctx.fill(Path(roundedRect: brim, cornerRadius: 0.12 * h), with: .color(.white))
+            let pr = 0.12 * w
+            ctx.fill(Path(ellipseIn: CGRect(x: 0.9 * w - pr, y: 0.3 * h - pr, width: pr * 2, height: pr * 2)), with: .color(.white))
+        }
+        .frame(width: size * 0.78, height: size * 0.62)
+        .shadow(color: .black.opacity(0.35), radius: size * 0.04, y: size * 0.02)
+        .rotationEffect(.degrees(16))
+        .offset(x: size * 0.14, y: -size * 0.44)
+        .allowsHitTesting(false)
+    }
+}
+
+/// The open notch panel's theme row: the current theme's mini orb, symbol and name, and an arrow on the
+/// right that steps through the themes (tapping the row also steps; right-click lists them all).
+struct ThemePicker: View {
+    @ObservedObject private var store = ThemeStore.shared
+    var body: some View {
+        let th = store.theme
+        HStack(spacing: 8) {
+            Image(systemName: th.symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(th.accentColor)
+                .frame(width: 16)
+            Text(th.name)
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.9))
+                .contentTransition(.opacity)
+            HStack(spacing: 3) {
+                ForEach(Theme.all) { t in
+                    Circle().fill(t == th ? Color.white.opacity(0.9) : Color.white.opacity(0.22))
+                        .frame(width: 4, height: 4)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            Button { store.next() } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(th.accentColor.opacity(0.35)))
+                    .overlay(Circle().strokeBorder(th.accentColor.opacity(0.6), lineWidth: 0.8))
+            }
+            .buttonStyle(.plain)
+            .help("Next theme")
+        }
+        .padding(.leading, 10).padding(.trailing, 4)
+        .frame(height: 28)
+        .background(ThemedFill(shape: Capsule()))
+        .contentShape(Capsule())
+        .onTapGesture { store.next() }
+        .contextMenu {
+            ForEach(Theme.all) { t in
+                Button(t.name) { withAnimation { store.theme = t } }
+            }
+        }
+    }
+}
+
+// MARK: - Contact sheet (`Ollie --theme-sheet out.png`): every theme's open panel and cursor, for checking.
+
+enum ThemeSheet {
+    @MainActor static func render(to path: String) {
+        let o = Ollie.shared
+        o.notchOpen = true
+        o.items = [ChatItem(kind: .ollie, text: "Eyes off.")]
+        var rows: [AnyView] = []
+        for th in Theme.all {
+            ThemeStore.shared.theme = th
+            let row = HStack(alignment: .top, spacing: 30) {
+                NotchView().environmentObject(o)
+                    .frame(width: NotchView.size.width, height: NotchView.size.height + NotchView.extra)
+                VStack(spacing: 14) {
+                    ForEach(0..<3, id: \.self) { k in
+                        let s = [OllieState.idle, .listening, .working][k]
+                        OrbView(state: s, level: 0.3, size: 34, mini: true).frame(width: 50, height: 50)
+                    }
+                }
+                ZStack {
+                    OrbView(state: .working, level: 0, size: 24, mini: true)
+                    Text("Ollie").font(.system(size: 10, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.black.opacity(0.55)))
+                        .overlay(Capsule().strokeBorder(th.accentColor.opacity(0.5), lineWidth: 0.6))
+                        .offset(x: 30, y: 20)
+                }.frame(width: 90, height: 90)
+            }
+            .padding(14)
+            .background(Color(hex: 0x3B6FD8))
+            let r = ImageRenderer(content: row)
+            r.scale = 2
+            if let img = r.nsImage { rows.append(AnyView(Image(nsImage: img).resizable().scaledToFit()
+                .frame(width: img.size.width, height: img.size.height))) }
+        }
+        let sheet = VStack(spacing: 4) { ForEach(0..<rows.count, id: \.self) { rows[$0] } }.background(Color.white)
+        let r = ImageRenderer(content: sheet)
+        r.scale = 1
+        guard let cg = r.cgImage else { print("render failed"); return }
+        let rep = NSBitmapImageRep(cgImage: cg)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        print("wrote \(path)")
+    }
+}

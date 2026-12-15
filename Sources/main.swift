@@ -26,16 +26,8 @@ extension Color {
 enum OllieState: Equatable {
     case idle, listening, thinking, working, speaking, error
 
-    var palette: [Color] {
-        switch self {
-        case .idle:      return [Color(hex: 0x6366F1), Color(hex: 0xA855F7), Color(hex: 0x22D3EE)]
-        case .listening: return [Color(hex: 0x22D3EE), Color(hex: 0x3B82F6), Color(hex: 0x2DD4BF)]
-        case .thinking:  return [Color(hex: 0xA855F7), Color(hex: 0xEC4899), Color(hex: 0x6366F1)]
-        case .working:   return [Color(hex: 0xFB923C), Color(hex: 0xF472B6), Color(hex: 0x8B5CF6)]
-        case .speaking:  return [Color(hex: 0x34D399), Color(hex: 0x22D3EE), Color(hex: 0x60A5FA)]
-        case .error:     return [Color(hex: 0xF43F5E), Color(hex: 0xF97316), Color(hex: 0xFB7185)]
-        }
-    }
+    /// Colors for this state in the current theme (see Theme.swift).
+    var palette: [Color] { Theme.current.palette(self) }
 
     var title: String {
         switch self {
@@ -2008,6 +2000,11 @@ final class Ollie: ObservableObject {
         if Self.eyesOnPhrases.contains(norm) { setEyes(true); return }
         if Self.eyesOffPhrases.contains(norm) { setEyes(false); return }
         if Self.eyesCalibratePhrases.contains(norm) { Eyes.shared.calibrate(); return }
+        if let th = Theme.spoken(norm) {
+            withAnimation(.easeInOut(duration: 0.35)) { ThemeStore.shared.theme = th }
+            add(ChatItem(kind: .ollie, text: "\(th.name) theme on."))
+            return
+        }
         if Self.stopPhrases.contains(norm) || (words.count <= 3 && words.first == "stop") {
             stop()
             return
@@ -2256,6 +2253,7 @@ struct OrbView: View {
                 .clipShape(Circle())
                 .scaleEffect(breathe)
                 .shadow(color: pal[0].opacity(mini ? 0.5 : 0.7), radius: size * 0.12)
+                .overlay { if Theme.current.hat { SantaHat(size: size * breathe) } }
 
                 if !mini && state.busy {
                     Circle()
@@ -2281,12 +2279,12 @@ struct OrbGlyph: View {
     var size: CGFloat = 20
     var body: some View {
         ZStack {
-            Circle().fill(AngularGradient(gradient: Gradient(colors: [Color(hex: 0x6366F1), Color(hex: 0xA855F7), Color(hex: 0x22D3EE), Color(hex: 0x6366F1)]), center: .center))
+            Circle().fill(AngularGradient(gradient: Gradient(colors: OllieState.idle.palette + [OllieState.idle.palette[0]]), center: .center))
             Circle().fill(RadialGradient(colors: [.white.opacity(0.8), .clear], center: UnitPoint(x: 0.3, y: 0.25), startRadius: 0, endRadius: size * 0.45))
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
-        .shadow(color: Color(hex: 0xA855F7).opacity(0.6), radius: 4)
+        .shadow(color: OllieState.idle.palette[1].opacity(0.6), radius: 4)
     }
 }
 
@@ -2708,7 +2706,7 @@ struct FullView: View {
                 Button { o.submitDraft() } label: {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.system(size: 20))
-                        .foregroundStyle(o.draft.trimmed.isEmpty ? .white.opacity(0.2) : Color(hex: 0xA78BFA))
+                        .foregroundStyle(o.draft.trimmed.isEmpty ? .white.opacity(0.2) : Theme.current.accentColor)
                 }
                 .buttonStyle(.plain)
                 .disabled(o.draft.trimmed.isEmpty)
@@ -2730,9 +2728,10 @@ struct FullView: View {
 /// and one line of status / reply sits underneath.
 struct NotchView: View {
     @EnvironmentObject var o: Ollie
+    @ObservedObject private var themes = ThemeStore.shared
     static let orbX: CGFloat = 23
     static let sideWidth: CGFloat = 46
-    static let extra: CGFloat = 92   // controls + type box when open
+    static let extra: CGFloat = 128  // controls, theme row and type box when open
     static var size: NSSize { NSSize(width: Notch.width + 2 * sideWidth, height: Notch.height + 22) }
     @State private var closeWork: DispatchWorkItem?
     @FocusState private var typing: Bool
@@ -2753,9 +2752,9 @@ struct NotchView: View {
                 Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
                 Text(title).font(.system(size: 9, weight: .semibold, design: .rounded))
             }
-            .foregroundStyle(on ? Color(hex: 0xF59E0B) : .white.opacity(0.85))
+            .foregroundStyle(on ? themes.theme.accentColor : .white.opacity(0.85))
             .frame(maxWidth: .infinity).frame(height: 36)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.white.opacity(0.07)))
+            .background(ThemedFill(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
         }.buttonStyle(.plain)
     }
 
@@ -2770,6 +2769,7 @@ struct NotchView: View {
                 chip("square.and.pencil", "New chat") { o.newChat() }
                 chip("chevron.up", "Hide") { o.hide() }
             }
+            ThemePicker()
             HStack(spacing: 8) {
                 TextField("Type to Ollie…", text: $o.draft)
                     .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(.white)
@@ -2777,11 +2777,11 @@ struct NotchView: View {
                     .onSubmit { o.submitDraft() }
                 Button { o.submitDraft() } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 18))
-                        .foregroundStyle(o.draft.trimmed.isEmpty ? .white.opacity(0.2) : Color(hex: 0xA78BFA))
+                        .foregroundStyle(o.draft.trimmed.isEmpty ? .white.opacity(0.2) : Theme.current.accentColor)
                 }.buttonStyle(.plain).disabled(o.draft.trimmed.isEmpty)
             }
             .padding(.leading, 12).padding(.trailing, 5).frame(height: 30)
-            .background(Capsule().fill(.white.opacity(0.07)))
+            .background(ThemedFill(shape: Capsule()))
         }
         .padding(.horizontal, 14).padding(.bottom, 12)
         .transition(.opacity)
@@ -2841,8 +2841,7 @@ struct NotchView: View {
         .onHover { hover($0) }
         // The black shape springs between sizes inside a window that's already big enough (see `onNotchOpen`).
         .background(alignment: .top) {
-            Notch.shape.fill(Color.black)
-                .frame(height: NotchView.size.height + (o.notchOpen ? NotchView.extra : 0))
+            ThemedPanelBackground(height: NotchView.size.height + (o.notchOpen ? NotchView.extra : 0))
                 .animation(.spring(response: 0.42, dampingFraction: o.notchOpen ? 0.78 : 0.9), value: o.notchOpen)
         }
     }
@@ -3063,6 +3062,7 @@ struct Shockwave: View {
 
 struct RootView: View {
     @EnvironmentObject var o: Ollie
+    @ObservedObject private var themes = ThemeStore.shared
     var body: some View {
         GeometryReader { g in
             ZStack {
@@ -3311,7 +3311,8 @@ final class OrbCursorModel: ObservableObject {
 
 struct OrbCursorView: View {
     @ObservedObject var m: OrbCursorModel
-    private let pal = OllieState.working.palette
+    @ObservedObject private var themes = ThemeStore.shared
+    private var pal: [Color] { OllieState.working.palette }
 
     var body: some View {
         if m.live {
@@ -3351,6 +3352,11 @@ struct OrbCursorView: View {
                             .fill(RadialGradient(colors: [pal[0].opacity(0.55), pal[1].opacity(0.2), .clear],
                                                  center: .center, startRadius: 4, endRadius: 30))
                             .frame(width: 60, height: 60)
+                        if themes.theme.particles != .none {
+                            ThemeParticlesView(kind: themes.theme.particles, colors: themes.theme.particleColorList, density: 1.2)
+                                .frame(width: 70, height: 70)
+                                .mask(Circle().fill(RadialGradient(colors: [.white, .clear], center: .center, startRadius: 10, endRadius: 35)))
+                        }
                         OrbView(state: .working, level: 0, size: 24, mini: true)
                     }
                     .scaleEffect(m.shown ? 1 : 0.2)
@@ -3360,8 +3366,11 @@ struct OrbCursorView: View {
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Capsule().fill(Color.black.opacity(0.55)))
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.15), lineWidth: 0.5))
+                        .background {
+                            if themes.theme.glass { GlassSurface(shape: Capsule(), tint: 0.25) }
+                            else { Capsule().fill(Color.black.opacity(0.55)) }
+                        }
+                        .overlay(Capsule().strokeBorder(themes.theme.accentColor.opacity(0.5), lineWidth: 0.6))
                         .position(x: p.x + 30, y: p.y + 20)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3775,20 +3784,30 @@ struct ScreenEffectView: View {
     }
 }
 
-private let showGradient = LinearGradient(colors: [Color(hex: 0xC4B5FD), Color(hex: 0x67E8F9), Color(hex: 0xF9A8D4)],
-                                          startPoint: .leading, endPoint: .trailing)
+private var showGradient: LinearGradient {
+    LinearGradient(colors: Theme.current.titleColors, startPoint: .leading, endPoint: .trailing)
+}
 
 private struct ShowGlass: View {
     var radius: CGFloat
     var body: some View {
+        let th = Theme.current
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         ZStack {
-            RoundedRectangle(cornerRadius: radius, style: .continuous).fill(.ultraThinMaterial)
-            RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Color.black.opacity(0.6))
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(LinearGradient(colors: OllieState.idle.palette.map { $0.opacity(0.55) },
-                                             startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2)
+            if th.glass {
+                GlassSurface(shape: shape, tint: 0.35)
+            } else {
+                shape.fill(.ultraThinMaterial)
+                shape.fill(LinearGradient(colors: [Color.black.opacity(0.6), th.panelColor.opacity(0.75)],
+                                          startPoint: .top, endPoint: .bottom))
+                if th.particles != .none {
+                    ThemeParticlesView(kind: th.particles, colors: th.particleColorList, density: 0.35).clipShape(shape).opacity(0.7)
+                }
+            }
+            shape.strokeBorder(LinearGradient(colors: OllieState.idle.palette.map { $0.opacity(th.glass ? 0.35 : 0.55) },
+                                              startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2)
         }
-        .shadow(color: Color(hex: 0x6366F1).opacity(0.35), radius: 28, y: 10)
+        .shadow(color: OllieState.idle.palette[0].opacity(0.35), radius: 28, y: 10)
         .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
     }
 }
@@ -4580,6 +4599,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         speedItem.submenu = speedMenu
         menu.addItem(speedItem)
 
+        let themeMenu = NSMenu()
+        for (i, t) in Theme.all.enumerated() {
+            item(t.name, #selector(pickTheme(_:)), on: ThemeStore.shared.theme == t, in: themeMenu, tag: i)
+        }
+        let themeItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
+        themeItem.submenu = themeMenu
+        menu.addItem(themeItem)
+
         let voiceMenu = NSMenu()
         let sel = VoiceIO.selected
         let kk = Kokoro.shared
@@ -4641,6 +4668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func toggleEyes() { Ollie.shared.toggleEyes() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
     @objc func toggleMute() { Ollie.shared.muted.toggle() }
+    @objc func pickTheme(_ sender: NSMenuItem) { withAnimation { ThemeStore.shared.theme = Theme.all[sender.tag] } }
     @objc func pickSpeed(_ sender: NSMenuItem) { Ollie.shared.speed = AgentBridge.Speed.allCases[sender.tag] }
     @objc func pickVoice(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
@@ -4659,6 +4687,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 // MARK: - Launch
 
 if CommandLine.arguments.contains("--claude-probe") { ClaudeMode.probe(); exit(0) }
+if let i = CommandLine.arguments.firstIndex(of: "--theme-sheet"), i + 1 < CommandLine.arguments.count {
+    let saved = ThemeStore.shared.theme
+    MainActor.assumeIsolated { ThemeSheet.render(to: CommandLine.arguments[i + 1]) }
+    ThemeStore.shared.theme = saved
+    exit(0)
+}
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
