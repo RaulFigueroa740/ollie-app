@@ -1205,7 +1205,7 @@ final class AgentBridge {
     - Not a Code chat (claude.ai in the browser, or the Claude app's Chat tab)? Read the page or window text instead \
     (see WHAT'S ON MY SCREEN) and take the commands from its code blocks.
     - Then do the setup yourself, right away, no asking:
-      1. Show the steps as a card titled "Setting up" (each command shortened to about 6 words), seconds 0 is not needed.
+      1. Show the steps as a card titled "Setting up" (each command shortened to about 6 words).
       2. Run the commands in order with Bash, starting in the PROJECT FOLDER (cd into it first; follow any cd in the steps). \
     Chain related ones with && in one Bash call; give installs a long timeout (600000).
       3. If a step fails, read the error and fix it once if the fix is obvious (missing tool → brew install it, wrong folder, \

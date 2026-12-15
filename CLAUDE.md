@@ -97,6 +97,11 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
 - **To-do list:** lives in the Apple Notes note named "To do" (a bulleted list). The persona reads it with
   `osascript -l JavaScript` and, for "what do I have today", shows it as a card titled "Today". Adding a task inserts a
   new `<li>` before the last `</ul>` of the note's body. The first time, macOS asks to let Ollie control Notes.
+- **Run what a Claude chat says:** "read this Claude chat and set it up" → the agent runs
+  `Resources/claude_chat.py` (copied into the bundle; `--list`, or title words to pick a chat; default = most recently active,
+  skipping Ollie's own sessions). It prints the chat's cwd, latest reply and the shell commands from its code blocks, in order.
+  The persona (CLAUDE CHATS section) shows them on a "Setting up" card, runs them with Bash in that folder, fixes an obvious
+  failure once, and sends servers / sudo / logins / interactive commands to Terminal (`do script`). Placeholders aren't invented.
 - **Claude mode (`ClaudeMode`, `ClaudeApp`, `ClaudeWatcher` in their own files):** talk to the Claude desktop app's
   Code tab by voice, with no model in the loop. Say "Claude mode" (or menu → Claude Mode): Claude opens on its Code tab,
   Ollie asks "Which project?" (card lists the sidebar's projects), then "New chat or recent?" (card: New chat + the 5 latest,
@@ -165,6 +170,7 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   then run `screencapture -x -o -l <id> out.png`.
 - To test the brain without the UI, run `claude` with the same flags as `AgentBridge.launch()`
   and pipe in a stream-json user message.
+
 
 ## Gotchas
 
