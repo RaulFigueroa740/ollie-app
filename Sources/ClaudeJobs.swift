@@ -1,0 +1,451 @@
+import AppKit
+
+// MARK: - Claude jobs (hand work to the Claude app, hear back when it's done)
+//
+// Ollie's agent gives work to the Claude desktop app's Code tab through 127.0.0.1:8180/claude/*, so it
+// never has to click around in Claude: /claude/send picks the project and chat, adds file paths, sends
+// the prompt, and starts a job. Ollie follows each job's transcript in the background, even when Claude
+// mode is off, and speaks up when Claude finishes. When Claude asks something or waits on a permission
+// card, Ollie switches into Claude mode on that chat so the answer can just be said; Claude mode leaves
+// again by itself once that job is done. "Is Claude done?" answers from the jobs and the sidebar.
+
+final class ClaudeJobs {
+    static let shared = ClaudeJobs()
+
+    enum State {
+        case working(String)                  // the tool it's on, or ""
+        case permission(String)               // the card's question
+        case asking(String, [String])
+        case done(String)                     // Claude's reply
+        case lost                             // its transcript never showed up
+    }
+
+    final class Job {
+        let id: Int
+        var project: String
+        let prompt: String
+        let started = Date()
+        var title = ""
+        var file: URL?
+        var state: State = .working("")
+        var changed = Date()
+        let watcher = ClaudeWatcher()
+        init(id: Int, project: String, prompt: String) { self.id = id; self.project = project; self.prompt = prompt }
+
+        var name: String { title.isEmpty ? "“\(ClaudeDigest.cap(prompt.components(separatedBy: .newlines).first ?? "", words: 6))”" : "“\(title)”" }
+        var finished: Bool { if case .done = state { return true }; if case .lost = state { return true }; return false }
+    }
+
+    private(set) var jobs: [Job] = []       // main thread only
+    private var nextId = 1
+    private let q = DispatchQueue(label: "ollie.claude-jobs", qos: .userInitiated)
+    private var o: Ollie { Ollie.shared }
+
+    // MARK: sending
+
+    struct Request {
+        var project: String?
+        var chat: String?          // "new", "current", "recent", or words of a chat's title
+        var text: String
+        var files: [String] = []
+        var model: String?
+        var effort: String?
+    }
+
+    /// Open the right chat in Claude and send `r.text` there, then follow it as a job.
+    /// Blocking (a few seconds): call it off the main thread. Returns the HTTP reply text.
+    func send(_ r: Request) -> (ok: Bool, text: String) {
+        var text = r.text.trimmed
+        guard !text.isEmpty else { return (false, "error: no text to send (put the prompt in the body)") }
+        var paths: [String] = []
+        for f in r.files where !f.trimmed.isEmpty {
+            let p = (f.trimmed as NSString).expandingTildeInPath
+            guard FileManager.default.fileExists(atPath: p) else { return (false, "error: no file at \(f)") }
+            paths.append(p)
+        }
+        if !paths.isEmpty {
+            text += "\n\n" + (paths.count == 1 ? "File: " : "Files:\n") + paths.map { paths.count == 1 ? $0 : "- \($0)" }.joined(separator: "\n")
+        }
+        guard Self.openClaude() else { return (false, "error: couldn't open the Claude app") }
+        ClaudeApp.ensureCodeTab()
+        var projects = ClaudeApp.projects()
+        guard !projects.isEmpty else { return (false, "error: can't read Claude's sidebar (is the Code tab showing?)") }
+
+        var target: ClaudeProject?
+        if let name = r.project?.trimmed, !name.isEmpty {
+            guard let p = ClaudeMatch.best(name, projects, floor: 0.55, name: { [$0.name, $0.folder] }) else {
+                return (false, "error: no Claude project like \"\(name)\". Projects: " + projects.map(\.name).joined(separator: ", "))
+            }
+            target = p
+        }
+        let current = ClaudeApp.currentChat()
+        let chat = ClaudeMatch.words(r.chat ?? "").joined(separator: " ")
+        let mode = chat.isEmpty ? (target == nil ? "current" : "new") : chat
+        var whereTo = "", title = "", projectName = target?.name ?? ""
+
+        switch mode {
+        case "new", "new chat", "new session", "a new chat", "fresh":
+            // No project named: a general chat ("No folder"), else the open chat's project.
+            let general = projects.first { ClaudeMatch.key($0.name) == "nofolder" || ClaudeMatch.key($0.folder) == "nofolder" }
+            guard let p = target ?? general ?? projects.first(where: { p in p.sessions.contains { $0.title == current } }) else {
+                return (false, "error: which project? Pass project=<name>. Projects: " + projects.map(\.name).joined(separator: ", "))
+            }
+            var ok = ClaudeApp.press(p.newSession)
+            if !ok { ok = ClaudeApp.projects().first { $0.folder == p.folder }.map { ClaudeApp.press($0.newSession) } ?? false }
+            guard ok else { return (false, "error: couldn't start a new chat in \(p.name)") }
+            Thread.sleep(forTimeInterval: 0.6)
+            projectName = p.name
+            whereTo = "a new chat in \(p.name)"
+        case "current", "this", "this chat", "open", "the open chat", "same", "same chat", "on screen":
+            guard let t = current else {
+                return (false, "error: no chat is open in Claude. Pass project=<name> (a new chat), or chat=<title words>")
+            }
+            title = t
+            projectName = projects.first { p in p.sessions.contains { $0.title == t } }?.name ?? ""
+            whereTo = "the open chat “\(t)”"
+        default:
+            let recent = ["recent", "latest", "last", "last chat", "most recent", "recent chat"].contains(mode)
+            var pool: [(ClaudeProject, (title: String, el: AXUIElement, status: String))] = []
+            if let p = target, p.sessions.isEmpty, let h = p.heading {   // collapsed in the sidebar: open it up
+                _ = ClaudeApp.press(h)
+                Thread.sleep(forTimeInterval: 0.5)
+                projects = ClaudeApp.projects()
+            }
+            for p in projects where target == nil || p.folder == target?.folder { for s in p.sessions { pool.append((p, s)) } }
+            let hit: (ClaudeProject, (title: String, el: AXUIElement, status: String))?
+            if recent { hit = target == nil ? nil : pool.first }
+            else { hit = ClaudeMatch.best(r.chat ?? "", pool, floor: 0.5, name: { [$0.1.title] }) }
+            guard let hit else {
+                let some = pool.prefix(8).map { "“\($0.1.title)”" }.joined(separator: ", ")
+                return (false, recent ? "error: recent needs project=<name>" : "error: no chat like \"\(r.chat ?? "")\"" + (some.isEmpty ? "" : ". Recent chats: \(some)"))
+            }
+            title = hit.1.title
+            projectName = hit.0.name
+            if title != current {
+                guard ClaudeApp.press(hit.1.el) else { return (false, "error: couldn't open “\(title)”") }
+                Thread.sleep(forTimeInterval: 0.7)
+            }
+            whereTo = "“\(title)” in \(hit.0.name)"
+        }
+
+        if r.model != nil || r.effort != nil {
+            let m = r.model.flatMap { ClaudeMode.modelName($0) }
+            let e = r.effort.flatMap { ClaudeMode.effortName($0) }
+            let got = ClaudeApp.setModel(m, effort: e)
+            if (m != nil && !got.model) || (e != nil && !got.effort) { olog("claude jobs: couldn't fully set model \(m ?? "-") / \(e ?? "-")") }
+        }
+
+        let sem = DispatchSemaphore(value: 0)
+        var sent = false
+        DispatchQueue.main.async { ClaudeApp.send(text) { ok, _ in sent = ok; sem.signal() } }
+        guard sem.wait(timeout: .now() + 25) == .success, sent else {
+            return (false, "error: couldn't type into Claude's prompt box")
+        }
+        let id: Int = DispatchQueue.main.sync {
+            let j = self.track(project: projectName, title: title, prompt: text)
+            self.o.note("Sent to Claude: \(whereTo)", icon: "paperplane")
+            return j.id
+        }
+        olog("claude jobs: #\(id) sent to \(whereTo) (\(text.count) chars)")
+        return (true, "sent to \(whereTo); job #\(id). Ollie will say when Claude finishes or needs the user. Reply to the user now; don't wait.")
+    }
+
+    /// Open Claude (or bring it forward) and wait until its sidebar can be read.
+    private static func openClaude() -> Bool {
+        let sem = DispatchSemaphore(value: 0)
+        var ok = false
+        DispatchQueue.main.async { ClaudeApp.open { r in ok = r; sem.signal() } }
+        return sem.wait(timeout: .now() + 20) == .success && ok
+    }
+
+    // MARK: following jobs
+
+    @discardableResult
+    private func track(project: String, title: String, prompt: String, file: URL? = nil) -> Job {
+        let j = Job(id: nextId, project: project, prompt: prompt)
+        nextId += 1
+        j.title = title
+        j.watcher.onFound = { [weak self, weak j] url in
+            guard let self, let j else { return }
+            self.found(j, url)
+        }
+        j.watcher.onUpdate = { [weak self, weak j] u in
+            guard let self, let j else { return }
+            self.update(j, u)
+        }
+        if let file { j.watcher.follow(file: file); found(j, file) } else { j.watcher.follow(prompt: prompt) }
+        jobs.append(j)
+        // Keep the 20 newest; drop old finished ones first.
+        while jobs.count > 20 {
+            let i = jobs.firstIndex(where: \.finished) ?? 0
+            jobs[i].watcher.forget()
+            jobs.remove(at: i)
+        }
+        return j
+    }
+
+    /// A chat Claude mode was following when it was left: keep an ear on it.
+    func adopt(file: URL, title: String, project: String) {
+        if jobs.contains(where: { $0.file == file && !$0.finished }) { return }
+        let prompt = ClaudeWatcher.tail(file).reversed().lazy.compactMap { ClaudeWatcher.promptText($0) }.first ?? title
+        track(project: project, title: title, prompt: prompt, file: file)
+    }
+
+    private func found(_ j: Job, _ url: URL) {
+        j.file = url
+        // Only one job follows a chat: a newer message to the same chat takes over.
+        for other in jobs where other !== j && other.file == url && !other.finished {
+            other.watcher.forget()
+            other.state = .done("")
+        }
+        if j.title.isEmpty {
+            q.asyncAfter(deadline: .now() + 6) { [weak j] in   // a new chat gets its title after a few seconds
+                guard let j, let t = ClaudeWatcher.title(of: url) else { return }
+                DispatchQueue.main.async { j.title = t }
+            }
+        }
+    }
+
+    private func update(_ j: Job, _ u: ClaudeWatcher.Update) {
+        j.changed = Date()
+        if j.title.isEmpty, let f = j.file, let t = ClaudeWatcher.title(of: f) { j.title = t }
+        let claudeModeHasIt = ClaudeMode.shared.isFollowing(j.file)
+        switch u {
+        case .finished(let reply):
+            j.state = .done(reply)
+            j.watcher.stop()
+            guard !claudeModeHasIt else { return }
+            olog("claude jobs: #\(j.id) done")
+            whenFree { [self] in
+                let plain = ClaudeDigest.plain(reply)
+                o.note("Claude: \(plain.prefix(220))\(plain.count > 220 ? "…" : "")", icon: "text.bubble")
+                DoneRing.shared.pop()
+                if let qn = ClaudeDigest.question(reply), !ClaudeMode.shared.active {
+                    ClaudeMode.shared.attach(job: j, ask: (qn, []), intro: "Claude asks")
+                } else {
+                    let line = ClaudeDigest.spoken(reply)
+                    o.announce(line.isEmpty ? "Claude's done with \(j.name)." : "Claude's done. \(line)",
+                               chat: "Claude finished \(j.name)")
+                }
+            }
+        case .asking(let qn, let options):
+            j.state = .asking(qn, options)
+            guard !claudeModeHasIt else { return }
+            olog("claude jobs: #\(j.id) asks: \(qn.prefix(80))")
+            whenFree { [self] in
+                if ClaudeMode.shared.active { o.announce("Claude has a question in \(j.name).") }
+                else { ClaudeMode.shared.attach(job: j, ask: (qn, options), intro: "Claude asks") }
+            }
+        case .waitingOnTool(let tool):
+            j.state = .working(tool)
+            guard !claudeModeHasIt else { return }
+            // A tool that's been quiet for a while: is a permission card waiting for it?
+            let title = j.title
+            q.async { [weak self, weak j] in
+                let chats = ClaudeApp.projects().flatMap(\.sessions)
+                let status = chats.first { $0.title == title }?.status.lowercased() ?? ""
+                let flagged = status.contains("need") || status.contains("permission") || status.contains("waiting")
+                let onScreen = ClaudeApp.permissionPrompt()
+                let mine = title.isEmpty || ClaudeApp.currentChat() == title
+                guard flagged || (onScreen != nil && mine) else { return }
+                DispatchQueue.main.async {
+                    guard let self, let j, case .working = j.state else { return }
+                    j.state = .permission(onScreen ?? "Claude wants to use \(tool).")
+                    olog("claude jobs: #\(j.id) waits for permission (\(tool))")
+                    self.whenFree {
+                        if ClaudeMode.shared.active { self.o.announce("Claude needs permission in \(j.name).") }
+                        else { ClaudeMode.shared.attach(job: j, ask: nil, intro: "") }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Run `f` once Ollie isn't busy with you (not listening, thinking, working or talking); 2 minutes at most.
+    private func whenFree(_ tries: Int = 0, _ f: @escaping () -> Void) {
+        let busy = o.holding || o.agent.isRunning || [.thinking, .speaking].contains(o.state)
+        if busy, tries < 240 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.whenFree(tries + 1, f) }
+            return
+        }
+        f()
+    }
+
+    // MARK: status
+
+    /// Every job and every busy chat in Claude's sidebar, as text for the agent (and the card).
+    func status(full: Bool) -> String {
+        let chats = ClaudeApp.projects().flatMap { p in p.sessions.map { (p.name, $0.title, $0.status) } }
+        let current = ClaudeApp.currentChat()
+        let list: [Job] = DispatchQueue.main.sync {
+            for j in jobs where j.file == nil && !j.finished && Date().timeIntervalSince(j.started) > 200 { j.state = .lost }
+            return jobs
+        }
+        var lines: [String] = []
+        if list.isEmpty { lines.append("No jobs sent through Ollie yet.") }
+        else { lines.append("Jobs Ollie sent (newest last):") }
+        for j in list.suffix(full ? 20 : 8) {
+            let ago = Self.ago(j.changed)
+            var l = "#\(j.id) \(j.project.isEmpty ? "" : j.project + " · ")\(j.name) · "
+            switch j.state {
+            case .working(let tool): l += "working for \(Self.ago(j.started).replacingOccurrences(of: " ago", with: ""))" + (tool.isEmpty ? "" : " (on \(tool))")
+            case .permission(let qn): l += "waiting for permission: \(qn)"
+            case .asking(let qn, let opts): l += "asks: \(qn)" + (opts.isEmpty ? "" : " Options: " + opts.joined(separator: " / "))
+            case .done(let reply):
+                let plain = ClaudeDigest.plain(reply)
+                l += "done \(ago)" + (plain.isEmpty ? "" : ": " + (full ? reply.trimmed : String(plain.prefix(400)) + (plain.count > 400 ? "…" : "")))
+            case .lost: l += "sent, but its transcript never showed up"
+            }
+            lines.append(l)
+        }
+        let busy = chats.filter { !$0.2.isEmpty }
+        if !busy.isEmpty {
+            lines.append("Claude app chats with a status:")
+            for c in busy { lines.append("\(c.0) · “\(c.1)” · \(c.2)") }
+        }
+        if let current {
+            lines.append("Open on screen: “\(current)”")
+            if full, !list.contains(where: { $0.title == current }), let f = ClaudeWatcher.findSession(titled: current),
+               case .finished(let reply)? = ClaudeWatcher.analyze(f)?.update {
+                lines.append("Its latest reply:\n\(reply.trimmed)")
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func ago(_ d: Date) -> String {
+        let s = Int(Date().timeIntervalSince(d))
+        if s < 60 { return "just now" }
+        if s < 3600 { return "\(s / 60) min ago" }
+        return "\(s / 3600) h ago"
+    }
+
+    /// "Is Claude done?" spoken: one line, plus a card of what's going on.
+    private func speakStatus() {
+        q.async { [self] in
+            let chats = ClaudeApp.projects().flatMap { p in p.sessions.map { (p.name, $0.title, $0.status) } }
+            DispatchQueue.main.async { [self] in
+                var items: [String] = []
+                var working: [String] = [], needs: [String] = [], done: [String] = []
+                for j in jobs.suffix(6) {
+                    switch j.state {
+                    case .working: working.append(j.name); items.append("⏳ \(j.name)")
+                    case .permission, .asking: needs.append(j.name); items.append("✋ \(j.name) needs you")
+                    case .done where Date().timeIntervalSince(j.changed) < 3600: done.append(j.name); items.append("✓ \(j.name)")
+                    default: break
+                    }
+                }
+                for c in chats where !c.2.isEmpty && !jobs.contains(where: { $0.title == c.1 && !$0.finished }) {
+                    let s = c.2.lowercased()
+                    if s.contains("run") { working.append("“\(c.1)”"); items.append("⏳ \(c.1)") }
+                    else if s.contains("need") || s.contains("wait") || s.contains("permission") { needs.append("“\(c.1)”"); items.append("✋ \(c.1) needs you") }
+                    else if s.contains("unread") { items.append("✓ \(c.1) (unread)") }
+                }
+                let line: String
+                if !needs.isEmpty { line = "\(needs[0]) needs you." }
+                else if working.count == 1 { line = "Still working on \(working[0])." }
+                else if working.count > 1 { line = "\(working.count) chats still working." }
+                else if let d = done.last { line = "Claude's done with \(d)." }
+                else { line = "Claude's not working on anything." }
+                if !items.isEmpty, let spec = try? ScreenSpec(json: ["title": "Claude", "items": Array(items.prefix(8)), "position": "top-right"]) {
+                    ScreenShow.shared.show(spec)
+                }
+                o.announce(line)
+            }
+        }
+    }
+
+    // MARK: spoken commands (Claude mode off)
+
+    private static let claudeNames: Set<String> = ["claude", "claudes", "cloud", "clouds", "clawed", "claud", "clod", "clawd", "claw", "claws"]
+
+    /// "Is Claude done?", and "allow"/"deny" while a job waits on a permission card. Returns true if handled.
+    func handle(_ text: String) -> Bool {
+        let w = ClaudeMatch.words(text).filter { !["ollie", "olly", "hey", "um", "uh", "so", "yo", "okay", "ok"].contains($0) }
+        guard !w.isEmpty, w.count <= 8 else { return false }
+        let s = w.joined(separator: " ")
+        let asks: Set<String> = ["is", "how", "hows", "what", "whats", "did", "has", "are", "any", "status", "check"]
+        if asks.contains(w[0]) || (Self.claudeNames.contains(w[0]) && w.count <= 4),
+           w.contains(where: Self.claudeNames.contains),
+           w.contains(where: ["done", "doing", "finished", "finish", "status", "working", "progress", "up", "ready"].contains),
+           w.contains(where: ["is", "s", "how", "what", "did", "has", "status", "are"].contains) {
+            speakStatus()
+            return true
+        }
+        if let j = jobs.last(where: { if case .permission = $0.state { return true }; return false }) {
+            let allow = ["allow", "allow it", "approve", "approve it", "always allow", "allow claude", "yes allow"].contains(s)
+            let deny = ["deny", "deny it", "don t allow", "dont allow", "reject", "deny claude"].contains(s)
+            guard allow || deny else { return false }
+            let title = j.title
+            q.async { [self] in
+                ClaudeApp.show(chat: title)
+                let ok = ClaudeApp.answerPermission(allow: allow, always: s.contains("always"))
+                DispatchQueue.main.async { [self] in
+                    if ok { j.state = .working(""); o.note(allow ? "Allowed" : "Denied", icon: allow ? "checkmark.shield" : "xmark.shield") }
+                    else { o.announce("No permission card on screen.") }
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    // MARK: HTTP (/claude/…)
+
+    func http(_ method: String, _ path: String, _ body: Data) -> (status: String, text: String) {
+        let route = path.split(separator: "?").first.map(String.init) ?? path
+        let qy = ScreenServer.query(path)
+        switch route {
+        case "/claude/send":
+            var r = Request(project: qy["project"], chat: qy["chat"], text: "", files: ScreenServer.queryAll(path, "file"),
+                            model: qy["model"], effort: qy["effort"])
+            let raw = String(decoding: body, as: UTF8.self)
+            if raw.trimmed.hasPrefix("{"), let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], obj["text"] != nil {
+                r.text = obj["text"] as? String ?? ""
+                r.project = obj["project"] as? String ?? r.project
+                r.chat = obj["chat"] as? String ?? r.chat
+                r.model = obj["model"] as? String ?? r.model
+                r.effort = obj["effort"] as? String ?? r.effort
+                if let fs = obj["files"] as? [String] { r.files += fs } else if let f = obj["files"] as? String { r.files.append(f) }
+            } else {
+                r.text = raw
+            }
+            if r.text.trimmed.isEmpty, let t = qy["text"] { r.text = t }
+            let res = send(r)
+            return (res.ok ? "200 OK" : "400 Bad Request", res.text)
+        case "/claude/status", "/claude":
+            return ("200 OK", status(full: qy["full"] != nil))
+        case "/claude/projects":
+            guard Self.openClaude() else { return ("400 Bad Request", "error: couldn't open the Claude app") }
+            ClaudeApp.ensureCodeTab()
+            let ps = ClaudeApp.projects()
+            let current = ClaudeApp.currentChat()
+            var out = ps.map { p in
+                "\(p.name) (\(p.folder)): " + (p.sessions.isEmpty ? "no chats listed" :
+                    p.sessions.prefix(6).map { "“\($0.title)”" + ($0.status.isEmpty ? "" : " [\($0.status)]") }.joined(separator: ", "))
+            }
+            if let current { out.append("Open on screen: “\(current)”") }
+            return ("200 OK", out.joined(separator: "\n"))
+        case "/claude/model":
+            var m = qy["model"], e = qy["effort"]
+            if let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] {
+                m = obj["model"] as? String ?? m
+                e = obj["effort"] as? String ?? e
+            }
+            let mm = m.flatMap { ClaudeMode.modelName($0) }, ee = e.flatMap { ClaudeMode.effortName($0) }
+            guard mm != nil || ee != nil else { return ("400 Bad Request", "error: give model (Opus, Sonnet, Haiku) and/or effort (low, medium, high, max)") }
+            guard Self.openClaude() else { return ("400 Bad Request", "error: couldn't open the Claude app") }
+            let r = ClaudeApp.setModel(mm, effort: ee)
+            let ok = (mm == nil || r.model) && (ee == nil || r.effort)
+            return (ok ? "200 OK" : "400 Bad Request", ok ? "set \([mm, ee].compactMap { $0 }.joined(separator: ", ")) on the open chat" : "error: couldn't change it in the model menu (model set: \(r.model), effort set: \(r.effort))")
+        case "/claude/permission":
+            let allow = !["0", "false", "no", "deny"].contains((qy["allow"] ?? "1").lowercased())
+            if let t = qy["chat"] { ClaudeApp.show(chat: t) }
+            let card = ClaudeApp.permissionPrompt()
+            let ok = ClaudeApp.answerPermission(allow: allow, always: qy["always"] != nil)
+            return ok ? ("200 OK", "\(allow ? "allowed" : "denied")\(card.map { ": \($0)" } ?? "")") : ("400 Bad Request", "error: no permission card on the open chat")
+        default:
+            return ("404 Not Found", "use POST /claude/send, GET /claude/status, /claude/projects, POST /claude/model, /claude/permission?allow=1")
+        }
+    }
+}

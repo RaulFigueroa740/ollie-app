@@ -24,7 +24,9 @@ struct ClaudeProject {
     var folder: String        // from "New session in <folder>"
     var newSession: AXUIElement
     var heading: AXUIElement?
-    var sessions: [(title: String, el: AXUIElement)] = []
+    /// Listed chats, most recent first. `status` is what the sidebar says after the title ("Running",
+    /// "Unread response", "Needs input"…), "" when idle.
+    var sessions: [(title: String, el: AXUIElement, status: String)] = []
 }
 
 enum ClaudeApp {
@@ -173,11 +175,40 @@ enum ClaudeApp {
                 continue
             }
             if n.role == "AXLink", !out.isEmpty, lastHeading == nil {
-                let title = clean(n.name.isEmpty ? label(side, i) : n.name)
-                if !title.isEmpty { out[out.count - 1].sessions.append((title, n.el)) }
+                let raw = n.name.isEmpty ? label(side, i) : n.name
+                let title = clean(raw)
+                let status = String(raw.trimmingCharacters(in: .whitespaces).dropFirst(title.count)).trimmingCharacters(in: .whitespaces)
+                if !title.isEmpty { out[out.count - 1].sessions.append((title, n.el, status)) }
             }
         }
         return out
+    }
+
+    /// The chat open in the main pane (its title, the pane's first heading that names a sidebar chat).
+    static func currentChat() -> String? {
+        let nodes = snapshot()
+        let side = Array(region(nodes, "Sidebar"))
+        var titles = Set<String>()
+        for (i, n) in side.enumerated() where n.role == "AXLink" {
+            let t = clean(n.name.isEmpty ? label(side, i) : n.name)
+            if !t.isEmpty { titles.insert(t) }
+        }
+        let main = region(nodes, "Primary pane")
+        return main.prefix(80).first { $0.role == "AXHeading" && titles.contains(clean($0.name)) }.map { clean($0.name) }
+    }
+
+    /// Put the chat titled `title` on screen (press its sidebar link) unless it's already there.
+    @discardableResult
+    static func show(chat title: String) -> Bool {
+        guard !title.isEmpty else { return false }
+        if currentChat() == title { return true }
+        guard let s = projects().lazy.flatMap(\.sessions).first(where: { $0.title == title }) else { return false }
+        guard press(s.el) else { return false }
+        for _ in 0..<12 {
+            Thread.sleep(forTimeInterval: 0.15)
+            if currentChat() == title { return true }
+        }
+        return true
     }
 
     /// An element's visible text, from the text inside it (for elements without a name).
@@ -575,6 +606,38 @@ final class ClaudeWatcher {
             if let data = try? Data(contentsOf: f, options: .alwaysMapped), data.range(of: nd) != nil { return f }
         }
         return nil
+    }
+
+    /// Ollie's own agent runs Claude Code too; its transcripts are never a Claude app chat.
+    static let ollieDir = "-" + (NSHomeDirectory() + "/Library/Application Support/Ollie")
+        .dropFirst().replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: " ", with: "-")
+
+    /// The transcript changed most recently (skipping Ollie's own), if within `within` seconds.
+    static func newestSession(within: TimeInterval = 7 * 86400) -> URL? {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return nil }
+        var best: (URL, Date)?
+        let cutoff = Date().addingTimeInterval(-within)
+        for d in dirs where d.lastPathComponent != ollieDir {
+            for f in (try? fm.contentsOfDirectory(at: d, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            where f.pathExtension == "jsonl" {
+                guard let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                      m > cutoff, m > (best?.1 ?? .distantPast) else { continue }
+                best = (f, m)
+            }
+        }
+        return best?.0
+    }
+
+    /// The chat's title as the Claude app shows it (the transcript's latest "customTitle"), if it has one yet.
+    static func title(of url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped),
+              let r = data.range(of: Data("\"customTitle\":".utf8), options: .backwards) else { return nil }
+        let start = data[..<r.lowerBound].lastIndex(of: 0x0A).map { $0 + 1 } ?? data.startIndex
+        let end = data[r.upperBound...].firstIndex(of: 0x0A) ?? data.endIndex
+        guard let e = try? JSONSerialization.jsonObject(with: data[start..<end]) as? [String: Any],
+              let t = e["customTitle"] as? String, !t.trimmed.isEmpty else { return nil }
+        return t.trimmed
     }
 
     /// What the session is doing now, judged from its latest turn.

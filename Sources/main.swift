@@ -705,7 +705,9 @@ final class Whisper {
     /// Nudges spelling of words Ollie hears a lot: the names and words in memory.md's Vocabulary.
     private var prompt: String {
         var words: [String] = []
-        for w in ["Ollie"] + Memory.vocabulary() where !words.contains(w) && (words.joined(separator: ", ").count + w.count) < 220 {
+        let misheard: Set<String> = ["cloud mode", "claw mode", "cloud", "clawed"]   // these would teach Whisper the slip
+        for w in ["Ollie", "Claude", "Claude mode"] + Memory.vocabulary()
+        where !words.contains(w) && !misheard.contains(w.lowercased()) && (words.joined(separator: ", ").count + w.count) < 220 {
             words.append(w)
         }
         return "Hey Ollie. " + words.joined(separator: ", ") + "."
@@ -1224,6 +1226,33 @@ final class AgentBridge {
     - Draw what they asked, the way they described it; it keeps running on its own. Reply in 6 words. \
     "Stop"/"clear it" ends it: curl -s -X POST localhost:8180/clear
     - If the reply says Ollie needs Screen Recording permission, tell the user "Allow Ollie screen recording first."
+
+    CLAUDE (hand work to the Claude app; it does the real job, you're the messenger)
+    - Anything for the Claude app ("have Claude…", "tell Claude…", "ask Claude to…", "new chat in <project>…", \
+    "send/give/put this in Claude", "tell it…" while a Claude chat is open, "make a Claude session that…"): never click \
+    around in Claude. ONE Bash call sends it, opening the right project and chat:
+      curl -s "localhost:8180/claude/send?project=ollie&chat=new" --data-binary @- <<'TEXT'
+      <the prompt for Claude>
+      TEXT
+      project: a Claude project, as the user said it (spaces as +; fuzzy is fine; ollie, fern, websites, crypto-bot-hq…); \
+    leave it out for things that aren't about a project (homework, questions, files to explain). \
+    chat: new (the default when there's a project; with no project it's a general chat), current (the chat open on screen; \
+    the default with no project), \
+    recent, or words from a chat's title. Add &file=<path> (spaces as %20) once per file to give Claude: a download, \
+    a screenshot or [BOX] image, a recording, a document. &model=Opus|Sonnet|Haiku and &effort=low|medium|high|max only when asked.
+    - The prompt is the job description Claude works from, so write it well: first person, as the user would type it; fix \
+    speech-to-text slips (names from WHAT YOU'VE LEARNED); keep every detail they said; add the context Claude can't see \
+    (what "this"/"it"/"the page" is: the URL, the text on screen, the file's path). Don't drop or invent requirements. \
+    The 6-word limit is only for your spoken reply, never for Claude's prompt.
+    - Something to capture first (a photo, a recording, a screenshot)? Do that, then send its path with &file=.
+    - Don't wait for Claude or check on it. Reply "Sent to Claude." Ollie tells the user by itself when Claude finishes, \
+    asks something, or needs permission (and then listens for their answer).
+    - "Is Claude done?", "what's Claude doing?", "how are my Claude jobs?": curl -s localhost:8180/claude/status \
+    (every job and every busy chat). "What did Claude say?" or anything about its reply: curl -s "localhost:8180/claude/status?full=1".
+    - Projects and recent chats: curl -s localhost:8180/claude/projects. Model or effort of the open chat: \
+    curl -s "localhost:8180/claude/model?model=Sonnet&effort=high". A permission card: curl -s "localhost:8180/claude/permission?allow=1" \
+    (allow=0 denies, &always=1 always allows).
+    - The reply says "sent to …" or "error: …" with what to fix (the real project or chat names): fix it and retry once.
 
     CLAUDE CHATS → RUN WHAT THEY SAY
     - "Read this Claude chat", "do what Claude said", "run the commands from the chat", "set it up like Claude said": \
@@ -2053,6 +2082,7 @@ final class Ollie: ObservableObject {
             return
         }
         if ClaudeMode.shared.handle(text) { return }   // "Claude mode", and everything said while in it
+        if ClaudeJobs.shared.handle(text) { return }   // "is Claude done?", "allow" for a job's permission card
         if Self.eyesOnPhrases.contains(norm) { setEyes(true); return }
         if Self.eyesOffPhrases.contains(norm) { setEyes(false); return }
         if Self.eyesCalibratePhrases.contains(norm) { Eyes.shared.calibrate(); return }
@@ -4360,6 +4390,17 @@ final class ScreenServer {
         return .complete(parts.first.map(String.init) ?? "", parts.count > 1 ? String(parts[1]) : "/", Data(body.prefix(len)))
     }
 
+    /// Every value of a repeated query parameter (`?file=a&file=b`), percent-decoded.
+    static func queryAll(_ path: String, _ name: String) -> [String] {
+        guard let q = path.split(separator: "?", maxSplits: 1).dropFirst().first else { return [] }
+        return q.split(separator: "&").compactMap { kv in
+            let p = kv.split(separator: "=", maxSplits: 1).map {
+                String($0).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? String($0)
+            }
+            return p.count == 2 && p[0] == name ? p[1] : nil
+        }
+    }
+
     /// Query string → [name: value], percent-decoded (+ is a space).
     static func query(_ path: String) -> [String: String] {
         var out: [String: String] = [:]
@@ -4473,9 +4514,11 @@ final class ScreenServer {
         case "/clear":
             DispatchQueue.main.async { ScreenShow.shared.clear() }
             text = "cleared"
+        case let r where r == "/claude" || r.hasPrefix("/claude/"):
+            (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /draw, /track, /clear, GET /look, /eyes or /become"
+            text = "use POST /show, /draw, /track, /clear, GET /look, /eyes, /become, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"

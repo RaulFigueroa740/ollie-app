@@ -155,6 +155,22 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   skipping Ollie's own sessions). It prints the chat's cwd, latest reply and the shell commands from its code blocks, in order.
   The persona (CLAUDE CHATS section) shows them on a "Setting up" card, runs them with Bash in that folder, fixes an obvious
   failure once, and sends servers / sudo / logins / interactive commands to Terminal (`do script`). Placeholders aren't invented.
+- **Claude jobs (`ClaudeJobs`, in `Sources/ClaudeJobs.swift`):** how Ollie's agent hands work to the Claude desktop app's
+  Code tab without clicking around. `POST 127.0.0.1:8180/claude/send?project=…&chat=new|current|recent|<title words>&file=<path>…`
+  with the prompt as the body (or JSON `{text, project, chat, files, model, effort}`): opens Claude, picks the project (fuzzy)
+  and chat, sets model/effort if asked, appends the file paths to the prompt (Claude reads them itself), pastes and sends, and
+  starts a job. Defaults: no project = the chat open on screen; `chat=new` with no project = a "No folder" chat. Each job
+  follows its transcript (`ClaudeWatcher`) in the background, even with Claude mode off, and Ollie speaks up when it finishes
+  ("Claude's done. <first sentence>", plus the done ring), once Ollie isn't busy with you (`whenFree`). When Claude asks
+  something (AskUserQuestion, or a reply ending in a question) or a permission card waits (sidebar status "Needs…", or the card
+  on screen), Ollie switches Claude mode on for that chat (`ClaudeMode.attach`) and listens; Claude mode leaves by itself when
+  that job is done or nothing is said in 8 s. `GET /claude/status` (`?full=1` for whole replies) lists jobs and every chat
+  with a sidebar status ("Running", "Unread response"); `/claude/projects`, `/claude/model?model=&effort=`,
+  `/claude/permission?allow=1|0`. Spoken without Claude mode: "is Claude done?" / "how's Claude doing?" (card + one line),
+  and "allow"/"deny" while a job waits on a permission card. The persona's CLAUDE section tells the agent to write Claude a
+  full first-person prompt (fixing speech slips, adding what "this" is) and reply "Sent to Claude." without waiting.
+  The sidebar's chat status and the open chat's title (first heading in "Primary pane") come from `ClaudeApp.projects()` /
+  `currentChat()`; a transcript's title is its last `customTitle` (`ClaudeWatcher.title(of:)`).
 - **Claude mode (`ClaudeMode`, `ClaudeApp`, `ClaudeWatcher` in their own files):** talk to the Claude desktop app's
   Code tab by voice, with no model in the loop. Say "Claude mode" (or menu → Claude Mode): Claude opens on its Code tab,
   Ollie asks "Which project?" (card lists the sidebar's projects), then "New chat or recent?" (card: New chat + the 5 latest,
@@ -176,6 +192,11 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   option. If a tool waits and Allow/Deny buttons show, Ollie reads the card's question and asks "Allow or deny?".
   Transcript lines are filtered to messages (`"role":"user|assistant"` near the start) and the huge `api-request*` dumps
   skipped, so a new chat is found even though its first prompt sits behind megabytes of request data.
+  "Claude mode, the chat that's already open" / "this chat" / "current" talks to the chat on screen (`openCurrent`). Before
+  each message Claude mode puts its own chat back on screen if something else opened another (`ClaudeApp.show(chat:)`).
+  Leaving Claude mode while Claude still works turns that chat into a job, so you still hear when it's done.
+  Mishearings accepted: claw/claws/clog/clogged + mode/moon/mood. Whisper's prompt always includes "Claude, Claude mode" and
+  drops "cloud mode" from memory's vocabulary (it taught Whisper the slip).
   `Ollie --claude-probe` (via `open -n -W ~/Applications/Ollie.app --args --claude-probe`) logs what it reads, then quits.
 - **Push-to-talk (`FnKeyWatcher` → `AppDelegate.fnDown/fnUp/fnCancel` → `Ollie.pttBegin/pttEnd`):**
   On this Mac, Fn never arrives as a key event (not even to a session event tap), so Fn is read
@@ -228,6 +249,7 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/DoneRing.swift`: the "task done" orb ring pop-up under the notch.
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
+- `Sources/ClaudeJobs.swift`: jobs handed to the Claude app (`/claude/*` endpoints, background follow-up, spoken status).
 - `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.
 - `Resources/Info.plist`: bundle id `local.ollie.agent`, LSUIElement, mic + speech usage strings.
 - `Resources/make_icon.swift`: draws the orb icon.

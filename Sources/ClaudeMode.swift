@@ -6,9 +6,11 @@ import Combine
 // "Claude mode" → Claude opens on its Code tab → "Which project?" → "New chat or recent?" →
 // "What should I send?" → the prompt is pasted and sent. From then on everything you say goes
 // to that Claude chat. When Claude finishes, Ollie says its question (or first sentence) and
-// listens for your answer, hands-free. AskUserQuestion choices are picked by name or number.
-// Ollie never clicks Allow on Claude's permission prompts: it tells you one is waiting.
-// "Exit Claude mode" (or "stop") goes back to normal Ollie.
+// listens for your answer, hands-free. AskUserQuestion choices are picked by name or number,
+// and "allow"/"deny" press a permission card's buttons. "Exit Claude mode" goes back to normal Ollie
+// (a chat still working becomes a job, so you still hear when it's done). A background job
+// (ClaudeJobs) that needs you switches Claude mode on for its chat (`attach`), and Claude mode
+// leaves again by itself once that job is done or you say nothing.
 
 final class ClaudeMode {
     static let shared = ClaudeMode()
@@ -21,6 +23,8 @@ final class ClaudeMode {
     private var loading = false          // Claude is opening / its sidebar is being read
     private var pendingWhileLoading = ""  // what was said meanwhile
     private var project: ClaudeProject?
+    private var chatTitle = ""            // the chat on screen we're talking to ("" until known)
+    private var fromJob = false           // switched on by a job that needed you: leave when it's done
     private var question: (text: String, options: [String])?
     private var lastReply = ""
     private var claudeWorking = false
@@ -47,6 +51,15 @@ final class ClaudeMode {
             return true
         }
         if Self.isExit(w) { exit(); return true }
+        let bare = Array(w.drop(while: { ["ollie", "olly", "hey", "enter", "go", "to", "into", "start", "back"].contains($0) }))
+        if bare.count >= 2, bare.count <= 9, Self.trigger(Array(bare.prefix(2))) != nil {   // "Claude mode" again while in it
+            let rest = bare.dropFirst(2).joined(separator: " ")
+            fromJob = false
+            if rest.trimmed.isEmpty { say(step == .chat ? "Still in Claude mode." : "Which project?") }
+            else if Self.wantsCurrent(ClaudeMatch.words(rest)) { openCurrent() }
+            else { navigate(rest) }
+            return true
+        }
         if Self.isStop(w) {
             let s = w.joined(separator: " ")
             if step != .chat { exit() }
@@ -76,8 +89,9 @@ final class ClaudeMode {
 
     /// "Claude mode …" (and its usual mishearings). Returns what was said after it.
     static func trigger(_ w: [String]) -> String? {
-        let names: Set<String> = ["claude", "claudes", "cloud", "clouds", "clawed", "claud", "clod", "clyde", "clawd", "clode"]
-        if let i = w.firstIndex(of: "mode"), i > 0, names.contains(w[i - 1]),
+        let names: Set<String> = ["claude", "claudes", "cloud", "clouds", "clawed", "claud", "clod", "clyde", "clawd", "clode",
+                                  "claw", "claws", "clog", "clogged", "clause"]
+        if let i = w.firstIndex(where: { ["mode", "moon", "mood", "modes"].contains($0) }), i > 0, names.contains(w[i - 1]),
            !w[..<i].contains(where: { ["exit", "leave", "quit", "close", "end", "off"].contains($0) }) {
             return w[(i + 1)...].joined(separator: " ")
         }
@@ -91,6 +105,21 @@ final class ClaudeMode {
         if w.count <= 3, w.contains("stop"), w.contains("mode") { return true }
         return ["ollie mode", "normal mode", "back to ollie", "done with claude", "bye claude", "goodbye claude"].contains { s.contains($0) }
     }
+
+    /// "The chat that's already open", "this chat", "the current one", "what's on screen".
+    static func wantsCurrent(_ w: [String]) -> Bool {
+        if w.contains("new") { return false }
+        if w.contains(where: { ["current", "currently", "already", "screen", "same", "opened"].contains($0) }) { return true }
+        let s = " " + w.joined(separator: " ") + " "
+        return [" this chat ", " that chat ", " this one ", " the open chat ", " open chat ", " chat that s open ", " one that s open ",
+                " this conversation ", " this session "].contains { s.contains($0) }
+    }
+
+    static func modelName(_ s: String) -> String? { ClaudeMatch.words(s).compactMap { models[$0] }.first }
+    static func effortName(_ s: String) -> String? { ClaudeMatch.words(s).compactMap { efforts[$0] }.first }
+
+    /// Is Claude mode talking to the chat in `file` right now?
+    func isFollowing(_ file: URL?) -> Bool { active && file != nil && watcher.file == file }
 
     static func isStop(_ w: [String]) -> Bool {
         let s = w.joined(separator: " ")
@@ -107,6 +136,8 @@ final class ClaudeMode {
         step = .project
         misses = 0
         project = nil
+        chatTitle = ""
+        fromJob = false
         question = nil
         o.note("Claude mode", icon: "sparkles")
         o.state = .working
@@ -115,6 +146,7 @@ final class ClaudeMode {
         ClaudeApp.open { [weak self] ok in
             guard let self, self.step == .project else { return }
             guard ok else {
+                olog("claude mode: Claude didn't open (or its sidebar never showed)")
                 self.loading = false
                 self.step = .off
                 self.o.state = .idle
@@ -133,23 +165,88 @@ final class ClaudeMode {
                     let said = rest.trimmed.isEmpty ? self.pendingWhileLoading : rest
                     self.pendingWhileLoading = ""
                     guard self.step == .project else { return }
-                    if !said.trimmed.isEmpty { self.pickProject(said) } else { self.askProject() }
+                    if Self.wantsCurrent(ClaudeMatch.words(said)) { self.openCurrent() }
+                    else if !said.trimmed.isEmpty { self.pickProject(said) } else { self.askProject() }
                 }
             }
         }
     }
 
     func exit() {
+        let still = claudeWorking ? watcher.file : nil
+        let title = chatTitle, pname = project?.name ?? ""
+        leave()
+        o.note("Left Claude mode", icon: "arrow.uturn.left")
+        if let still {
+            ClaudeJobs.shared.adopt(file: still, title: title.isEmpty ? ClaudeWatcher.title(of: still) ?? "" : title, project: pname)
+            say("Back to normal. I'll tell you when Claude's done.", listen: false)
+        } else {
+            say("Back to normal.", listen: false)
+        }
+    }
+
+    private func leave() {
         step = .off
         loading = false
+        fromJob = false
         watcher.forget()
         question = nil
         claudeWorking = false
+        permissionWaiting = false
         listenAfterSpeech = false
+        autoListening = false
+        listenTimer?.invalidate()
         ScreenShow.shared.clear()
         o.state = .idle
-        o.note("Left Claude mode", icon: "arrow.uturn.left")
-        say("Back to normal.", listen: false)
+    }
+
+    /// A job switched Claude mode on and it's over (done, or you didn't answer): back to Ollie, quietly.
+    private func leaveQuietly(_ why: String) {
+        guard fromJob else { return }
+        let still = claudeWorking ? watcher.file : nil
+        let title = chatTitle, pname = project?.name ?? ""
+        leave()
+        if let still { ClaudeJobs.shared.adopt(file: still, title: title, project: pname) }
+        o.note(why, icon: "arrow.uturn.left")
+    }
+
+    // MARK: a job needs you
+
+    /// A background job needs you: talk to its chat. `ask` is Claude's question (nil = a permission card).
+    func attach(job j: ClaudeJobs.Job, ask: (String, [String])?, intro: String) {
+        if active && !fromJob { return }   // you're already talking to Claude
+        subscribe()
+        step = .chat
+        fromJob = true
+        loading = false
+        misses = 0
+        question = nil
+        lastReply = ""
+        permissionWaiting = false
+        claudeWorking = false
+        chatTitle = j.title
+        watcher.forget()
+        if let f = j.file { watcher.follow(file: f) }   // what's there now is already being said
+        let title = j.title
+        q.async {
+            let ps = ClaudeApp.projects()
+            ClaudeApp.show(chat: title)   // buttons are pressed on the chat that's on screen
+            let card = ask == nil ? ClaudeApp.permissionPrompt() : nil
+            DispatchQueue.main.async {
+                guard self.step == .chat, self.fromJob else { return }
+                if !ps.isEmpty { self.projects = ps }
+                self.project = ps.first { p in p.sessions.contains { $0.title == title } }
+                    ?? ClaudeMatch.best(j.project, ps, floor: 0.8, name: { [$0.name] })
+                self.o.note("Claude needs you: \(j.name)", icon: "hand.raised")
+                if let ask {
+                    self.ask(ask.0, ask.1, intro: intro)
+                } else {
+                    self.permissionWaiting = true
+                    let qn = card ?? "Claude wants to use a tool."
+                    self.say("Claude needs permission. \(ClaudeDigest.cap(qn, words: 20)) Allow or deny?", chat: "Claude asks: \(qn)")
+                }
+            }
+        }
     }
 
     // MARK: step 1: project
@@ -215,6 +312,7 @@ final class ClaudeMode {
         guard let p = project else { askProject(); return }
         let w = ClaudeMatch.words(text)
         if w.contains("new") { openNew(); return }
+        if Self.wantsCurrent(w) { openCurrent(); return }
         if let n = w.compactMap({ ClaudeMatch.ordinals[$0] }).first, n <= p.sessions.count { openRecent(n - 1); return }
         if w.contains(where: { ["recent", "last", "latest", "resume", "continue", "previous"].contains($0) }) { openRecent(0); return }
         let titles = Array(p.sessions.prefix(12).enumerated())
@@ -229,6 +327,8 @@ final class ClaudeMode {
     private func openNew() {
         guard let p = project else { askProject(); return }
         step = .chat
+        fromJob = false
+        chatTitle = ""
         question = nil
         lastReply = ""
         watcher.forget()
@@ -252,6 +352,8 @@ final class ClaudeMode {
         guard let p = project, i < p.sessions.count else { openNew(); return }
         let s = p.sessions[i]
         step = .chat
+        fromJob = false
+        chatTitle = s.title
         question = nil
         lastReply = ""
         watcher.forget()
@@ -268,6 +370,42 @@ final class ClaudeMode {
                 guard self.step == .chat else { return }
                 guard ok else { self.say("Couldn't open that chat.", listen: false); return }
                 self.o.note("Opened “\(s.title)”", icon: "bubble.left.and.bubble.right")
+                self.resume(file, now)
+            }
+        }
+    }
+
+    /// The chat that's already open in Claude (no clicking around).
+    private func openCurrent() {
+        step = .chat
+        fromJob = false
+        question = nil
+        lastReply = ""
+        watcher.forget()
+        ScreenShow.shared.clear()
+        q.async {
+            let title = ClaudeApp.currentChat()
+            let ps = ClaudeApp.projects()
+            let file = title.flatMap { ClaudeWatcher.findSession(titled: $0) } ?? ClaudeWatcher.newestSession(within: 3600)
+            let now = file.flatMap { ClaudeWatcher.analyze($0) }
+            DispatchQueue.main.async {
+                guard self.step == .chat else { return }
+                if !ps.isEmpty { self.projects = ps }
+                guard let title else {
+                    self.step = .project
+                    self.say("No chat is open in Claude. Which project?")
+                    return
+                }
+                self.chatTitle = title
+                self.project = self.projects.first { p in p.sessions.contains { $0.title == title } }
+                self.o.note("Talking to “\(title)”", icon: "bubble.left.and.bubble.right")
+                self.resume(file, now)
+            }
+        }
+    }
+
+    /// Just opened a chat: follow it and say where it's at.
+    private func resume(_ file: URL?, _ now: ClaudeWatcher.Snapshot?) {
                 if let file { self.watcher.follow(file: file) }
                 switch now?.update {
                 case .asking(let question, let options)?:
@@ -285,8 +423,6 @@ final class ClaudeMode {
                 default:
                     self.say("Opened. What should I send?")
                 }
-            }
-        }
     }
 
     // MARK: step 3: talking to Claude
@@ -441,6 +577,15 @@ final class ClaudeMode {
         ScreenShow.shared.clear()
         o.userSaid(text)
         o.state = .thinking
+        if chatTitle.isEmpty, let f = watcher.file { chatTitle = ClaudeWatcher.title(of: f) ?? "" }
+        let title = chatTitle
+        q.async {   // you (or Ollie's agent) may have opened another chat meanwhile: go back to ours
+            if !title.isEmpty { ClaudeApp.show(chat: title) }
+            DispatchQueue.main.async { self.typeIn(text) }
+        }
+    }
+
+    private func typeIn(_ text: String) {
         ClaudeApp.send(text) { [weak self] sent, old in
             guard let self else { return }
             if !old.trimmed.isEmpty, !ClaudeMatch.key(old).contains(ClaudeMatch.key(String(text.prefix(30)))) {
@@ -483,6 +628,12 @@ final class ClaudeMode {
             let plain = ClaudeDigest.plain(text)
             let line = ClaudeDigest.spoken(text)
             o.note("Claude: \(plain.prefix(220))\(plain.count > 220 ? "…" : "")", icon: "text.bubble")
+            if fromJob && ClaudeDigest.question(text) == nil {
+                DoneRing.shared.pop()
+                say(line.isEmpty ? "Claude's done." : "Claude's done. \(line)", listen: false)
+                leaveQuietly("Back to Ollie")
+                return
+            }
             say(line.isEmpty ? "Claude's done." : line)
         case .asking(let qn, let options):
             claudeWorking = false
@@ -503,13 +654,13 @@ final class ClaudeMode {
         }
     }
 
-    private func ask(_ text: String, _ options: [String]) {
+    private func ask(_ text: String, _ options: [String], intro: String = "") {
         question = (text, options)
         if !options.isEmpty {
             card(title: "Claude asks", subtitle: text, items: options.enumerated().map { "\($0.offset + 1). \($0.element)" })
         }
         let spoken = ClaudeDigest.cap(ClaudeDigest.plain(text), words: 25)
-        say(spoken, chat: "Claude asks: \(text)")
+        say(intro.isEmpty ? spoken : "\(intro): \(spoken)", chat: "Claude asks: \(text)")
     }
 
     // MARK: talking and listening
@@ -564,6 +715,7 @@ final class ClaudeMode {
             } else if p.isEmpty, now.timeIntervalSince(start) > 8 {
                 t.invalidate(); self.autoListening = false
                 self.o.pttEnd(cancel: true)
+                if self.fromJob { self.leaveQuietly("Claude can wait: say “Claude mode, this chat” to answer") }
             }
         }
     }
