@@ -1207,8 +1207,12 @@ final class AgentBridge {
     batch several actions into one run_steps call; verify once at the end, not after every step.
     - Pass session "Ollie" on every cua-driver call that accepts it.
     - Never touch the window or menu bar item named Ollie. That's you.
-    - Ollie draws its own cursor. In your first run_steps of a conversation, include \
-    set_agent_cursor_enabled {session:"Ollie", enabled:false} as the first step. No other set_agent_cursor_* calls.
+    - Your cua-driver cursor is how the user sees you work, so keep it on screen. EVERY run_steps starts with this \
+    step, exactly: {"tool":"set_agent_cursor_motion","args":{"session":"Ollie","idle_hide_ms":0}}. \
+    Never hide the cursor or call set_agent_cursor_enabled false. No other set_agent_cursor_* calls.
+    - Click, type and press keys in apps with cua-driver (click, type_text, press_key, hotkey), so the user sees your cursor; \
+    not with osascript System Events keystrokes or clicks, even where WHAT YOU'VE LEARNED says so. \
+    Opening apps and URLs with open -a / open stays as is.
     - Never use another session label, even after an error.
 
     UNDERSTANDING THE USER
@@ -2116,9 +2120,7 @@ final class Learner {
 final class Ollie: ObservableObject {
     static let shared = Ollie()
 
-    @Published var state: OllieState = .idle {
-        didSet { if !state.busy { OrbCursor.shared.finish() } }
-    }
+    @Published var state: OllieState = .idle
     @Published var items: [ChatItem] = [] {
         didSet { if items.last?.id != oldValue.last?.id { wakeChat() } }
     }
@@ -2239,8 +2241,6 @@ final class Ollie: ObservableObject {
             self.state = self.agent.isRunning ? (self.didWork ? .working : .thinking) : .idle
         }
         agent.onEvent = { [weak self] e in self?.handle(e) }
-        agent.onTool = { name, input in OrbCursor.shared.tool(name, input) }
-        agent.onCursor = { p in OrbCursor.shared.driverMoved(to: p) }
         BecomeOllie.shared.onBox = { [weak self] png, rect, file in self?.boxed(png, rect: rect, file: file) }
         BecomeOllie.shared.onError = { [weak self] msg in self?.announce(msg) }
         BecomeOllie.shared.onChange = { [weak self] on in
