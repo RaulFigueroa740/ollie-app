@@ -1887,6 +1887,7 @@ final class Ollie: ObservableObject {
     private(set) var panelOpen = false
     private var lastReply = ""
     private var gotText = false
+    private var didWork = false       // the task used a tool (so finishing it gets the done ring)
     private var errorReset: DispatchWorkItem?
     /// Was Ollie talking or working when you pressed Fn? (Then a tap means "stop".)
     private(set) var interruptedOnDown = false
@@ -2102,6 +2103,7 @@ final class Ollie: ObservableObject {
         lastAction = nil
         lastReply = ""
         gotText = false
+        didWork = false
         add(ChatItem(kind: .user, text: shown))
         state = .thinking
         NSSound(named: "Tink")?.play()
@@ -2231,6 +2233,7 @@ final class Ollie: ObservableObject {
         case .action(let icon, let label):
             add(ChatItem(kind: .action, text: label, icon: icon))
             lastAction = label
+            didWork = true
             state = .working
         case .done(let result, let isErr):
             let forBox = boxInFlight
@@ -2245,6 +2248,8 @@ final class Ollie: ObservableObject {
             if forBox { BecomeOllie.shared.answer(reply) }
             lastAnswer = reply
             if !gotText && !reply.isEmpty { add(ChatItem(kind: .ollie, text: reply)) }
+            if didWork && !forBox { DoneRing.shared.pop() }
+            didWork = false
             speak(reply)
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Learner.shared.maybeLearn() }
         }
@@ -4461,6 +4466,10 @@ final class ScreenServer {
             let d = Int(Self.query(path)["dir"] ?? "1") ?? 1
             NotchDash.shared.go(d, slow: max(1, Double(Self.query(path)["slow"] ?? "1") ?? 1))
             text = "dash \(d > 0 ? "right" : "left")"
+        case "/done":
+            // The "task done" orb ring under the notch; for testing.
+            DoneRing.shared.pop()
+            text = "done ring"
         case "/clear":
             DispatchQueue.main.async { ScreenShow.shared.clear() }
             text = "cleared"

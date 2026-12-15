@@ -197,6 +197,10 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   Eyes' window swipe and ⌃←/⌃→ fire it directly (`go` / `lead`, back after 0.67 s). `activeSpaceDidChange` is the fallback
   (Mission Control etc.) and is skipped when a swipe already led. Desktop order comes from private `CGSCopyManagedDisplaySpaces`.
   Test: `curl '127.0.0.1:8180/dash?slow=4'` (slow motion).
+- **Done ring (`DoneRing`, in `Sources/DoneRing.swift`):** when a task that used a tool finishes (not chat-only replies,
+  errors, stopped tasks or Become Ollie box answers; `Ollie.didWork`), a small themed orb pops in just under the notch
+  (below the open panel if it's open), a ring sweeps around it, flashes outward, and it pops away after ~2 s. Click-through,
+  never takes focus. Test: `curl 127.0.0.1:8180/done`.
 - **Themes (`Theme`, `ThemeStore`, in `Sources/Theme.swift`):** one theme colors every Ollie surface: the notch panel
   (black at the notch fading to the theme's color, plus ambient particles), the orb's state palettes (`OllieState.palette`
   reads `Theme.current`), the orb cursor (trail, glow, particles, label edge), the shockwave and the checklist cards.
@@ -222,6 +226,7 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
 - `Sources/Eyes.swift`: camera hand gestures (calibration, learned shapes, window switching, YouTube comments, snap off).
 - `Sources/BecomeOllie.swift`: "become Ollie" (your cursor is the orb; drag a box to ask about it).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
+- `Sources/DoneRing.swift`: the "task done" orb ring pop-up under the notch.
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
 - `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.
 - `Resources/Info.plist`: bundle id `local.ollie.agent`, LSUIElement, mic + speech usage strings.
