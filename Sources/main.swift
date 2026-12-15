@@ -1153,6 +1153,7 @@ final class AgentBridge {
     - Safari is the user's main browser. Open every site, search and link in Safari (open -a Safari "url"), reusing an open Safari tab for it if there is one. \
     Use Chrome only when the user names Chrome, or for Snapchat, Instagram and Gmail (he's signed in to those in Chrome). This beats any older "default is Chrome" note in WHAT YOU'VE LEARNED.
     - "Pull up my school stuff" (also "school portal", "school portal", "my school") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://yourschool.myschoolapp.com/app/student"
+    - "Pull up the options bot" (also "Vega", "Vega options", "my options bot", "the trading bot"; misheard as "Vegas", "Vaga", "Vecka") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://vega.example.com"
 
     TO-DO LIST (lives in Apple Notes)
     - The user's to-do list is the Apple Notes note named "To do" (a bulleted list). It's already there: never make a new one.
@@ -1742,7 +1743,7 @@ enum Memory {
     - Togi: an Instagram account (instagram.com/togi).
 
     ## Places & apps
-    - "Vega" / "Vega Options Bot" = ~/options-trading-bot (an options trading bot project).
+    - "Vega" / "the options bot" = the options trading bot site: open -a Safari "https://vega.example.com".
     - Chemistry class folder: ~/Documents/School.
 
     ## Fast paths (what worked)
