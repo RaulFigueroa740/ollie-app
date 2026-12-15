@@ -1,0 +1,32 @@
+#!/bin/bash
+# Builds the install package for family Macs: ~/Desktop/Ollie.zip, holding a folder "Ollie" with
+# Ollie.app (the installed build), "Set Up Ollie.command" and "Start Here - Ollie Guide.pdf".
+# Nothing personal goes in: no memory, history, logs, logins or keys (those live outside the app).
+set -euo pipefail
+cd "$(dirname "$0")"
+APP="$HOME/Applications/Ollie.app"
+OUT="$HOME/Desktop/Ollie.zip"
+STAGE=$(mktemp -d)/Ollie
+mkdir -p "$STAGE"
+
+echo "==> app"
+ditto "$APP" "$STAGE/Ollie.app"
+xattr -cr "$STAGE/Ollie.app"
+codesign -v "$STAGE/Ollie.app"
+
+echo "==> setup script"
+cp "Set Up Ollie.command" "$STAGE/"
+chmod +x "$STAGE/Set Up Ollie.command"
+
+echo "==> guide (PDF)"
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --no-pdf-header-footer \
+  --print-to-pdf="$STAGE/Start Here - Ollie Guide.pdf" "file://$PWD/guide.html" 2>/dev/null
+[ -s "$STAGE/Start Here - Ollie Guide.pdf" ]
+
+echo "==> privacy check"
+if grep -rlaE 'sk-ant-|your-email-name|ANTHROPIC_API_KEY=' "$STAGE"; then echo "found something personal, stopping"; exit 1; fi
+
+echo "==> zip"
+rm -f "$OUT"
+(cd "$(dirname "$STAGE")" && ditto -c -k --sequesterRsrc --keepParent Ollie "$OUT")
+du -h "$OUT"

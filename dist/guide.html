@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Start Here - Ollie Guide</title>
+<style>
+  @page { size: letter; margin: 0.75in; }
+  body { font: 13pt/1.5 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; color: #1a1a1a; max-width: 7in; margin: 0 auto; }
+  h1 { font-size: 26pt; margin: 0 0 4pt; }
+  .sub { color: #555; margin: 0 0 20pt; font-size: 14pt; }
+  h2 { font-size: 17pt; margin: 26pt 0 6pt; padding-top: 8pt; border-top: 1px solid #ddd; }
+  h3 { font-size: 13.5pt; margin: 14pt 0 4pt; }
+  ol, ul { padding-left: 22pt; margin: 6pt 0; }
+  li { margin: 4pt 0; }
+  .box { border: 1px solid #ccc; border-radius: 6pt; padding: 8pt 12pt; margin: 10pt 0; background: #f6f6f6; }
+  table { border-collapse: collapse; width: 100%; margin: 8pt 0; font-size: 12pt; }
+  th, td { text-align: left; vertical-align: top; padding: 5pt 8pt; border-bottom: 1px solid #ddd; }
+  th { background: #f0f0f0; }
+  .say { font-style: italic; }
+  .k { border: 1px solid #999; border-radius: 3pt; padding: 0 4pt; font-size: 11pt; white-space: nowrap; }
+  .pb { page-break-before: always; border-top: none; }
+</style>
+</head>
+<body>
+
+<h1>Meet Ollie 👋</h1>
+<p class="sub">Your new voice helper for the Mac. You talk, and Ollie does it on screen.</p>
+
+<p>Ollie lives at the very top of your screen, around the camera. Hold one key, say what you want
+(<span class="say">"open YouTube"</span>, <span class="say">"remind me in 20 minutes to call Mom"</span>,
+<span class="say">"what's the weather?"</span>), and let go. Ollie answers out loud and does it.
+You'll see its little arrow moving on the screen while it works.</p>
+
+<div class="box"><b>Before you start, you need:</b>
+<ul>
+  <li>A Mac with an Apple chip (M1 or newer) and macOS Sonoma or newer. (Apple menu  → About This Mac.)</li>
+  <li>Your own <b>Claude account</b> with a paid plan (Pro or Max). Ollie's "brain" is Claude.
+      Sign up at <b>claude.ai</b> if you don't have one. Don't use anyone else's login.</li>
+  <li>Internet, and about 10 minutes.</li>
+</ul></div>
+
+<h2>Step 1. Open the package</h2>
+<ol>
+  <li>Find <b>Ollie.zip</b> in your <b>Downloads</b> folder (that's where AirDrop puts it) and double-click it.
+      A folder called <b>Ollie</b> appears.</li>
+  <li>Inside are three things: <b>Ollie</b> (the app), <b>Set Up Ollie</b>, and this guide.</li>
+</ol>
+
+<h2>Step 2. Run "Set Up Ollie"</h2>
+<ol>
+  <li>Double-click <b>Set Up Ollie</b>.</li>
+  <li>The first time, your Mac will probably say it <i>can't check it for malicious software</i> or
+      <i>can't verify the developer</i>. That's expected: Ollie was made by your son, not a big company.
+      Click <b>Done</b> (or OK), then:
+      <ul>
+        <li>Open <b>System Settings → Privacy &amp; Security</b>, scroll to the bottom,</li>
+        <li>next to "Set Up Ollie was blocked…", click <b>Open Anyway</b>, enter your Mac password, then <b>Open Anyway</b> again.</li>
+      </ul></li>
+  <li>A Terminal window (white or black text window) opens and walks you through everything. Just read and press
+      <span class="k">Return</span> when it asks. It will:
+      <ul>
+        <li>put Ollie in your Applications folder,</li>
+        <li>install Claude Code (Ollie's brain) and <b>open a web page to sign in to Claude</b>. Sign in, click
+            <b>Authorize</b>, then come back to the Terminal window,</li>
+        <li>install Cua Driver (Ollie's hands, so it can click and type for you) and show you two switches to turn on,</li>
+        <li>set up the <span class="k">fn / 🌐</span> key so it's Ollie's talk button,</li>
+        <li>offer a more natural-sounding voice (optional, say <b>y</b> if you like),</li>
+        <li>open Ollie.</li>
+      </ul></li>
+  <li>When it says <b>All done!</b>, press <span class="k">Return</span> to close it.</li>
+</ol>
+
+<h2>Step 3. Say "Allow" to Ollie's permissions</h2>
+<p>Ollie needs your OK to hear you and to use the Mac for you. macOS asks about each one, once.
+When a box pops up, click <b>Allow</b> or <b>OK</b>. For the ones that open System Settings instead,
+find <b>Ollie</b> in the list and turn its switch <b>on</b> (you may need your Mac password).</p>
+
+<table>
+  <tr><th>Permission</th><th>Why Ollie needs it</th><th>Where it is</th></tr>
+  <tr><td><b>Microphone</b></td><td>To hear you while you hold the key</td><td>Pop-up: click Allow</td></tr>
+  <tr><td><b>Speech Recognition</b></td><td>To turn your words into text, on your Mac</td><td>Pop-up: click Allow</td></tr>
+  <tr><td><b>Accessibility</b></td><td>To notice the talk key and work the Mac for you</td><td>System Settings → Privacy &amp; Security → Accessibility → Ollie <b>on</b></td></tr>
+  <tr><td><b>Input Monitoring</b></td><td>To feel the fn (🌐) key being held</td><td>System Settings → Privacy &amp; Security → Input Monitoring → Ollie <b>on</b></td></tr>
+  <tr><td><b>Screen &amp; System Audio Recording</b></td><td>To look at the screen when you ask about something on it</td><td>System Settings → Privacy &amp; Security → Screen &amp; System Audio Recording → Ollie <b>on</b></td></tr>
+  <tr><td><b>"Ollie wants to control…"</b> (Notes, Safari, Chrome, Messages…)</td><td>To do things in those apps when you ask</td><td>Pop-up the first time: click OK</td></tr>
+  <tr><td><b>Camera</b> <i>(only if you try hand gestures)</i></td><td>To see hand waves</td><td>Pop-up: click Allow</td></tr>
+  <tr><td><b>Full Disk Access</b> <i>(optional)</i></td><td>Lets Ollie read your texts quickly when you say "check my messages"</td><td>System Settings → Privacy &amp; Security → Full Disk Access → <b>+</b> → Applications → Ollie</td></tr>
+</table>
+<p>Cua Driver (Ollie's hands) also needs <b>Accessibility</b> and <b>Screen Recording</b>. The setup shows you those two.
+After you turn on Accessibility, Ollie restarts itself once. That's normal.</p>
+
+<h2 class="pb">Step 4. Talk to Ollie</h2>
+<div class="box">
+<b>Hold</b> the <span class="k">fn / 🌐</span> key (bottom-left of the keyboard) → <b>say it</b> → <b>let go</b>.<br>
+You'll hear a soft "tink" when Ollie heard you, and it answers in a second or two.
+</div>
+
+<h3>Things to try</h3>
+<ul>
+  <li class="say">"Hi Ollie, how's it going?"</li>
+  <li class="say">"Open Safari and go to the New York Times."</li>
+  <li class="say">"Play some jazz on YouTube."</li>
+  <li class="say">"What's the weather this weekend?"</li>
+  <li class="say">"Remind me in 30 minutes to take the chicken out."</li>
+  <li class="say">"Turn the volume down."</li>
+  <li class="say">"Apple stock." / "How's the Dow doing?"</li>
+  <li class="say">"Check my messages." / "Text Mom that I'm on my way."</li>
+  <li class="say">"Close all my windows."</li>
+</ul>
+
+<h3>Good to know</h3>
+<ul>
+  <li><b>To stop Ollie</b> (talking or doing something): tap <span class="k">fn / 🌐</span> once, or say <span class="say">"stop"</span>.</li>
+  <li><b>Ollie acts right away.</b> If you say "text Mom…" or "delete that file", it does it without asking first,
+      so say it clearly. The only thing it always asks about first is <b>spending money</b> (buying, paying).</li>
+  <li><b>Show or hide Ollie:</b> tap <span class="k">fn / 🌐</span> quickly, or press <span class="k">⌥ Option</span> <span class="k">⌘ Command</span> <span class="k">O</span>.</li>
+  <li><b>Menu:</b> Ollie has a small icon in the menu bar at the top right. It has Speed, Voice, Mute and more.</li>
+  <li><b>Ollie learns.</b> It remembers names, your favorite sites and how you like things done. Tell it
+      <span class="say">"remember that Mom is saved as Maria"</span>.</li>
+  <li><b>Start Ollie automatically:</b> System Settings → General → Login Items → <b>+</b> → Applications → Ollie.</li>
+  <li>Ollie uses your Claude plan. Normal everyday use is fine; if you ever see a "limit reached" message, it resets after a few hours.</li>
+</ul>
+
+<h2>If something's not working</h2>
+<table>
+  <tr><th>What's happening</th><th>Try this</th></tr>
+  <tr><td>Holding fn does nothing</td><td>Check Accessibility and Input Monitoring (Step 3). Then quit Ollie (menu bar icon → Quit) and open it again from Applications.</td></tr>
+  <tr><td>fn opens emoji or dictation instead</td><td>System Settings → Keyboard → "Press 🌐 key to" → <b>Do Nothing</b>.</td></tr>
+  <tr><td>Ollie hears you but never answers</td><td>The Claude sign-in may have expired. Double-click <b>Set Up Ollie</b> again; it signs you back in.</td></tr>
+  <tr><td>Ollie answers but can't click or type</td><td>Turn on Accessibility and Screen Recording for <b>CuaDriver</b> too (Privacy &amp; Security).</td></tr>
+  <tr><td>"Ollie can't be opened"</td><td>Privacy &amp; Security → scroll down → <b>Open Anyway</b>.</td></tr>
+  <tr><td>Anything else</td><td>Run <b>Set Up Ollie</b> again (it's safe), or call your son. 🙂</td></tr>
+</table>
+
+</body>
+</html>
