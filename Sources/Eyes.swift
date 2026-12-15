@@ -1,9 +1,11 @@
 // Eyes: Ollie watches the camera for hand gestures and acts the instant one is recognized.
 // Triple-tap Fn (or say "eyes on") to turn them on or off.
-//   fist → open hand (spread it)   opens Chrome
-//   open hand swiped left / right  previous / next tab in the front app (⌃⇧Tab / ⌃Tab)
-//   open hand → fist (squeeze)     quits every app with a window on screen (Finder is hidden)
-// Nothing waits for a hold: each fires on the frame the change is seen (two matching frames, ~70 ms).
+//   👍 thumbs up                    opens Chrome
+//   ✊ make a fist (hold ~⅓ s)       quits every app with a window on screen (Finder is hidden)
+//   ✋ open hand swiped left / right  previous / next Mac window (or desktop, in full screen)
+//   ☝️ point with one finger         moves the mouse; pinch thumb to fingertip to click
+//   ☝️/✋ flick up / down             next / previous on YouTube Shorts, TikTok, Reels; scrolls anywhere else
+// Every gesture is its own shape, so none has to pass through another one to be made.
 
 import AppKit
 import AVFoundation
@@ -12,9 +14,9 @@ import Vision
 final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     static let shared = Eyes()
 
-    enum Pose { case none, open, fist, other }
+    enum Pose { case none, open, fist, thumbsUp, point, pinch, other }
 
-    /// Main queue: eyes on/off and a short status ("✋ open hand", "Opened Chrome").
+    /// Main queue: eyes on/off and a short status ("✋ Open hand", "Opened Chrome").
     var onStatus: ((Bool, String) -> Void)?
     /// Main queue: a gesture was acted on (for the chat).
     var onGesture: ((String, String) -> Void)?
@@ -22,6 +24,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private(set) var isOn = false              // main
     private var session: AVCaptureSession?     // q
     private let q = DispatchQueue(label: "ollie.eyes", qos: .userInteractive)
+    private let work = DispatchQueue(label: "ollie.eyes.act", qos: .userInitiated)
     private let req: VNDetectHumanHandPoseRequest = {
         let r = VNDetectHumanHandPoseRequest()
         r.maximumHandCount = 1
@@ -31,17 +34,26 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     // Gesture state (q only)
     private var raw: [Pose] = []               // last two frames' poses
     private var pose: Pose = .none             // steady pose (two frames agree)
-    private var lastFist = Date.distantPast    // last frame the steady pose was a fist
-    private var lastOpen = Date.distantPast
-    private var trail: [(t: Date, p: CGPoint)] = []   // palm center, mirrored (your right = +x), units of frame height
+    private var poseSince = Date()
+    private var fired: Pose = .none            // pose whose action already ran; re-arms once the pose changes
+    private var cooldown = Date.distantPast    // no pose action before this
+    private var handSince = Date.distantPast   // when the hand came into view
+    private var trail: [(t: Date, p: CGPoint)] = []   // tracked point, mirrored (your right = +x), units of frame height
+    private var trailKind = 0                  // 0 palm center, 1 index fingertip
     private var lastSeen = Date.distantPast
     private var lastHand = Date()              // for the idle timeout
-    private var movingUntil = Date.distantPast // fast motion: don't read pose changes as open/close
-    private var lastSwipe: (dir: Int, t: Date)?
-    private var consumed: Pose = .none         // the shape an open/close left behind; changing out of it fires nothing
+    private var lastSwipe: (axis: Int, dir: Int, t: Date)?
     private var flash: (text: String, until: Date)?
     private var hint = ""
     private var frames = 0, fpsStart = Date()
+
+    // Air pointer (q only)
+    private var pointerOn = false
+    private var lastPointer = Date.distantPast
+    private var pinched = false
+    private var fx = OneEuro(), fy = OneEuro()
+    private var cursor: [(t: Date, p: CGPoint)] = []  // where the pointer was put, last ~0.5 s
+    private var display = CGRect.zero
 
     static let idleTimeout: TimeInterval = 180
 
@@ -120,10 +132,14 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     }
 
     private func reset() {
-        raw = []; pose = .none; trail = []
-        lastFist = .distantPast; lastOpen = .distantPast
-        lastSwipe = nil; consumed = .none
-        movingUntil = .distantPast
+        raw = []; pose = .none; trail = []; fired = .none
+        handSince = .distantPast; lastSwipe = nil
+        endPointer()
+    }
+
+    private func endPointer() {
+        pointerOn = false; pinched = false
+        fx = OneEuro(); fy = OneEuro(); cursor = []
     }
 
     // MARK: frames
@@ -139,64 +155,91 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         }
         do { try VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:]).perform([req]) } catch { return }
 
-        guard let obs = req.results?.first, obs.confidence > 0.4,
+        // Low thresholds: a fast-moving hand is blurry, and dropping it mid-swipe loses the swipe.
+        guard let obs = req.results?.first, obs.confidence > 0.3,
               let rp = try? obs.recognizedPoints(.all) else { return noHand(now) }
         // Pixels, mirrored, y down (so distances are true and +x is your right).
         var p: [String: CGPoint] = [:]
         for (j, name) in Tracker.handJoints {
-            if let v = rp[j], v.confidence > 0.3 { p[name] = CGPoint(x: (1 - v.location.x) * w, y: (1 - v.location.y) * h) }
+            if let v = rp[j], v.confidence > 0.25 { p[name] = CGPoint(x: (1 - v.location.x) * w, y: (1 - v.location.y) * h) }
         }
-        guard p.count >= 10, let wrist = p["wrist"] else { return noHand(now) }
+        guard p.count >= 8, let wrist = p["wrist"] else { return noHand(now) }
+        if now.timeIntervalSince(lastSeen) > 0.3 { handSince = now }
         lastSeen = now
         lastHand = now
 
         let f = Self.classify(p, wrist: wrist)
         raw.append(f)
         if raw.count > 2 { raw.removeFirst() }
+        if raw.count == 2, raw[0] == raw[1], raw[1] != pose {
+            pose = raw[1]
+            poseSince = now
+            if pose != fired { fired = .none }
+        }
 
-        // Palm center, in units of the frame's height.
+        // Air pointer: pointing with one finger turns it on; open hand, fist or thumbs up turns it off.
+        switch pose {
+        case .point: if !pointerOn { startPointer() }
+        case .open, .fist, .thumbsUp, .none: if pointerOn { endPointer() }
+        case .pinch, .other: break
+        }
+
+        // Swipes track the fingertip while pointing (a finger flick), else the palm.
+        let kind = (pose == .point || pose == .pinch || f == .point) ? 1 : 0
+        if kind != trailKind { trail = []; trailKind = kind }
         let palmPts = ["wrist", "indexMCP", "middleMCP", "ringMCP", "littleMCP"].compactMap { p[$0] }
-        let c = Tracker.mean(palmPts)
-        trail.append((now, CGPoint(x: c.x / h, y: c.y / h)))
-        trail.removeAll { now.timeIntervalSince($0.t) > 0.35 }
+        let tracked = kind == 1 ? (p["indexTip"] ?? Tracker.mean(palmPts)) : Tracker.mean(palmPts)
+        trail.append((now, CGPoint(x: tracked.x / h, y: tracked.y / h)))
+        trail.removeAll { now.timeIntervalSince($0.t) > 0.3 }
 
-        // 1) Swipe: fires mid-motion, as soon as the hand has travelled far enough sideways.
-        if pose != .fist, let dir = swipe(now) {
-            act(now, flash: dir > 0 ? "Next tab →" : "← Previous tab") {
-                Self.switchTab(dir)
+        // 1) Swipes fire mid-motion, as soon as the hand has travelled far enough.
+        if pose != .fist, pose != .thumbsUp, let s = swipe(now, kind: kind) {
+            lastSwipe = (s.axis, s.dir, now)
+            if pointerOn, let back = cursor.first(where: { now.timeIntervalSince($0.t) <= 0.35 })?.p {
+                Self.moveMouse(back)   // the flick dragged the pointer along: put it back
             }
-            lastSwipe = (dir, now)
             trail = [trail.last!]
+            if s.axis == 0 {
+                act(now, flash: s.dir > 0 ? "Next window →" : "← Previous window", icon: "macwindow.on.rectangle") {
+                    Self.switchWindow(s.dir)
+                }
+            } else {
+                act(now, flash: s.dir > 0 ? "↑ Next" : "↓ Previous", icon: "hand.draw", chat: false) {
+                    Self.flick(s.dir)
+                }
+            }
             return
         }
 
-        // 2) Open / close: fires on the frame the hand's shape flips (two matching frames).
-        if pose == .fist { lastFist = now } else if pose == .open { lastOpen = now }
-        guard raw.count == 2, raw[0] == raw[1], raw[1] != pose else { return status(now) }
-        pose = raw[1]
-        if pose == .open || pose == .fist {
-            // Came from the opposite shape just now (it may pass through a half-open frame or two).
-            let fromOther = now.timeIntervalSince(pose == .open ? lastFist : lastOpen) < 0.6
-            if fromOther && consumed == .none && now >= movingUntil {
-                consumed = pose   // the shape this action leaves can't start the opposite one
-                if pose == .open {
-                    lastOpen = now
-                    act(now, flash: "Opening Chrome") { Self.openChrome() }
-                } else {
-                    lastFist = now
-                    act(now, flash: "Closing everything") { Self.closeEverything() }
-                }
-                return
-            }
-            if pose != consumed { consumed = .none }
+        if pointerOn {
+            lastPointer = now
+            pointer(p, wrist: wrist, w: w, h: h, now: now)
+            return status(now)
+        }
+
+        // 2) Shapes: thumbs up and fist, each held for a moment so passing shapes don't count.
+        guard pose != fired, now >= cooldown else { return status(now) }
+        let held = now.timeIntervalSince(poseSince)
+        if pose == .thumbsUp, held >= 0.12 {
+            fired = .thumbsUp; cooldown = now.addingTimeInterval(1)
+            act(now, flash: "Opening Chrome", icon: "hand.thumbsup") { DispatchQueue.main.async { Self.openChrome() } }
+            return
+        }
+        if pose == .fist, held >= 0.3,
+           poseSince.timeIntervalSince(handSince) >= 0.35,      // not a hand that came into view already closed
+           now.timeIntervalSince(lastPointer) > 0.6,
+           now.timeIntervalSince(lastSwipe?.t ?? .distantPast) > 0.5 {
+            fired = .fist; cooldown = now.addingTimeInterval(1.5)
+            act(now, flash: "Closing everything", icon: "hand.raised.slash") { DispatchQueue.main.async { Self.closeEverything() } }
+            return
         }
         status(now)
     }
 
     private func noHand(_ now: Date) {
-        if now.timeIntervalSince(lastSeen) > 0.3, pose != .none || !trail.isEmpty {
-            raw = []; pose = .none; trail = []; consumed = .none
-            lastFist = .distantPast; lastOpen = .distantPast
+        if now.timeIntervalSince(lastSeen) > 0.3, pose != .none || !trail.isEmpty || pointerOn {
+            raw = []; pose = .none; trail = []; fired = .none
+            endPointer()
         }
         if now.timeIntervalSince(lastHand) > Self.idleTimeout {
             olog("eyes: no hand for \(Int(Self.idleTimeout)) s, turning off")
@@ -206,34 +249,80 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         status(now)
     }
 
-    /// Sideways travel ≥ 0.16 frame-heights within 0.35 s, mostly horizontal. A swipe back the other way
-    /// right after one is the hand returning, not a new swipe.
-    private func swipe(_ now: Date) -> Int? {
+    /// axis 0: sideways (open hand only), dir +1 = to your right. axis 1: up/down, dir +1 = up.
+    /// Fingertip flicks must be quicker than ordinary pointing. A swipe back the other way right after
+    /// one is the hand returning, not a new swipe.
+    private func swipe(_ now: Date, kind: Int) -> (axis: Int, dir: Int)? {
         guard trail.count >= 3, let first = trail.first, let last = trail.last else { return nil }
         let dx = last.p.x - first.p.x, dy = last.p.y - first.p.y
-        // Recent speed: fast motion blurs the hand, so its shape isn't trusted for a moment.
-        if let r = trail.last(where: { now.timeIntervalSince($0.t) >= 0.1 }) {
-            let v = hypot(last.p.x - r.p.x, last.p.y - r.p.y) / CGFloat(max(0.05, now.timeIntervalSince(r.t)))
-            if v > 0.9 { movingUntil = now.addingTimeInterval(0.25) }
-        }
-        guard abs(dx) >= 0.16, abs(dx) > abs(dy) * 1.8 else { return nil }
-        let dir = dx > 0 ? 1 : -1
-        if let s = lastSwipe {
+        let span = last.t.timeIntervalSince(first.t)
+        var axis = -1
+        if kind == 0, abs(dx) >= 0.13, abs(dx) > abs(dy) * 1.6 { axis = 0 }
+        else if abs(dy) > abs(dx) * 1.6, abs(dy) >= (kind == 1 ? 0.15 : 0.13), kind == 0 || span <= 0.22 { axis = 1 }
+        guard axis >= 0 else { return nil }
+        let dir = axis == 0 ? (dx > 0 ? 1 : -1) : (dy < 0 ? 1 : -1)
+        if let s = lastSwipe, s.axis == axis {
             let since = now.timeIntervalSince(s.t)
-            if s.dir != dir && since < 0.7 { return nil }
+            if s.dir != dir && since < 0.7 { trail = [last]; return nil }
             if since < 0.3 { return nil }
         }
-        return dir
+        return (axis, dir)
     }
 
-    private func act(_ now: Date, flash text: String, _ work: @escaping () -> Void) {
+    // MARK: air pointer
+
+    private func startPointer() {
+        endPointer()
+        pointerOn = true
+        // The display the mouse is on.
+        let at = CGEvent(source: nil)?.location ?? .zero
+        var id: CGDirectDisplayID = CGMainDisplayID(), n: UInt32 = 0
+        CGGetDisplaysWithPoint(at, 1, &id, &n)
+        display = CGDisplayBounds(n > 0 ? id : CGMainDisplayID())
+        olog("eyes: pointer on")
+    }
+
+    /// The fingertip steers the mouse across the middle of the camera's view. Pinching thumb to fingertip
+    /// clicks where the pointer was just before the pinch began (pinching drags the fingertip a little).
+    private func pointer(_ p: [String: CGPoint], wrist: CGPoint, w: CGFloat, h: CGFloat, now: Date) {
+        guard let tip = p["indexTip"] else { return }
+        let palm = max(1, Tracker.dist(wrist, p["middleMCP"] ?? p["indexMCP"] ?? tip))
+        let pinch = p["thumbTip"].map { Tracker.dist($0, tip) / palm } ?? 9
+
+        if !pinched, pinch < 0.3 {
+            pinched = true
+            let at = cursor.last(where: { now.timeIntervalSince($0.t) >= 0.12 })?.p ?? cursor.last?.p
+            if let at {
+                Self.moveMouse(at)
+                Self.click(at)
+                flash = ("Click", now.addingTimeInterval(0.6))
+                olog("eyes: click at \(Int(at.x)),\(Int(at.y))")
+            }
+            return
+        }
+        if pinched {
+            if pinch > 0.5 { pinched = false }
+            return
+        }
+        guard pinch > 0.45 else { return }   // thumb closing in: hold the pointer still for the click
+
+        let u = (tip.x / w - 0.2) / 0.6, v = (tip.y / h - 0.12) / 0.5
+        let x = display.minX + min(1, max(0, u)) * display.width
+        let y = display.minY + min(1, max(0, v)) * display.height
+        let at = CGPoint(x: fx.filter(Double(x), now), y: fy.filter(Double(y), now))
+        if let last = cursor.last?.p, hypot(at.x - last.x, at.y - last.y) < 0.6 { return }
+        Self.moveMouse(at)
+        cursor.append((now, at))
+        cursor.removeAll { now.timeIntervalSince($0.t) > 0.5 }
+    }
+
+    // MARK: feedback
+
+    private func act(_ now: Date, flash text: String, icon: String, chat: Bool = true, _ job: @escaping () -> Void) {
         flash = (text, now.addingTimeInterval(1.2))
         olog("eyes: \(text)")
-        let icon = text.contains("tab") ? "hand.draw" : (text.hasPrefix("Clos") ? "hand.raised.slash" : "hand.raised")
-        DispatchQueue.main.async {
-            work()
-            self.onGesture?(text, icon)
-        }
+        work.async(execute: job)
+        if chat { DispatchQueue.main.async { self.onGesture?(text, icon) } }
         status(now)
     }
 
@@ -241,10 +330,14 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         var h: String
         if let f = flash, now < f.until { h = f.text }
         else if now.timeIntervalSince(lastSeen) > 0.3 { h = "Show me your hand" }
+        else if pointerOn { h = pinched ? "🤏 Click" : "☝️ Pointing" }
         else {
             switch pose {
             case .open: h = "✋ Open hand"
             case .fist: h = "✊ Fist"
+            case .thumbsUp: h = "👍"
+            case .point: h = "☝️ Pointing"
+            case .pinch: h = "🤏"
             case .other, .none: h = "Hand seen"
             }
         }
@@ -255,25 +348,41 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     // MARK: hand shape
 
-    /// Open: four fingers out. Fist: all four curled. Scale-free (finger reach over palm length).
+    /// Scale-free (distances over palm length). Thumbs up and fist differ by the thumb: up and out, or tucked.
     static func classify(_ p: [String: CGPoint], wrist: CGPoint) -> Pose {
         guard let mid = p["middleMCP"] ?? p["indexMCP"] else { return .other }
         let palm = max(1, Tracker.dist(wrist, mid))
-        var reach: [CGFloat] = []
+        var reach: [String: CGFloat] = [:]
         for f in ["index", "middle", "ring", "little"] {
-            if let tip = p[f + "Tip"] { reach.append(Tracker.dist(tip, wrist) / palm) }
+            if let tip = p[f + "Tip"] { reach[f] = Tracker.dist(tip, wrist) / palm }
         }
         guard reach.count >= 3 else { return .other }
-        let up = Tracker.fingers(p).filter { $0 != "thumb" }.count
-        let out = reach.filter { $0 > 1.55 }.count
-        let curled = reach.filter { $0 < 1.3 }.count
-        if up >= 4 || out >= 4 || (up >= 3 && out >= 3) { return .open }
-        if up == 0 && curled >= reach.count - 1 { return .fist }
+        let up = Set(Tracker.fingers(p))
+        let others = ["middle", "ring", "little"]
+        let othersUp = others.filter { up.contains($0) || (reach[$0] ?? 0) > 1.55 }.count
+        let out = reach.values.filter { $0 > 1.55 }.count
+        let curled = reach.values.filter { $0 < 1.3 }.count
+
+        if let t = p["thumbTip"], let i = p["indexTip"], Tracker.dist(t, i) / palm < 0.3, othersUp <= 1 { return .pinch }
+        if up.subtracting(["thumb"]).count >= 4 || out >= 4 || (up.count >= 4 && out >= 3) { return .open }
+        if (up.contains("index") || (reach["index"] ?? 0) > 1.6), othersUp == 0 { return .point }
+        let fingersIn = up.subtracting(["thumb"]).isEmpty && curled >= reach.count - 1
+        if fingersIn {
+            // Thumbs up: the thumb tip stands well above its base joint and above the knuckles.
+            if let tip = p["thumbTip"], let base = p["thumbMP"] ?? p["thumbCMC"],
+               base.y - tip.y > palm * 0.55,
+               let knuckle = [p["indexPIP"], p["middlePIP"], p["indexMCP"]].compactMap({ $0?.y }).min(),
+               tip.y < knuckle {
+                return .thumbsUp
+            }
+            return .fist
+        }
         return .other
     }
 
-    // MARK: actions (main queue)
+    // MARK: actions (work queue unless noted)
 
+    /// Main queue.
     static func openChrome() {
         let ws = NSWorkspace.shared
         guard let url = ws.urlForApplication(withBundleIdentifier: "com.google.Chrome") else {
@@ -287,20 +396,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         try? pr.run()
     }
 
-    /// ⌃Tab / ⌃⇧Tab to the front app (Chrome, Safari, Terminal, Finder all use it for tabs).
-    static func switchTab(_ dir: Int) {
-        let src = CGEventSource(stateID: .hidSystemState)
-        let tab: CGKeyCode = 48
-        var flags: CGEventFlags = .maskControl
-        if dir < 0 { flags.insert(.maskShift) }
-        for down in [true, false] {
-            guard let e = CGEvent(keyboardEventSource: src, virtualKey: tab, keyDown: down) else { continue }
-            e.flags = flags
-            e.post(tap: .cghidEventTap)
-        }
-    }
-
-    /// Quits every app that has a window on screen (they ask about unsaved work as usual). Finder is hidden.
+    /// Main queue. Quits every app that has a window on screen (they ask about unsaved work as usual). Finder is hidden.
     static func closeEverything() {
         let me = ProcessInfo.processInfo.processIdentifier
         let infos = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
@@ -314,5 +410,150 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             if app.terminate() { quit.append(app.localizedName ?? "?") }
         }
         olog("eyes: closed \(quit.joined(separator: ", "))")
+    }
+
+    static func moveMouse(_ at: CGPoint) {
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: at, mouseButton: .left)?.post(tap: .cghidEventTap)
+    }
+
+    static func click(_ at: CGPoint) {
+        let src = CGEventSource(stateID: .hidSystemState)
+        for t in [CGEventType.leftMouseDown, .leftMouseUp] {
+            let e = CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: at, mouseButton: .left)
+            e?.setIntegerValueField(.mouseEventClickState, value: 1)
+            e?.post(tap: .cghidEventTap)
+        }
+    }
+
+    static func key(_ code: CGKeyCode, flags: CGEventFlags? = nil) {
+        let src = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down) else { continue }
+            if let flags { e.flags = flags }
+            e.post(tap: .cghidEventTap)
+        }
+    }
+
+    private static func ax(_ el: AXUIElement, _ name: String) -> CFTypeRef? {
+        var v: CFTypeRef?
+        return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+    }
+
+    private static func frame(_ el: AXUIElement) -> CGRect {
+        var pt = CGPoint.zero, sz = CGSize.zero
+        if let v = ax(el, kAXPositionAttribute), CFGetTypeID(v) == AXValueGetTypeID() { AXValueGetValue(v as! AXValue, .cgPoint, &pt) }
+        if let v = ax(el, kAXSizeAttribute), CFGetTypeID(v) == AXValueGetTypeID() { AXValueGetValue(v as! AXValue, .cgSize, &sz) }
+        return CGRect(origin: pt, size: sz)
+    }
+
+    /// Next / previous window on screen, in left-to-right order (stacked windows by app). In a full-screen
+    /// app the other windows are on other desktops, so it moves a desktop over instead (⌃→ / ⌃←).
+    static func switchWindow(_ dir: Int) {
+        let me = ProcessInfo.processInfo.processIdentifier
+        let front = NSWorkspace.shared.frontmostApplication
+        if let f = front {
+            let a = AXUIElementCreateApplication(f.processIdentifier)
+            AXUIElementSetMessagingTimeout(a, 0.25)
+            if let fw = ax(a, kAXFocusedWindowAttribute), (ax(fw as! AXUIElement, "AXFullScreen") as? Bool) == true {
+                key(dir > 0 ? 124 : 123, flags: [.maskControl, .maskSecondaryFn, .maskNumericPad])
+                olog("eyes: desktop \(dir > 0 ? "right" : "left")")
+                return
+            }
+        }
+
+        let infos = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        var pids = Set<pid_t>()
+        for w in infos where (w[kCGWindowLayer as String] as? Int) == 0 {
+            if let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me { pids.insert(pid) }
+        }
+        struct Win { let pid: pid_t; let app: AXUIElement; let el: AXUIElement; let frame: CGRect; let title: String; let name: String }
+        var wins: [Win] = []
+        for app in NSWorkspace.shared.runningApplications where pids.contains(app.processIdentifier) && app.activationPolicy == .regular && !app.isHidden {
+            let a = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(a, 0.25)
+            guard let list = ax(a, kAXWindowsAttribute) as? [AXUIElement] else { continue }
+            for el in list {
+                guard (ax(el, kAXSubroleAttribute) as? String) == (kAXStandardWindowSubrole as String),
+                      (ax(el, kAXMinimizedAttribute) as? Bool) != true else { continue }
+                let fr = frame(el)
+                guard fr.width >= 120, fr.height >= 80 else { continue }
+                wins.append(Win(pid: app.processIdentifier, app: a, el: el, frame: fr,
+                                title: ax(el, kAXTitleAttribute) as? String ?? "", name: app.localizedName ?? "?"))
+            }
+        }
+        guard wins.count >= 2 else { olog("eyes: only \(wins.count) window(s)"); return }
+        wins.sort {
+            let a = (Int($0.frame.midX / 60), $0.pid, $0.title), b = (Int($1.frame.midX / 60), $1.pid, $1.title)
+            return a < b
+        }
+        var idx: Int?
+        if let f = front {
+            let a = AXUIElementCreateApplication(f.processIdentifier)
+            if let fw = ax(a, kAXFocusedWindowAttribute) { idx = wins.firstIndex { CFEqual($0.el, fw) } }
+            if idx == nil { idx = wins.firstIndex { $0.pid == f.processIdentifier } }
+        }
+        let n = wins.count
+        let i = idx.map { ($0 + dir + n) % n } ?? (dir > 0 ? 0 : n - 1)
+        let t = wins[i]
+        AXUIElementSetAttributeValue(t.el, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(t.el, kAXRaiseAction as CFString)
+        AXUIElementSetAttributeValue(t.app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        DispatchQueue.main.async { NSRunningApplication(processIdentifier: t.pid)?.activate() }
+        olog("eyes: window → \(t.name) \"\(t.title.prefix(40))\"")
+    }
+
+    /// Flick up (+1) / down (-1). On short-video pages (YouTube Shorts, TikTok, Reels) it's ↓ / ↑ for the
+    /// next / previous video; anywhere else it scrolls the window under the pointer by about a screenful.
+    static func flick(_ dir: Int) {
+        if let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
+           let url = browserURL(id)?.lowercased(),
+           ["youtube.com/shorts", "tiktok.com", "instagram.com/reel"].contains(where: { url.contains($0) }) {
+            key(dir > 0 ? 125 : 126)
+            olog("eyes: short-video \(dir > 0 ? "next" : "previous")")
+            return
+        }
+        for _ in 0..<6 {
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                    wheel1: Int32(dir > 0 ? -90 : 90), wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+            usleep(12_000)
+        }
+    }
+
+    /// The front tab's address in Safari or a Chromium browser, via AppleScript (macOS asks once).
+    static func browserURL(_ bundleID: String) -> String? {
+        let chromium = ["com.google.Chrome", "com.google.Chrome.canary", "com.brave.Browser",
+                        "com.microsoft.edgemac", "company.thebrowser.Browser", "com.vivaldi.Vivaldi"]
+        let script: String
+        if chromium.contains(bundleID) { script = "tell application id \"\(bundleID)\" to get URL of active tab of front window" }
+        else if bundleID == "com.apple.Safari" { script = "tell application id \"com.apple.Safari\" to get URL of current tab of front window" }
+        else { return nil }
+        let pr = Process(), out = Pipe()
+        pr.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        pr.arguments = ["-e", script]
+        pr.standardOutput = out
+        pr.standardError = FileHandle.nullDevice
+        guard (try? pr.run()) != nil else { return nil }
+        let deadline = Date().addingTimeInterval(1)
+        while pr.isRunning, Date() < deadline { usleep(10_000) }
+        if pr.isRunning { pr.terminate(); return nil }
+        return String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// One Euro filter: smooth when the hand is still, quick when it moves.
+struct OneEuro {
+    var minCutoff = 1.2, beta = 0.012, dCutoff = 1.0
+    private var x: Double?, dx = 0.0, t: Date?
+
+    mutating func filter(_ v: Double, _ now: Date) -> Double {
+        guard let px = x, let pt = t else { x = v; t = now; return v }
+        let dt = max(0.001, now.timeIntervalSince(pt))
+        t = now
+        func alpha(_ c: Double) -> Double { let r = 2 * Double.pi * c * dt; return r / (r + 1) }
+        dx += alpha(dCutoff) * ((v - px) / dt - dx)
+        let nx = px + alpha(minCutoff + beta * abs(dx)) * (v - px)
+        x = nx
+        return nx
     }
 }

@@ -31,8 +31,10 @@
         <key>NSAllowsLocalNetworking</key>
         <true/>
     </dict>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Ollie reads the browser tab you are on (for gestures on YouTube Shorts) and controls apps you ask it to.</string>
     <key>NSCameraUsageDescription</key>
-    <string>Ollie watches your hand for gestures (open Chrome, switch tabs, close everything) while its eyes are on.</string>
+    <string>Ollie watches your hand for gestures (open Chrome, switch windows, point and click, close everything) while its eyes are on.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Ollie turns what you say into text on this Mac so it can act on it.</string>
 </dict>

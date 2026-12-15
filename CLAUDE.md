@@ -108,13 +108,18 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
 - **Eyes (`Eyes`, in `Sources/Eyes.swift`):** camera hand gestures. Triple-tap the talk key (3 taps < 0.3 s each, within
   1.2 s; `AppDelegate.fnUp`), say "eyes on"/"eyes off", menu → Eyes, or `GET /eyes?on=1|0` on 127.0.0.1:8180. Opens the
   built-in camera (AVCaptureSession, 640x480, not mirrored; x is flipped in code so +x is the user's right) and runs Vision
-  hand pose (1 hand) on every frame. Each gesture fires the instant it's seen (two matching frames, no holds):
-  fist → spread hand opens Chrome (`open -a`); open hand swiped sideways ≥ 0.16 frame-heights within 0.35 s sends ⌃Tab /
-  ⌃⇧Tab to the front app (a swipe back within 0.7 s is ignored as the return stroke); open hand → fist quits every
-  regular app with an on-screen window (`terminate`, so unsaved work still prompts) and hides Finder. The shape an
-  open/close leaves (`consumed`) can't start the opposite one, so closing then relaxing the hand doesn't open Chrome;
-  a hand that appears already open does nothing until it changes. Fast motion (`movingUntil`) blocks open/close.
-  The notch line shows "👁" + what it sees. Turns itself off after 3 min with no hand. Needs **Camera** (`NSCameraUsageDescription`).
+  hand pose (1 hand) on every frame (~30 fps). Each gesture is its own shape, so none passes through another
+  (the old fist→spread / spread→fist pair did, and fired each other):
+  👍 thumbs up (0.12 s) → open Chrome (`open -a`). ✊ fist held 0.3 s → quit every regular app with an on-screen window
+  (`terminate`, so unsaved work still prompts; Finder hidden); not if the hand entered the view already closed, or right
+  after pointing or a swipe. ✋ open hand swiped sideways ≥ 0.13 frame-heights → next/previous window, ordered left to right
+  (AX raise + frontmost), or ⌃→/⌃← (next desktop) when the front window is full screen. A swipe back within 0.7 s is the
+  return stroke. ☝️ pointing with one finger = air pointer: the fingertip moves the real mouse (middle 60%×50% of the view →
+  the display the mouse is on, One Euro filtered); pinching thumb to fingertip clicks where the pointer was ~0.12 s before
+  the pinch. Flick up/down (fingertip within 0.22 s, or open hand) → ↓/↑ on YouTube Shorts / TikTok / Reels (URL from
+  AppleScript, so macOS asks once to let Ollie control the browser), else a page-ish scroll wheel; a fingertip flick puts
+  the pointer back. Pose = two matching frames; actions run on a background queue. The notch line shows "👁" + what it
+  sees. Turns itself off after 3 min with no hand. Needs **Camera** and Accessibility (to post mouse/key events).
 - **To-do list:** lives in the Apple Notes note named "To do" (a bulleted list). The persona reads it with
   `osascript -l JavaScript` and, for "what do I have today", shows it as a card titled "Today". Adding a task inserts a
   new `<li>` before the last `</ul>` of the note's body. The first time, macOS asks to let Ollie control Notes.
