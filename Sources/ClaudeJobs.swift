@@ -184,6 +184,54 @@ final class ClaudeJobs {
         return j
     }
 
+    /// "Let me know when Claude replies": follow chats the user started themselves, so Ollie speaks up when
+    /// they finish. `chat`: nil/"" = every chat the sidebar shows as working (else the one on screen),
+    /// "current" = the open chat, else words of a chat's title. Blocking (reads Claude's sidebar): call off main.
+    func watch(chat: String?) -> (ok: Bool, text: String) {
+        guard !NSRunningApplication.runningApplications(withBundleIdentifier: ClaudeApp.bundleID).isEmpty else {
+            return (false, "error: the Claude app isn't open")
+        }
+        let projects = ClaudeApp.projects()
+        let all = projects.flatMap { p in p.sessions.map { (project: p.name, title: $0.title, status: $0.status) } }
+        let want = (chat ?? "").trimmed.lowercased()
+        var targets: [(project: String, title: String, status: String)] = []
+        if want.isEmpty || want == "all" || want == "running" {
+            targets = all.filter { Self.busy($0.status) }
+            if targets.isEmpty, let cur = ClaudeApp.currentChat(), let c = all.first(where: { $0.title == cur }) { targets = [c] }
+        } else if ["current", "this", "open", "this chat", "the open one"].contains(want) {
+            if let cur = ClaudeApp.currentChat(), let c = all.first(where: { $0.title == cur }) { targets = [c] }
+        } else if let c = ClaudeMatch.best(want, all, floor: 0.5, name: { [$0.title] }) {
+            targets = [c]
+        }
+        guard !targets.isEmpty else {
+            let names = all.prefix(8).map { "“\($0.title)”" + ($0.status.isEmpty ? "" : " [\($0.status)]") }.joined(separator: ", ")
+            return (false, "error: no Claude chat is working right now and none matched. Chats: \(names)")
+        }
+        var lines: [String] = []
+        for t in targets {
+            guard let file = ClaudeWatcher.findSession(titled: t.title) else {
+                lines.append("“\(t.title)”: couldn't find its transcript"); continue
+            }
+            let mod = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+            let snap = ClaudeWatcher.analyze(file)
+            if !Self.busy(t.status), Date().timeIntervalSince(mod) > 8, case .finished(let reply)? = snap?.update {
+                lines.append("“\(t.title)” already replied: \(ClaudeDigest.spoken(reply))")
+                continue
+            }
+            DispatchQueue.main.sync { self.adopt(file: file, title: t.title, project: t.project) }
+            lines.append("watching “\(t.title)”\(t.status.isEmpty ? "" : " (\(t.status))")")
+        }
+        olog("claude jobs: watch \(want.isEmpty ? "busy chats" : want) → \(lines.joined(separator: "; "))")
+        let watching = lines.contains { $0.hasPrefix("watching") }
+        return (true, lines.joined(separator: "\n") + (watching ? "\nOllie will say when it replies. Tell the user so now; don't wait." : ""))
+    }
+
+    /// A sidebar status that means the chat is still going (or waiting on the user).
+    private static func busy(_ status: String) -> Bool {
+        let l = status.lowercased()
+        return ["running", "working", "thinking", "needs", "waiting"].contains { l.contains($0) }
+    }
+
     /// A chat Claude mode was following when it was left: keep an ear on it.
     func adopt(file: URL, title: String, project: String) {
         if jobs.contains(where: { $0.file == file && !$0.finished }) { return }
@@ -364,6 +412,29 @@ final class ClaudeJobs {
         let w = ClaudeMatch.words(text).filter { !["ollie", "olly", "hey", "um", "uh", "so", "yo", "okay", "ok"].contains($0) }
         guard !w.isEmpty, w.count <= 8 else { return false }
         let s = w.joined(separator: " ")
+        // "Let me know when Claude replies / is done", "tell me when Claude finishes": watch, no model needed.
+        if w.contains(where: Self.claudeNames.contains),
+           ["let me know", "tell me when", "ping me", "notify me", "alert me", "give me a heads up", "say when", "lmk"].contains(where: { s.contains($0) }),
+           w.contains(where: ["replies", "reply", "responds", "respond", "answers", "answer", "done", "finishes", "finished", "finish",
+                              "ready", "back", "writes"].contains) {
+            q.async { [self] in
+                let r = watch(chat: nil)
+                DispatchQueue.main.async { [self] in
+                    o.userSaid(text)
+                    if r.ok {
+                        let already = r.text.components(separatedBy: "\n").first { $0.contains("already replied") }
+                        if let already, !r.text.contains("watching") {
+                            o.announce("It already did. " + (already.components(separatedBy: "already replied: ").last ?? ""))
+                        } else {
+                            o.announce(["Will do. I'll tell you when Claude replies.", "You got it. I'll keep an ear out."].randomElement()!)
+                        }
+                    } else {
+                        o.announce(r.text.contains("isn't open") ? "Claude isn't open right now." : "No Claude chat is working right now.")
+                    }
+                }
+            }
+            return true
+        }
         let asks: Set<String> = ["is", "how", "hows", "what", "whats", "did", "has", "are", "any", "status", "check"]
         if asks.contains(w[0]) || (Self.claudeNames.contains(w[0]) && w.count <= 4),
            w.contains(where: Self.claudeNames.contains),
@@ -413,6 +484,9 @@ final class ClaudeJobs {
             if r.text.trimmed.isEmpty, let t = qy["text"] { r.text = t }
             let res = send(r)
             return (res.ok ? "200 OK" : "400 Bad Request", res.text)
+        case "/claude/watch":
+            let res = watch(chat: qy["chat"])
+            return (res.ok ? "200 OK" : "400 Bad Request", res.text)
         case "/claude/status", "/claude":
             return ("200 OK", status(full: qy["full"] != nil))
         case "/claude/projects":
@@ -445,7 +519,7 @@ final class ClaudeJobs {
             let ok = ClaudeApp.answerPermission(allow: allow, always: qy["always"] != nil)
             return ok ? ("200 OK", "\(allow ? "allowed" : "denied")\(card.map { ": \($0)" } ?? "")") : ("400 Bad Request", "error: no permission card on the open chat")
         default:
-            return ("404 Not Found", "use POST /claude/send, GET /claude/status, /claude/projects, POST /claude/model, /claude/permission?allow=1")
+            return ("404 Not Found", "use POST /claude/send, GET /claude/watch, /claude/status, /claude/projects, POST /claude/model, /claude/permission?allow=1")
         }
     }
 }
