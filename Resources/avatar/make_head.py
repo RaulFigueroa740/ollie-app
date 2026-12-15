@@ -1,6 +1,13 @@
-"""Photo -> 3D face data for the talking head.
+"""Photo -> 3D head data (face.png + mesh.json) for Ollie's welcome screen and the talking head page.
 
-Outputs (in OUT): face.png (cleaned RGBA texture), mesh.json (vertices with depth, triangles, landmark groups).
+Usage:  python make_head.py WORK OUT
+  WORK holds crop.png (the face, cropped from the photo), face_landmarker.task and seg.task (MediaPipe models:
+  face_landmarker/float16 and image_segmenter/selfie_multiclass_256x256 from storage.googleapis.com/mediapipe-models).
+  OUT is normally ~/Library/Application Support/Ollie/avatar.
+Needs: mediapipe, opencv-python-headless, numpy, scipy (Python 3.12).
+Outputs: face.png (cleaned RGBA texture, background cut out), mesh.json (MediaPipe's 478-point face mesh with depth,
+eye fills, and a relief grid for hair/neck/shoulders, plus landmark groups for the rig in head.js).
+Step 1 paints out Ollie's orb cursor, which happened to be on the cheek in the first photo: adjust or drop it for others.
 """
 import json, sys
 import numpy as np, cv2

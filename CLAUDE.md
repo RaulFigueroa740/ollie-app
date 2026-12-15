@@ -147,6 +147,27 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   by itself. `AgentBridge.send(_:image:)` puts the PNG in front of a "[BOX] …" text (rect + file path); the persona's BOXES section
   lets that reply run to 30 words, shown in a bubble next to the box (`BecomeOllie.answer`). Esc, right-click, switching apps,
   double-tap again, or "become me" / "back to normal" / "stop being Ollie" leaves. Needs **Screen Recording**.
+- **Daily welcome (`Welcome`, in `Sources/Welcome.swift`):** the first time Ollie opens each day (launch, or the Mac waking /
+  unlocking on a new day; `ollie.welcomeDay`), a full-screen transparent window (level floating, under the notch panel)
+  shows a centered HUD card: the user's 3D head in grey, spinning, with "USER" over it, then today's to-do list (the
+  "To do" note, read with osascript; Notes is quit again if it wasn't open), then Ollie says "Let me know when you're
+  ready." and listens hands-free (like Claude mode: send after a 1.1 s pause, retries every 8 s for about a minute; Fn works
+  too). Anything with "ready" (or go/yes/okay/let's go) closes it (`Welcome.handle`, called early in `Ollie.command`);
+  anything else closes it and goes on to Ollie as usual. Esc/Return or the READY button close it too. Menu → Show Welcome
+  Screen, or `GET /welcome` (`?close=1` closes) on 127.0.0.1:8180. The page is `Resources/avatar/welcome.html`, copied into the
+  bundle and served by `ScreenServer` at `/avatar/…` (code from the bundle, then the head data from
+  `~/Library/Application Support/Ollie/avatar`). JS API: `welcome.start({items})`, `speaking(on)` (mouth moves while Ollie
+  talks), `listening(on)`, `heard(text)`, `outro()`; it posts `loaded` / `shown` / `ready` to the `welcome` message handler.
+  No head data → no welcome.
+- **3D head (`Resources/avatar/`):** made once from a photo by `make_head.py` (MediaPipe face landmarker + selfie
+  segmentation, run in its own Python 3.12 venv): `face.png` (cleaned, background cut out) and `mesh.json` (478-point face
+  mesh with depth + a relief grid for hair/neck) go in `~/Library/Application Support/Ollie/avatar` (the photo stays out of
+  git). `head.js` builds it in three.js (`lib/three.module.min.js`, r170) with a small rig: jaw, lip width/round, upper lip,
+  smile, blinks, wide eyes, brows, gaze (iris UVs slide), head turn; a dark mouth interior with teeth drawn first shows
+  only through the mouth opening; positions are pre-scaled so the front view matches the photo. `createAnimator` adds blinks,
+  saccades, drift and nods; `speechFeatures` turns audio into mouth shapes (loudness → jaw, brightness → wide/round).
+  `index.html` is a talking-head page (photo texture, follows the mouse, Kokoro voices, mic lip-sync, expressions):
+  `python3 Resources/avatar/server.py` → http://127.0.0.1:8790 (proxies /tts and /voices to Kokoro).
 - **To-do list:** lives in the Apple Notes note named "To do" (a bulleted list). The persona reads it with
   `osascript -l JavaScript` and, for "what do I have today", shows it as a card titled "Today". Adding a task inserts a
   new `<li>` before the last `</ul>` of the note's body. The first time, macOS asks to let Ollie control Notes.
@@ -246,6 +267,8 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
 - `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
 - `Sources/Eyes.swift`: camera hand gestures (calibration, learned shapes, window switching, YouTube comments, snap off).
 - `Sources/BecomeOllie.swift`: "become Ollie" (your cursor is the orb; drag a box to ask about it).
+- `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
+- `Resources/avatar/`: the 3D head (`head.js`, three.js), `welcome.html`, the talking-head page, `make_head.py`.
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/DoneRing.swift`: the "task done" orb ring pop-up under the notch.
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
