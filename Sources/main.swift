@@ -3351,30 +3351,11 @@ struct OrbCursorView: View {
                         }
                     }
 
-                    ZStack {
-                        Circle()
-                            .fill(RadialGradient(colors: [pal[0].opacity(0.55), pal[1].opacity(0.2), .clear],
-                                                 center: .center, startRadius: 4, endRadius: 30))
-                            .frame(width: 60, height: 60)
-                        if themes.theme.particles != .none {
-                            ThemeParticlesView(kind: themes.theme.particles, colors: themes.theme.particleColorList, density: 1.2)
-                                .frame(width: 70, height: 70)
-                                .mask(Circle().fill(RadialGradient(colors: [.white, .clear], center: .center, startRadius: 10, endRadius: 35)))
-                        }
-                        OrbView(state: .working, level: 0, size: 24, mini: true)
-                    }
-                    .scaleEffect(m.shown ? 1 : 0.2)
-                    .position(p)
+                    OrbCursorHead()
+                        .scaleEffect(m.shown ? 1 : 0.2)
+                        .position(p)
 
-                    Text("Ollie")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background {
-                            if themes.theme.glass { GlassSurface(shape: Capsule(), tint: 0.25) }
-                            else { Capsule().fill(Color.black.opacity(0.55)) }
-                        }
-                        .overlay(Capsule().strokeBorder(themes.theme.accentColor.opacity(0.5), lineWidth: 0.6))
+                    OllieTag()
                         .position(x: p.x + 30, y: p.y + 20)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3382,6 +3363,50 @@ struct OrbCursorView: View {
                 .animation(.spring(response: 0.4, dampingFraction: 0.7), value: m.shown)
             }
         }
+    }
+}
+
+/// The orb part of Ollie's cursor: soft glow, the theme's particles and a small orb, in a 70 pt square.
+/// Shared by the agent's cursor and the user's own cursor in "become Ollie".
+struct OrbCursorHead: View {
+    var state: OllieState = .working
+    var size: CGFloat = 24
+    @ObservedObject private var themes = ThemeStore.shared
+
+    var body: some View {
+        let pal = state.palette
+        ZStack {
+            Circle()
+                .fill(RadialGradient(colors: [pal[0].opacity(0.55), pal[1].opacity(0.2), .clear],
+                                     center: .center, startRadius: 4, endRadius: 30))
+                .frame(width: 60, height: 60)
+            if themes.theme.particles != .none {
+                ThemeParticlesView(kind: themes.theme.particles, colors: themes.theme.particleColorList, density: 1.2)
+                    .frame(width: 70, height: 70)
+                    .mask(Circle().fill(RadialGradient(colors: [.white, .clear], center: .center, startRadius: 10, endRadius: 35)))
+            }
+            OrbView(state: state, level: 0, size: size, mini: true)
+        }
+        .frame(width: 70, height: 70)
+    }
+}
+
+/// The small "Ollie" label that rides next to the orb cursor.
+struct OllieTag: View {
+    var text = "Ollie"
+    @ObservedObject private var themes = ThemeStore.shared
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background {
+                if themes.theme.glass { GlassSurface(shape: Capsule(), tint: 0.25) }
+                else { Capsule().fill(Color.black.opacity(0.55)) }
+            }
+            .overlay(Capsule().strokeBorder(themes.theme.accentColor.opacity(0.5), lineWidth: 0.6))
+            .fixedSize()
     }
 }
 
