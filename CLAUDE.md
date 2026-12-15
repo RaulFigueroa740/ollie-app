@@ -137,6 +137,15 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   for 2+ frames, index apart, then within 0.3 s apart with the middle tip ≥ `snapDrop` palm nearer the wrist) → eyes off. There is no
   air pointer: the hand never moves the mouse. Pose = two matching frames; actions run on a background queue. The notch line shows "👁" + what it
   sees. Turns itself off after 3 min with no hand. Needs **Camera** and Accessibility (to post mouse/key events).
+- **Become Ollie (`BecomeOllie`, in `Sources/BecomeOllie.swift`):** say "become Ollie" (also "box mode", "Ollie cursor";
+  menu → Become Ollie; `GET /become?on=1|0` on 127.0.0.1:8180) and the user's own cursor turns into Ollie's orb (`OrbCursorHead` +
+  `OllieTag`, shared with `OrbCursor`). A full-screen overlay per screen (level mainMenu+2, under the notch panel) takes the mouse;
+  Ollie activates itself so the system cursor can be hidden and Esc heard. Drag a box → it's captured with ScreenCaptureKit
+  (Ollie's own windows excluded, ≤1600 px, saved in `boxes/` in the working dir, newest 20 kept) and handed to `Ollie.boxed`.
+  Holding Fn (or pressing it within 1.3 s) attaches what you say; typed text works too; otherwise Ollie asks "what's this?"
+  by itself. `AgentBridge.send(_:image:)` puts the PNG in front of a "[BOX] …" text (rect + file path); the persona's BOXES section
+  lets that reply run to 30 words, shown in a bubble next to the box (`BecomeOllie.answer`). Esc, right-click, switching apps,
+  or "become me" / "back to normal" / "stop being Ollie" leaves. Needs **Screen Recording**.
 - **To-do list:** lives in the Apple Notes note named "To do" (a bulleted list). The persona reads it with
   `osascript -l JavaScript` and, for "what do I have today", shows it as a card titled "Today". Adding a task inserts a
   new `<li>` before the last `</ul>` of the note's body. The first time, macOS asks to let Ollie control Notes.
@@ -210,6 +219,7 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   FnKeyWatcher · OrbCursor · ScreenShow/ScreenServer · AppDelegate (panel, menu bar, hotkey).
 - `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
 - `Sources/Eyes.swift`: camera hand gestures (calibration, learned shapes, window switching, YouTube comments, snap off).
+- `Sources/BecomeOllie.swift`: "become Ollie" (your cursor is the orb; drag a box to ask about it).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
 - `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.

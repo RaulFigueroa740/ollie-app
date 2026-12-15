@@ -1255,8 +1255,17 @@ final class AgentBridge {
     - When asked to organize or clean up tabs: close exact duplicates and put related tabs next to each other.
     - Chrome's "Who's using Chrome?" profile picker window sometimes appears after opening a site. Dismiss it at once, without asking: click the user's own profile card, never Guest mode, Add, or other profiles, and leave "Show on startup" alone. Then bring the real Chrome window with the site to the front. Check for this picker right after any `open` of a URL or Chrome.
 
+    BOXES ("[BOX]" requests)
+    - The user is "being Ollie": they dragged a box on screen and the attached image is what's inside it \
+    (also saved as a PNG; path and screen coordinates are in the message).
+    - Answer from the image itself. Don't screenshot or read the screen again unless the image isn't enough.
+    - If they asked you to do something with it (translate, copy the text, look it up, summarize, solve, click it), do it.
+    - No question: say what it is or what it says, plus the one most useful thing about it.
+    - Your reply appears in a bubble next to the box, so here you may use up to 30 words; \
+    make the first sentence the key point (only it is spoken). No markdown.
+
     REPLIES (spoken aloud)
-    - HARD LIMIT: 6 words, every time, even for questions or chit-chat. Plain and simple. No markdown, lists or emoji.
+    - HARD LIMIT: 6 words, every time, even for questions or chit-chat (only exception: BOXES). Plain and simple. No markdown, lists or emoji.
     - Say nothing while working. Reply only when done or blocked.
     - Just the result. Examples: "Done. It's 391." "Note saved." "Safari's up." "54 and sunny."
     """
@@ -1321,7 +1330,8 @@ final class AgentBridge {
         Memory.record(e)
     }
 
-    func send(_ text: String) {
+    /// One request. `image` (PNG) goes in front of the text, so the model sees it (Become Ollie's boxes).
+    func send(_ text: String, image: Data? = nil) {
         guard !busy else { return }
         if sessionId != nil {
             let idle = Date().timeIntervalSince(lastActivity) > freshAfter
@@ -1337,8 +1347,12 @@ final class AgentBridge {
             onEvent?(.done("I couldn't start Claude Code. Is it installed?", true))
             return
         }
-        let msg: [String: Any] = ["type": "user",
-                                  "message": ["role": "user", "content": [["type": "text", "text": text]]]]
+        var content: [[String: Any]] = [["type": "text", "text": text]]
+        if let image {
+            content.insert(["type": "image", "source": ["type": "base64", "media_type": "image/png",
+                                                         "data": image.base64EncodedString()]], at: 0)
+        }
+        let msg: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
         guard var data = try? JSONSerialization.data(withJSONObject: msg) else { return }
         data.append(0x0A)
         busy = true
@@ -1888,8 +1902,23 @@ final class Ollie: ObservableObject {
     private static let eyesOnPhrases: Set<String> = ["eyes on", "open your eyes", "watch my hand", "watch my hands", "gesture mode", "start gestures", "sight on", "sight"]
     private static let eyesCalibratePhrases: Set<String> = ["calibrate eyes", "calibrate my hand", "learn my hand", "teach gestures", "train gestures", "recalibrate", "learn my gestures", "redo gestures", "onboarding"]
     private static let eyesOffPhrases: Set<String> = ["eyes off", "close your eyes", "stop watching", "stop gestures", "gestures off", "sight off"]
+    private static let becomeOffPhrases: Set<String> = ["become me", "stop being ollie", "stop being olly", "un become", "unbecome",
+                                                        "normal cursor", "back to normal", "my cursor back", "give me my cursor back",
+                                                        "exit ollie mode", "ollie mode off", "box mode off", "stop boxing", "exit box mode"]
+    private static let becomeOnPhrases: Set<String> = ["become ollie", "become olly", "become oli", "become ollie mode", "be ollie",
+                                                       "box mode", "ollie cursor", "become all he",
+                                                       "become holly", "become oliver", "become you", "become ali"]
     /// Ollie's last finished reply (did it end with a question?).
     private var lastAnswer = ""
+
+    /// Become Ollie: a box the user just drew, waiting for what they say about it (or for the auto-ask).
+    struct PendingBox { let png: Data; let rect: CGRect; let file: URL; let at: Date }
+    private var pendingBox: PendingBox?
+    /// Fn was pressed after the box: wait for that utterance instead of auto-asking.
+    private var boxVoice = false
+    private var boxAutoAsk: DispatchWorkItem?
+    /// The agent is answering a box: its reply goes to the bubble by the box.
+    private var boxInFlight = false
 
     init() {
         speed = agent.speed
@@ -1919,6 +1948,13 @@ final class Ollie: ObservableObject {
         agent.onEvent = { [weak self] e in self?.handle(e) }
         agent.onTool = { name, input in OrbCursor.shared.tool(name, input) }
         agent.onCursor = { p in OrbCursor.shared.driverMoved(to: p) }
+        BecomeOllie.shared.onBox = { [weak self] png, rect, file in self?.boxed(png, rect: rect, file: file) }
+        BecomeOllie.shared.onError = { [weak self] msg in self?.announce(msg) }
+        BecomeOllie.shared.onChange = { [weak self] on in
+            guard let self, !on else { return }
+            self.clearBox()
+            self.announce("Back to you.")
+        }
         Memory.seedIfNeeded()
         Learner.shared.isBusy = { [weak self] in
             guard let self else { return true }
@@ -1959,6 +1995,11 @@ final class Ollie: ObservableObject {
         partial = ""
         io.beginCapture()
         continuedOnDown = io.continuedHold
+        if pendingBox != nil {
+            boxVoice = true
+            boxAutoAsk?.cancel()
+            BecomeOllie.shared.model.hint = "Listening…"
+        }
     }
 
     /// Fn up: send what you said. Saying nothing after interrupting a task stops it.
@@ -1977,6 +2018,7 @@ final class Ollie: ObservableObject {
             self.hearing = false
             self.partial = ""
             if text.trimmed.isEmpty {
+                if self.pendingBox != nil, self.boxVoice { self.send(""); return }
                 if interrupted && self.agent.isRunning { self.stop() }
                 return
             }
@@ -1995,7 +2037,20 @@ final class Ollie: ObservableObject {
         let text = raw.trimmed
         let norm = text.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
         let words = norm.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'")).inverted).filter { !$0.isEmpty }
-        if words.isEmpty || words.allSatisfy({ Self.filler.contains($0) }) { return }
+        if words.isEmpty || words.allSatisfy({ Self.filler.contains($0) }) {
+            if pendingBox != nil, boxVoice { send("") }
+            return
+        }
+        if Self.becomeOffPhrases.contains(norm) { setBecome(false); return }
+        if Self.becomeOnPhrases.contains(norm) || (words.count == 2 && words[0] == "become" && !BecomeOllie.shared.isOn) {
+            setBecome(true); return
+        }
+        if pendingBox != nil {
+            // What you said is about the box you just drew.
+            if Self.stopPhrases.contains(norm) { clearBox(); BecomeOllie.shared.cancelThinking(); stop(); return }
+            send(text)
+            return
+        }
         if ClaudeMode.shared.handle(text) { return }   // "Claude mode", and everything said while in it
         if Self.eyesOnPhrases.contains(norm) { setEyes(true); return }
         if Self.eyesOffPhrases.contains(norm) { setEyes(false); return }
@@ -2021,11 +2076,22 @@ final class Ollie: ObservableObject {
         let t = draft.trimmed
         guard !t.isEmpty else { return }
         draft = ""
-        if ClaudeMode.shared.handle(t) { return }
+        if pendingBox == nil, ClaudeMode.shared.handle(t) { return }
         send(t)
     }
 
     func send(_ text: String) {
+        var ask = text, shown = text, image: Data?
+        boxInFlight = false
+        if let b = pendingBox {
+            clearBox()
+            boxInFlight = true
+            BecomeOllie.shared.model.hint = "Looking…"
+            let q = text.trimmed
+            shown = "⬚ " + (q.isEmpty ? "What's this?" : q)
+            ask = Self.boxAsk(q, b)
+            image = b.png
+        }
         if agent.isRunning {
             agent.stop()
             add(ChatItem(kind: .action, text: "Switched to your new ask", icon: "arrow.uturn.left"))
@@ -2036,13 +2102,15 @@ final class Ollie: ObservableObject {
         lastAction = nil
         lastReply = ""
         gotText = false
-        add(ChatItem(kind: .user, text: text))
+        add(ChatItem(kind: .user, text: shown))
         state = .thinking
         NSSound(named: "Tink")?.play()
-        agent.send(text)
+        agent.send(ask, image: image)
     }
 
     func stop() {
+        clearBox()
+        if boxInFlight { boxInFlight = false; BecomeOllie.shared.cancelThinking() }
         if agent.isRunning {
             agent.stop()
             add(ChatItem(kind: .system, text: "Stopped.", icon: "stop.circle"))
@@ -2065,6 +2133,52 @@ final class Ollie: ObservableObject {
             Eyes.shared.stop()
             announce("Eyes off.")
         }
+    }
+
+    // MARK: Become Ollie
+
+    func toggleBecome() { setBecome(!BecomeOllie.shared.isOn) }
+
+    func setBecome(_ on: Bool) {
+        guard on != BecomeOllie.shared.isOn else { return }
+        if on {
+            BecomeOllie.shared.start()
+            announce("You're Ollie. Drag a box.", chat: "You're Ollie: drag a box to ask about it")
+        } else {
+            BecomeOllie.shared.stop()   // onChange says "Back to you."
+        }
+    }
+
+    /// A box was drawn and captured. Fn held (or pressed in the next moment) → ask with what you say;
+    /// otherwise Ollie asks "what's this?" on its own.
+    private func boxed(_ png: Data, rect: CGRect, file: URL) {
+        boxAutoAsk?.cancel()
+        pendingBox = PendingBox(png: png, rect: rect, file: file, at: Date())
+        boxVoice = holding
+        if holding { BecomeOllie.shared.model.hint = "Listening…"; return }
+        BecomeOllie.shared.model.hint = "Hold \(TalkKey.current.name) to ask…"
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.pendingBox != nil, !self.holding, !self.boxVoice else { return }
+            self.send("")
+        }
+        boxAutoAsk = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.3, execute: w)
+    }
+
+    private func clearBox() {
+        boxAutoAsk?.cancel()
+        boxAutoAsk = nil
+        pendingBox = nil
+        boxVoice = false
+    }
+
+    /// The request for a box: the image goes along; this says where it was and what was asked.
+    static func boxAsk(_ q: String, _ b: PendingBox) -> String {
+        let r = b.rect
+        let ask = q.isEmpty ? "I didn't say anything: tell me what this is or what it says, briefly." : "I said: \"\(q)\""
+        return "[BOX] I dragged a box on my screen; the attached image is what's inside it. "
+            + "Box: x=\(Int(r.minX)) y=\(Int(r.minY)) width=\(Int(r.width)) height=\(Int(r.height)) "
+            + "(screen points, top-left origin, same as cua-driver). Image file: \(b.file.path). \(ask)"
     }
 
     /// A triple tap's half-heard capture: throw it away so nothing is sent.
@@ -2119,12 +2233,16 @@ final class Ollie: ObservableObject {
             lastAction = label
             state = .working
         case .done(let result, let isErr):
+            let forBox = boxInFlight
+            boxInFlight = false
             if isErr {
+                if forBox { BecomeOllie.shared.cancelThinking() }
                 fail(Self.friendlyError(result ?? "Something went wrong."))
                 return
             }
             var reply = result?.trimmed.isEmpty == false ? result!.trimmed : lastReply
             if Self.isNonReply(reply) { reply = "" }
+            if forBox { BecomeOllie.shared.answer(reply) }
             lastAnswer = reply
             if !gotText && !reply.isEmpty { add(ChatItem(kind: .ollie, text: reply)) }
             speak(reply)
@@ -4330,6 +4448,14 @@ final class ScreenServer {
                 return Eyes.shared.isOn
             }
             text = now ? "eyes on: thumbs up opens Chrome, a close-up fist held 1 s closes everything, swipe sideways switches windows, swipe up/down scrolls, pinch opens or closes YouTube comments, snap turns eyes off" : "eyes off"
+        case "/become":
+            // ?on=1 / ?on=0 turns "become Ollie" on or off (the user's cursor is Ollie; boxes ask Ollie); no query = status.
+            let on = Self.query(path)["on"]
+            let now: Bool = DispatchQueue.main.sync {
+                if let on { Ollie.shared.setBecome(on == "1" || on == "true") }
+                return BecomeOllie.shared.isOn
+            }
+            text = now ? "become ollie on: the user drags a box to ask about it" : "become ollie off"
         case "/dash":
             // ?dir=1 / -1: play the notch orb's dash (what a window or desktop swipe does), for testing.
             let d = Int(Self.query(path)["dir"] ?? "1") ?? 1
@@ -4340,7 +4466,7 @@ final class ScreenServer {
             text = "cleared"
         default:
             status = "404 Not Found"
-            text = "use POST /show, /draw, /track, /clear, GET /look or /eyes"
+            text = "use POST /show, /draw, /track, /clear, GET /look, /eyes or /become"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
@@ -4640,6 +4766,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item(Learner.shared.running ? "Learning…" : "Learn From Recent Tasks", Learner.shared.running ? nil : #selector(learnNow))
         item("Open Ollie's Memory", #selector(openMemory))
         item("Eyes: Hand Gestures  (triple-tap \(k))", #selector(toggleEyes), on: Eyes.shared.isOn)
+        item("Become Ollie  (say “become Ollie”)", #selector(toggleBecome), on: BecomeOllie.shared.isOn)
         let w = Whisper.shared
         item(w.installed ? "Whisper Transcription" + (w.enabled && !w.ready ? " (loading…)" : "") : "Whisper Transcription (not installed)",
              w.installed ? #selector(toggleWhisper) : nil, on: w.enabled && w.installed)
@@ -4728,6 +4855,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         NSWorkspace.shared.open(URL(fileURLWithPath: Memory.file))
     }
     @objc func toggleEyes() { Ollie.shared.toggleEyes() }
+    @objc func toggleBecome() { Ollie.shared.toggleBecome() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
     @objc func toggleMute() { Ollie.shared.muted.toggle() }
     @objc func pickTheme(_ sender: NSMenuItem) { withAnimation { ThemeStore.shared.theme = Theme.all[sender.tag] } }
