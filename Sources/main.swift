@@ -4457,7 +4457,7 @@ final class ScreenServer {
             }
             text = now ? "become ollie on: the user drags a box to ask about it" : "become ollie off"
         case "/dash":
-            // ?dir=1 / -1: play the notch orb's dash (what a window or desktop swipe does), for testing.
+            // ?dir=1 / -1 (&slow=N): the notch panel collapses and reappears, as on a window or desktop swipe; for testing.
             let d = Int(Self.query(path)["dir"] ?? "1") ?? 1
             NotchDash.shared.go(d, slow: max(1, Double(Self.query(path)["slow"] ?? "1") ?? 1))
             text = "dash \(d > 0 ? "right" : "left")"

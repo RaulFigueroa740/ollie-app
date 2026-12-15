@@ -726,7 +726,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         AXUIElementPerformAction(t.el, kAXRaiseAction as CFString)
         AXUIElementSetAttributeValue(t.app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         DispatchQueue.main.async { NSRunningApplication(processIdentifier: t.pid)?.activate() }
-        NotchDash.shared.go(dir)   // the notch orb dashes over with the swipe
+        NotchDash.shared.go(dir)   // the notch panel tucks away and reappears with the switch
         olog("eyes: window → \(t.name) \"\(t.title.prefix(40))\"")
     }
 
