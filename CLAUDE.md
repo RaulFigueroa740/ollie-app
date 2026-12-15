@@ -115,15 +115,21 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   go to a 7-nearest-neighbour vote (`HandModel`; ≥4 votes, and nearer than 3× the typical sample gap, else "other").
   Re-learn: say "calibrate eyes" or `GET /eyes?calibrate=1`. Each gesture is its own shape, so none passes through another
   (the old fist→spread / spread→fist pair did, and fired each other):
-  👍 thumbs up (0.15 s) → open Chrome (`open -a`). ✊ fist held 0.3 s → quit every regular app with an on-screen window
-  (`terminate`, so unsaved work still prompts; Finder hidden); not if the hand entered the view already closed, or right
-  after pointing or a swipe. ✋ open hand swiped sideways ≥ 0.16 frame-heights (mostly open-hand frames) → next/previous window, ordered left to right
-  (AX raise + frontmost), or ⌃→/⌃← (next desktop) when the front window is full screen or it's the only window. A swipe back within 0.7 s is the
-  return stroke. ☝️ pointing with one finger = air pointer: the fingertip moves the real mouse (middle 60%×50% of the view →
-  the display the mouse is on, One Euro filtered); pinching thumb to fingertip clicks where the pointer was ~0.12 s before
-  the pinch. Flick up/down (pointing fingertip, ≥ 0.14 within 0.25 s; open-hand up/down does nothing) → ↓/↑ on YouTube Shorts / TikTok / Reels (URL from
-  AppleScript, so macOS asks once to let Ollie control the browser), else a page-ish scroll wheel; a fingertip flick puts
-  the pointer back. Pose = two matching frames; actions run on a background queue. The notch line shows "👁" + what it
+  👍 thumbs up (0.15 s) → open Chrome (`open -a`). ✊ close everything has to be deliberate: a fist close to the camera
+  (wrist→knuckle ≥ 0.15 frame heights), held still (palm drifts < 0.1) for 1 s, with ≥ 85% of those frames a clear fist
+  (≥ 6 of 7 votes), not within 0.8 s of a swipe → quit every regular app with an on-screen window (`terminate`, so unsaved
+  work still prompts; Finder hidden). The notch shows "Keep holding…" during the hold, or "Closer to the camera" if the
+  fist is too small. ✋ open hand swiped sideways ≥ 0.16 frame-heights (mostly open-hand frames) → next/previous window,
+  ordered left to right (AX raise + frontmost), or ⌃→/⌃← (next desktop) when the front window is full screen or it's the
+  only window. A swipe back within 0.7 s is the return stroke. Swipe up/down (open hand ≥ 0.16 within 0.3 s, or a
+  pointing fingertip flick ≥ 0.14 within 0.25 s) → ↓/↑ on YouTube Shorts / TikTok / Reels (URL from AppleScript, so macOS
+  asks once to let Ollie control the browser), else a page-ish scroll wheel. No swipe in the first 0.25 s a hand is seen.
+  🤏 pinch (learned pinch + thumb–index tips < 0.4 palm, 0.2 s) → `toggleComments`: runs `commentsJS` in the front YouTube
+  tab (Chrome `execute javascript` / Safari `do JavaScript`): Shorts = press the active video's comments button or the open
+  panel's close button; watch page = scroll to the comments or back to the top. Needs the browser's "Allow JavaScript
+  from Apple Events" (Chrome: View → Developer); without it Ollie says so in the chat. 🫰 snap (thumb + middle tips together
+  2+ frames, index apart, then within 0.3 s apart with the middle tip ≥ 0.25 palm nearer the wrist) → eyes off. There is no
+  air pointer: the hand never moves the mouse. Pose = two matching frames; actions run on a background queue. The notch line shows "👁" + what it
   sees. Turns itself off after 3 min with no hand. Needs **Camera** and Accessibility (to post mouse/key events).
 - **To-do list:** lives in the Apple Notes note named "To do" (a bulleted list). The persona reads it with
   `osascript -l JavaScript` and, for "what do I have today", shows it as a card titled "Today". Adding a task inserts a
@@ -181,7 +187,7 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   chat rows · FullView · CompactView · open/close animation (IrisReveal, OrbPop, Shockwave) ·
   FnKeyWatcher · OrbCursor · ScreenShow/ScreenServer · AppDelegate (panel, menu bar, hotkey).
 - `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
-- `Sources/Eyes.swift`: camera hand gestures (calibration, learned shapes, window switching, air pointer).
+- `Sources/Eyes.swift`: camera hand gestures (calibration, learned shapes, window switching, YouTube comments, snap off).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.
 - `Resources/Info.plist`: bundle id `local.ollie.agent`, LSUIElement, mic + speech usage strings.

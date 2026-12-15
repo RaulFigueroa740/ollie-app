@@ -4281,7 +4281,7 @@ final class ScreenServer {
                 else if let on { Ollie.shared.setEyes(on == "1" || on == "true") }
                 return Eyes.shared.isOn
             }
-            text = now ? "eyes on: thumbs up opens Chrome, fist closes everything, swipe switches windows, point + pinch clicks, flick up/down scrolls" : "eyes off"
+            text = now ? "eyes on: thumbs up opens Chrome, a close-up fist held 1 s closes everything, swipe sideways switches windows, swipe up/down scrolls, pinch opens or closes YouTube comments, snap turns eyes off" : "eyes off"
         case "/clear":
             DispatchQueue.main.async { ScreenShow.shared.clear() }
             text = "cleared"
