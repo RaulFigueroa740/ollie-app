@@ -2,10 +2,26 @@
 
 Ollie is a native macOS voice agent: a floating glass panel with an animated orb.
 It's push-to-talk: hold Fn and talk, let go to send. Ollie drives the Mac with a visible
-cursor labeled "Ollie". Task replies are 6 words max; small talk and reports up to two short sentences
-(16 words). The first sentence (10 words max) is spoken, plus a second one if both fit in 16 words
-(`Ollie.spokenLine`). Ollie has a personality (warm, upbeat, a bit playful). Pressing Fn while Ollie talks
-or works cuts it off; talking while it works doesn't (see Check-ins below).
+cursor labeled "Ollie". Task replies are about 8 words; small talk and reports up to three short sentences
+(24 words). Spoken: the first sentence (cut at 18 words), then more while it fits in 26 words / 3 sentences
+(`Ollie.budget`, `spokenParts`). Ollie has a personality (warm, upbeat, playful, conversational flow). Pressing Fn
+while Ollie talks or works cuts it off; talking while it works doesn't (see Check-ins below).
+
+**Talking back instantly** (release → first word ~40 ms, real answer ~1.5–2.5 s):
+- *Instant acknowledgment* (`Ollie.ack`, `ackPool`): the moment a request goes to the brain, Ollie says a short line
+  picked by what was said: task ("On it!", "Easy!"), question ("Hmm.", "Let's see."), greeting ("Hey!"), thanks
+  ("Anytime!"), cut-in ("Got it."), other ≥4 words ("Oh!", "Okay, so."); short fragments get none. Never the same
+  twice in a row. All are pre-rendered at launch (`Kokoro.pin`, one at a time: the server renders serially), so they
+  play at once. Each phrase was checked by ear (Kokoro → Whisper): "Ooh" sounds like "Ew", "Mm-hm" gets spelled out.
+  The brain is told (`[You already said "On it!" out loud.]`, sent as `note`, not logged in the ask) so it doesn't repeat it.
+- *Streamed reply*: `--include-partial-messages`; text deltas (`.delta`) are split into sentences (`Ollie.sentences`,
+  a sentence ends at punctuation + space) and each is spoken as soon as it's written (`VoiceIO.speakNext` queues it
+  behind the line playing and pre-renders it). The rest is said at the end (`finishSpoken`).
+- *No wait for `result`*: the CLI writes a `post_turn_summary` ~1.5 s after every reply before its `result` event
+  (can't be turned off). `AgentBridge` ends the turn at the reply's `message_delta` (stop_reason not `tool_use`) and
+  swallows the late `result` (`drainingResults`).
+- Test without speaking: `curl 127.0.0.1:8180/ask -d "open calculator"` (handled as if said). The log has ms
+  timestamps and a `voice: "…"` line when each clip starts.
 
 ## How it works
 
@@ -52,7 +68,8 @@ or works cuts it off; talking while it works doesn't (see Check-ins below).
   (`open -a` / `open url`), batch with `run_steps`, bring whatever was opened to the front,
   open sites in Safari (Chrome only when named, or for Snapchat/Instagram/Gmail), keep browser tabs tidy
   (reuse open tabs, no duplicate windows), ask before payments
-  only (never for anything else), and reply in 6 words max.
+  only (never for anything else), and reply short and lively (REPLIES: pick up after the acknowledgment, lead
+  with the point since it's spoken as written, vary the wording; WHO YOU ARE has FLOW: react, have opinions, call back).
 - **Learning (`Memory`, `Learner`):** Ollie's long-term memory is `memory.md` in its working dir
   (`~/Library/Application Support/Ollie`). `AgentBridge.fullPrompt()` appends it to the persona at every launch,
   under "WHAT YOU'VE LEARNED". Mid-task, Ollie saves lessons itself (`echo '- …' >> memory.md`). Every finished

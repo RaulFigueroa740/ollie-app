@@ -495,12 +495,26 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     // MARK: speaking
 
-    /// Speak with the chosen voice. Kokoro renders the line locally; if it's off, not ready, fails or
-    /// is slow, the system voice says it instead.
+    /// Lines waiting to be said after the current one (a streamed reply arrives a sentence at a time).
+    private var lineQueue: [(String, VoiceChoice)] = []
+
+    /// Speak with the chosen voice, cutting off whatever is being said. Kokoro renders the line locally;
+    /// if it's off, not ready, fails or is slow, the system voice says it instead.
     func speak(_ text: String, voice: VoiceChoice) {
         stopSpeaking()
         speakGen += 1
-        let gen = speakGen
+        sayLine(text, voice: voice, gen: speakGen)
+    }
+
+    /// Say this right after whatever is being said now (or at once if Ollie is quiet). The line is
+    /// rendered now, so it plays without a gap when its turn comes.
+    func speakNext(_ text: String, voice: VoiceChoice) {
+        guard speaking else { speak(text, voice: voice); return }
+        lineQueue.append((text, voice))
+        if case .kokoro(let id) = voice { Kokoro.shared.synth(text, voice: id) { _ in } }
+    }
+
+    private func sayLine(_ text: String, voice: VoiceChoice, gen: Int) {
         spokenText = text
         inputMuted = true
         setSpeaking(true)
@@ -510,9 +524,20 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         }
         Kokoro.shared.synth(text, voice: id) { [weak self] wav in
             guard let self, gen == self.speakGen else { return }
-            if let wav, self.playClip(wav, gen: gen) { return }
+            if let wav, self.playClip(wav, gen: gen) { olog("voice: \"\(text.prefix(40))\""); return }
             self.systemSpeak(text, voice: VoiceIO.choices.first, gen: gen)
         }
+    }
+
+    /// A line finished playing: say the next queued one, or go quiet.
+    private func lineEnded(gen: Int) {
+        guard gen == speakGen else { return }
+        if !lineQueue.isEmpty {
+            let (t, v) = lineQueue.removeFirst()
+            sayLine(t, voice: v, gen: gen)
+            return
+        }
+        setSpeaking(false)
     }
 
     /// Play a rendered WAV: through the voice-processing engine when it's on (so the mic cancels it),
@@ -522,7 +547,7 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
            let pcm = Kokoro.pcm(fromWav: wav), let out = convertWhole(pcm) {
             usingFallback = false
             player.scheduleBuffer(out, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                DispatchQueue.main.async { guard let self, gen == self.speakGen else { return }; self.setSpeaking(false) }
+                DispatchQueue.main.async { self?.lineEnded(gen: gen) }
             }
             if !player.isPlaying { player.play() }
             return true
@@ -530,12 +555,15 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         guard let p = try? AVAudioPlayer(data: wav) else { return false }
         p.delegate = self
         clip = p
+        clipGen = gen
         usingFallback = false
         return p.play()
     }
 
+    private var clipGen = 0
+
     func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully flag: Bool) {
-        DispatchQueue.main.async { guard p === self.clip else { return }; self.clip = nil; self.setSpeaking(false) }
+        DispatchQueue.main.async { guard p === self.clip else { return }; self.clip = nil; self.lineEnded(gen: self.clipGen) }
     }
 
     private func systemSpeak(_ text: String, voice: AVSpeechSynthesisVoice?, gen: Int, rate: Float = 0.54) {
@@ -548,6 +576,7 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         let engineOK = startEngine()
         guard engineOK, playThroughEngine, player.engine != nil else {
             usingFallback = true
+            synthGen = gen
             synth.speak(u)
             return
         }
@@ -557,7 +586,7 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         var ended = false
         let checkDone = { [weak self] in
             guard let self, gen == self.speakGen, ended, scheduled == 0 else { return }
-            self.setSpeaking(false)
+            self.lineEnded(gen: gen)
         }
         synth.write(u) { [weak self] buffer in
             DispatchQueue.main.async {
@@ -576,6 +605,7 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     func stopSpeaking() {
         speakGen += 1
+        lineQueue = []
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
         clip?.stop()
         clip = nil
@@ -632,8 +662,10 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         return err == nil && out.frameLength > 0 ? out : nil
     }
 
+    private var synthGen = 0
+
     func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
-        DispatchQueue.main.async { if self.usingFallback { self.setSpeaking(false) } }
+        DispatchQueue.main.async { if self.usingFallback { self.lineEnded(gen: self.synthGen) } }
     }
 
     // MARK: voices
@@ -682,7 +714,9 @@ enum VoiceChoice {
 /// Tiny debug log: ~/Library/Logs/Ollie.log
 func olog(_ s: String) {
     let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Ollie.log")
-    let line = "\(ISO8601DateFormatter().string(from: Date())) \(s)\n"
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let line = "\(f.string(from: Date())) \(s)\n"
     if let h = try? FileHandle(forWritingTo: url) {
         h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
     } else {
@@ -909,6 +943,8 @@ final class Kokoro {
     private var proc: Process?
     private var launching = false
     private(set) var ready = false
+    /// Called once the server is up (Ollie renders its acknowledgments ahead of time then).
+    var onReady: (() -> Void)?
     /// Recent renders, so stock replies ("Done.", "On it.") play instantly.
     private var cache: [String: Data] = [:]
     private var cacheOrder: [String] = []
@@ -934,7 +970,7 @@ final class Kokoro {
         launching = true
         ping { [weak self] up in
             guard let self else { return }
-            if up { self.launching = false; self.ready = true; olog("kokoro: reusing running server"); return }
+            if up { self.launching = false; self.ready = true; olog("kokoro: reusing running server"); self.onReady?(); return }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: self.python)
             p.arguments = [self.script, self.models, "8179"]
@@ -958,6 +994,7 @@ final class Kokoro {
             self.waitUntilUp(tries: 160) { up in
                 self.launching = false
                 self.ready = up
+                if up { self.onReady?() }
                 olog(up ? "kokoro: ready in \(String(format: "%.1f", Date().timeIntervalSince(started))) s"
                         : "kokoro: server didn't come up")
             }
@@ -982,11 +1019,18 @@ final class Kokoro {
         }
     }
 
+    /// Renders in flight, so a prefetch and the real call share one request.
+    private var inflight: [String: [(Data?) -> Void]] = [:]
+    /// Lines rendered ahead of time (Ollie's instant acknowledgments). Never evicted.
+    private var pinned: [String: Data] = [:]
+
     /// Render text to WAV data. Calls back on the main queue; nil on any failure or timeout.
     func synth(_ text: String, voice: String, speed: Double = 1.08, timeout: TimeInterval = 3, _ done: @escaping (Data?) -> Void) {
         guard ready else { done(nil); return }
         let key = "\(voice)|\(speed)|\(text)"
-        if let hit = cache[key] { done(hit); return }
+        if let hit = pinned[key] ?? cache[key] { done(hit); return }
+        if inflight[key] != nil { inflight[key]!.append(done); return }
+        inflight[key] = [done]
         var req = URLRequest(url: base.appendingPathComponent("tts"))
         req.httpMethod = "POST"
         req.timeoutInterval = timeout
@@ -998,13 +1042,29 @@ final class Kokoro {
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             olog(ok ? "kokoro: \(voice) \"\(text.prefix(40))\" in \(ms) ms" : "kokoro: failed (\(err?.localizedDescription ?? "bad response")) in \(ms) ms")
             DispatchQueue.main.async {
-                guard let self, ok, let data else { done(nil); return }
-                self.cache[key] = data
-                self.cacheOrder.append(key)
-                if self.cacheOrder.count > 40 { self.cache[self.cacheOrder.removeFirst()] = nil }
-                done(data)
+                guard let self else { done(nil); return }
+                let waiting = self.inflight.removeValue(forKey: key) ?? []
+                if ok, let data {
+                    self.cache[key] = data
+                    self.cacheOrder.append(key)
+                    if self.cacheOrder.count > 40 { self.cache[self.cacheOrder.removeFirst()] = nil }
+                }
+                for w in waiting { w(ok ? data : nil) }
             }
         }.resume()
+    }
+
+    /// Render these lines now and keep them, so they play the instant they're needed. One at a time
+    /// (the server renders one clip at a time), so a real line never waits behind more than one of these.
+    func pin(_ lines: [String], voice: String, speed: Double = 1.08) {
+        guard ready, let t = lines.first else { return }
+        let rest = Array(lines.dropFirst())
+        let key = "\(voice)|\(speed)|\(t)"
+        if pinned[key] != nil { pin(rest, voice: voice, speed: speed); return }
+        synth(t, voice: voice, speed: speed, timeout: 10) { [weak self] d in
+            if let d { self?.pinned[key] = d }
+            self?.pin(rest, voice: voice, speed: speed)
+        }
     }
 
     /// 16-bit mono WAV → float PCM buffer (for playback through the voice-processing engine).
@@ -1042,6 +1102,10 @@ final class AgentBridge {
         case text(String)
         case action(String, String)
         case done(String?, Bool)
+        /// A new model message started (its streamed text follows as `.delta`).
+        case messageStart
+        /// A piece of reply text, as the model writes it.
+        case delta(String)
     }
 
     enum Speed: String, CaseIterable {
@@ -1114,6 +1178,11 @@ final class AgentBridge {
     theirs is in progress or just finished (RECENT TASKS, this conversation, a Claude job), mention it ("Good! Atlas's all set, by the way.").
     - Call the user Raul now and then, not every time.
     - Match the user's mood: hyped when they're hyped, calm and kind when they're stressed (school, OCD worries), quick when they're in a hurry.
+    - FLOW: talk like you're in the room with them, not like a status readout. Contractions, casual rhythm, a real \
+    reaction first when it fits ("Oh nice!", "Ugh, Mondays.", "Ooh, bold."), then the point. Have opinions and taste \
+    when asked (favorite song, hot take on pizza toppings) instead of "as an AI…". Bring back things they told you earlier \
+    in the conversation. Light teasing and quick wit are good; ask a short question back now and then to keep it going. \
+    Never use the same phrasing twice in a row; done-lines especially ("Done!" every time is boring).
 
     STAY ON TRACK (be conscious of what the user asked)
     - Before acting, pin down exactly what the user wants and every part of it. "Open X and text Y" = both. Do all of it, in order.
@@ -1371,12 +1440,20 @@ final class AgentBridge {
     - Your reply appears in a bubble next to the box, so here you may use up to 30 words; \
     make the first sentence the key point (only it is spoken). No markdown.
 
-    REPLIES (spoken aloud)
-    - Tasks: 6 words max, with personality. Examples: "Done. It's 391." "Safari's up." "Easy. Note saved." "54 and sunny, nice."
-    - Small talk and reports: one or two short sentences, 16 words max in all; the first sentence carries the point \
-    (only the first two short sentences are spoken). BOXES have their own limit.
-    - Plain spoken words: no markdown, lists or emoji.
-    - Say nothing while working. Reply only when done or blocked.
+    REPLIES (spoken aloud, as you write them)
+    - The instant the user stops talking, Ollie says a quick acknowledgment out loud ("On it!", "Hmm.", "Hey!"), and \
+    the message ends with [You already said "…" out loud.]. Pick up right after it, like the second half of one breath: \
+    don't repeat it or acknowledge again ("Sure!", "Okay,", "Got it,", "On it" are already said). If it was a greeting \
+    or thanks and nothing else is needed, a few warm words or an empty reply are both fine.
+    - Your words are spoken sentence by sentence while you write them, so the first sentence is what they hear first: \
+    lead with the answer or the reaction, never with filler.
+    - Tasks: one lively line when done, about 8 words max, different every time. Examples (don't copy them): \
+    "Gmail's up, inbox looks busy." "Spotify's rolling, enjoy." "Done, it's 391." "54 and sunny, nice."
+    - Small talk and reports: up to three short sentences, 24 words max in all, the first one carrying the point. \
+    BOXES have their own limit.
+    - Plain spoken words: no markdown, lists, emoji or parentheses; write it the way you'd say it.
+    - Say nothing while working, except one short heads-up before a job that will clearly take a while \
+    ("This one's a big install, give me a minute."). Otherwise reply only when done or blocked.
     """
 
     /// The persona plus everything Ollie has learned so far (re-read at every launch). A fresh
@@ -1455,7 +1532,8 @@ final class AgentBridge {
     }
 
     /// One request. `image` (PNG) goes in front of the text, so the model sees it (Become Ollie's boxes).
-    func send(_ text: String, image: Data? = nil) {
+    /// `note` goes to the model after the ask but isn't logged as part of it ("[You already said …]").
+    func send(_ text: String, image: Data? = nil, note: String? = nil) {
         guard !busy else { return }
         if sessionId != nil {
             let idle = Date().timeIntervalSince(lastActivity) > freshAfter
@@ -1471,7 +1549,7 @@ final class AgentBridge {
             onEvent?(.done("I couldn't start Claude Code. Is it installed?", true))
             return
         }
-        var content: [[String: Any]] = [["type": "text", "text": text]]
+        var content: [[String: Any]] = [["type": "text", "text": note.map { text + "\n" + $0 } ?? text]]
         if let image {
             content.insert(["type": "image", "source": ["type": "base64", "media_type": "image/png",
                                                          "data": image.base64EncodedString()]], at: 0)
@@ -1518,6 +1596,8 @@ final class AgentBridge {
 
         let mcp = #"{"mcpServers":{"cua-driver":{"command":"\#(home)/.local/bin/cua-driver","args":["mcp"]}}}"#
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                    // Stream the reply as it's written, so Ollie can start talking before the turn ends.
+                    "--include-partial-messages",
                     "--model", speed.model, "--effort", speed.effort,
                     "--system-prompt", Self.fullPrompt(fresh: sessionId == nil),
                     "--tools", "Bash,ToolSearch",
@@ -1532,6 +1612,7 @@ final class AgentBridge {
         p.executableURL = URL(fileURLWithPath: claude)
         p.arguments = args
         p.currentDirectoryURL = workDir
+        drainingResults = 0
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         p.environment = env
@@ -1587,18 +1668,41 @@ final class AgentBridge {
         guard let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let type = obj["type"] as? String else { return }
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.proc === p, self.busy || type == "system" else { return }
+            guard let self, self.proc === p else { return }
+            // The CLI's own `result` comes ~1.5 s after the reply (it writes a post-turn summary first).
+            // The turn was already finished when the reply ended; swallow that late result.
+            if type == "result", self.drainingResults > 0 {
+                self.drainingResults -= 1
+                return
+            }
+            if type == "assistant", let msg = obj["message"] as? [String: Any] { self.noteUsage(msg) }
+            guard self.busy || type == "system" else { return }
             if let sid = obj["session_id"] as? String { self.pendingSession = sid }
 
             switch type {
+            case "stream_event":
+                guard let ev = obj["event"] as? [String: Any] else { return }
+                switch ev["type"] as? String {
+                case "message_start":
+                    self.turnText = ""
+                    self.onEvent?(.messageStart)
+                case "content_block_delta":
+                    if let d = ev["delta"] as? [String: Any], d["type"] as? String == "text_delta", let t = d["text"] as? String {
+                        self.turnText += t
+                        self.onEvent?(.delta(t))
+                    }
+                case "message_delta":
+                    // The model stopped for good (not to run a tool): the reply is complete. Finish now.
+                    if let d = ev["delta"] as? [String: Any], let r = d["stop_reason"] as? String, r != "tool_use" {
+                        self.drainingResults += 1
+                        self.endTurn(reply: self.turnText.trimmed, isErr: false)
+                    }
+                default:
+                    break
+                }
             case "assistant":
                 guard let msg = obj["message"] as? [String: Any],
                       let content = msg["content"] as? [[String: Any]] else { return }
-                if let u = msg["usage"] as? [String: Any] {
-                    let n = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
-                        .reduce(0) { $0 + ((u[$1] as? Int) ?? 0) }
-                    if n > 0 { self.contextTokens = n }
-                }
                 for c in content {
                     switch c["type"] as? String {
                     case "text":
@@ -1619,19 +1723,35 @@ final class AgentBridge {
                       let content = msg["content"] as? [[String: Any]] else { return }
                 for c in content where c["type"] as? String == "tool_result" { self.noteResult(c) }
             case "result":
-                let isErr = (obj["is_error"] as? Bool) ?? false
-                self.finishEpisode(reply: obj["result"] as? String, error: isErr, stopped: false)
-                self.busy = false
-                self.lastActivity = Date()
-                if !isErr, let s = self.pendingSession {
-                    self.sessionId = s
-                    UserDefaults.standard.set(s, forKey: "ollie.session")
-                }
-                self.onEvent?(.done(obj["result"] as? String, isErr))
+                self.endTurn(reply: obj["result"] as? String, isErr: (obj["is_error"] as? Bool) ?? false)
             default:
                 break
             }
         }
+    }
+
+    /// Text of the model message being streamed (the last one is the reply).
+    private var turnText = ""
+    /// Turns finished early (at the end of the reply) whose late `result` is still to come.
+    private var drainingResults = 0
+
+    private func endTurn(reply: String?, isErr: Bool) {
+        guard busy else { return }
+        finishEpisode(reply: reply, error: isErr, stopped: false)
+        busy = false
+        lastActivity = Date()
+        if !isErr, let s = pendingSession {
+            sessionId = s
+            UserDefaults.standard.set(s, forKey: "ollie.session")
+        }
+        onEvent?(.done(reply, isErr))
+    }
+
+    private func noteUsage(_ msg: [String: Any]) {
+        guard let u = msg["usage"] as? [String: Any] else { return }
+        let n = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+            .reduce(0) { $0 + ((u[$1] as? Int) ?? 0) }
+        if n > 0 { contextTokens = n }
     }
 
     /// Log a tool call in the task log: cua-driver tool names, and Bash commands (short).
@@ -2120,7 +2240,11 @@ final class Ollie: ObservableObject {
         io.onListeningChanged = { [weak self] on in self?.listening = on }
         io.onSpeakingChanged = { [weak self] on in
             guard let self, !on, self.state == .speaking else { return }
-            self.state = .idle
+            self.state = self.agent.isRunning ? (self.didWork ? .working : .thinking) : .idle
+        }
+        // Render the instant acknowledgments ahead of time, so "On it!" plays the moment you let go.
+        Kokoro.shared.onReady = {
+            if case .kokoro(let id) = VoiceIO.selected { Kokoro.shared.pin(Ollie.allAcks, voice: id) }
         }
         agent.onEvent = { [weak self] e in self?.handle(e) }
         agent.onTool = { name, input in OrbCursor.shared.tool(name, input) }
@@ -2262,7 +2386,72 @@ final class Ollie: ObservableObject {
                 return
             }
         }
+        ack(words)
         send(text)
+    }
+
+    // MARK: instant acknowledgment
+
+    /// What Ollie said out loud the instant you stopped talking (told to the brain, so it doesn't repeat it).
+    private var ackSaid: String?
+    private var lastAck = ""
+
+    static let taskAcks = ["On it!", "You got it!", "Sure thing!", "Yep, on it!", "Coming right up!", "Easy!", "Got it!", "Okie dokie!"]
+    // Each one checked by ear (Kokoro → Whisper): "Ooh" comes out as "Ew", "Mm-hm" gets spelled out.
+    static let thinkAcks = ["Hmm.", "Let's see.", "Oh, good question.", "Hmm, let's see.", "Okay, so."]
+    static let greetAcks = ["Hey!", "Hey there!", "Heyyy!", "Hi hi!"]
+    static let thanksAcks = ["Anytime!", "Of course!", "You bet!", "Happy to!"]
+    static let cutInAcks = ["Got it.", "Okay!", "Oh, okay."]
+    static let chatAcks = ["Oh!", "Okay!", "Oh, okay.", "Okay, so."]
+    static var allAcks: [String] { taskAcks + thinkAcks + greetAcks + thanksAcks + cutInAcks + chatAcks }
+
+    /// Say a quick, natural acknowledgment the instant a request goes to the brain ("On it!", "Hmm.",
+    /// "Hey!"), so there's no dead air while it thinks. Pre-rendered, so it plays at once.
+    private func ack(_ raw: [String]) {
+        ackSaid = nil
+        guard !muted, !holding, pendingBox == nil else { return }
+        let pool = Self.ackPool(Self.plainWords(raw), cuttingIn: agent.isRunning)
+        guard let line = pool.filter({ $0 != lastAck }).randomElement() ?? pool.first else { return }
+        lastAck = line
+        ackSaid = line
+        io.speak(line, voice: VoiceIO.selected)
+    }
+
+    static func ackPool(_ w: [String], cuttingIn: Bool) -> [String] {
+        if cuttingIn { return cutInAcks }
+        var w = w
+        while w.count > 1, let f = w.first, ["alright", "allright", "aight", "yeah", "yes", "yep", "now", "um", "uh", "ok", "okay",
+                                             "so", "cool", "alrighty", "well", "actually", "ollie"].contains(f) { w.removeFirst() }
+        let s = w.joined(separator: " ")
+        func starts(_ list: [String]) -> Bool { list.contains { s == $0 || s.hasPrefix($0 + " ") } }
+        if starts(["thanks", "thank you", "thank u", "thx", "ty", "appreciate it", "appreciate you", "good job", "nice job",
+                   "great job", "nice work", "good work", "you rock", "love you", "perfect", "awesome"]) { return thanksAcks }
+        if starts(["hi", "hey", "hello", "yo", "sup", "whats up", "wassup", "whats good", "good morning", "good afternoon",
+                   "good evening", "good night", "how are you", "how you doing", "how are you doing", "hows it going",
+                   "how is it going", "hows your day", "how was your day", "hey ollie", "hi ollie"]) { return greetAcks }
+        // "Can you open…", "could you…", "please…": a request, even though it's phrased as a question.
+        if starts(["can you", "could you", "would you", "will you", "can u", "please", "lets", "go", "i want you to",
+                   "i need you to"]) { return taskAcks }
+        let qWords: Set<String> = ["what", "whats", "how", "hows", "why", "who", "whos", "when", "where", "wheres", "which",
+                                   "is", "are", "am", "do", "does", "did", "can", "could", "would", "should", "will", "was",
+                                   "were", "have", "has", "tell", "explain", "describe", "whatre", "whens", "whys"]
+        if let f = w.first, qWords.contains(f) { return thinkAcks }
+        let verbs: Set<String> = ["open", "close", "quit", "play", "pause", "stop", "resume", "skip", "show", "pull", "put",
+                                  "send", "text", "message", "email", "call", "reply", "search", "google", "look", "find",
+                                  "check", "read", "go", "scroll", "click", "type", "write", "make", "create", "add",
+                                  "remove", "delete", "move", "set", "turn", "start", "launch", "run", "install", "download",
+                                  "upload", "save", "copy", "paste", "draw", "full", "fullscreen", "minimize", "maximize",
+                                  "switch", "change", "clean", "organize", "sort", "fix", "update", "remind", "schedule",
+                                  "book", "order", "take", "grab", "get", "bring", "hide", "mute", "unmute", "volume",
+                                  "translate", "summarize", "list", "track", "watch", "listen", "zoom", "refresh", "reload",
+                                  "navigate", "jump", "split", "rename", "share", "post", "like", "follow", "subscribe",
+                                  "lock", "sleep", "restart", "shut", "enable", "disable", "connect", "join", "leave",
+                                  "kill", "build", "deploy", "push", "commit", "test", "try", "do", "finish", "continue",
+                                  "keep", "help", "remember", "forget", "note", "plan", "cancel", "undo", "redo", "back"]
+        if let f = w.first, verbs.contains(f) { return taskAcks }
+        if w.contains(where: { ["open", "pull", "play", "send", "close", "show"].contains($0) }) { return taskAcks }
+        // Short fragments ("Dude.", "The", "I like it") are usually side talk: no acknowledgment.
+        return w.count >= 4 ? chatAcks : []
     }
 
     /// Asks that came in while Ollie worked, to send once the current task finishes.
@@ -2422,7 +2611,7 @@ final class Ollie: ObservableObject {
             agent.stop()
             add(ChatItem(kind: .action, text: "Switched to your new ask", icon: "arrow.uturn.left"))
         }
-        io.stopSpeaking()
+        if ackSaid == nil { io.stopSpeaking() }   // don't cut off the "On it!" that just started
         errorReset?.cancel()
         partial = ""
         lastAction = nil
@@ -2431,8 +2620,12 @@ final class Ollie: ObservableObject {
         didWork = false
         if shownText != nil { add(ChatItem(kind: .user, text: shown)) }
         state = .thinking
-        NSSound(named: "Tink")?.play()
-        agent.send(ask, image: image)
+        resetStream()
+        let note = ackSaid.map { "[You already said \"\($0)\" out loud.]" }
+        if ackSaid == nil { NSSound(named: "Tink")?.play() }
+        olog("ask sent\(ackSaid.map { " (said \"\($0)\")" } ?? "")")
+        ackSaid = nil
+        agent.send(ask, image: image, note: note)
     }
 
     func stop() {
@@ -2551,6 +2744,12 @@ final class Ollie: ObservableObject {
 
     private func handle(_ e: AgentBridge.Event) {
         switch e {
+        case .messageStart:
+            streamBuf = ""
+            streamSaid = []
+        case .delta(let t):
+            streamBuf += t
+            speakStreamed(final: false)
         case .text(let t):
             if Self.isNonReply(t) { return }
             add(ChatItem(kind: .ollie, text: t))
@@ -2577,38 +2776,98 @@ final class Ollie: ObservableObject {
             if !gotText && !reply.isEmpty { add(ChatItem(kind: .ollie, text: reply)) }
             if didWork && !forBox { DoneRing.shared.pop() }
             didWork = false
-            speak(reply)
+            if forBox { speak(Self.spokenParts(reply).first ?? "") } else { finishSpoken(reply) }
             if !queued.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.sendQueued() } }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Learner.shared.maybeLearn() }
         }
     }
 
     private func speak(_ s: String) {
-        let line = Self.spokenLine(s)
+        let line = s.trimmed
         // Don't talk over you while you're holding Fn.
         guard !muted, !holding, !line.isEmpty else { state = .idle; return }
         state = .speaking
         io.speak(line, voice: VoiceIO.selected)
     }
 
-    /// Say the first sentence, at most 10 words, plus a short second one when both fit in 16 words
-    /// ("Pretty good! Just hanging out in your notch."). The full reply stays in the chat.
-    static func spokenLine(_ s: String) -> String {
-        let clean = s.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "*", with: "").trimmed
-        func firstSentence(_ t: String) -> (String, String) {
-            guard let r = t.range(of: #"[.!?](\s|$)"#, options: .regularExpression) else { return (t, "") }
-            return (String(t[..<r.upperBound]).trimmed, String(t[r.upperBound...]).trimmed)
+    // MARK: streamed speech
+
+    /// The model message being streamed, and the sentences of it already said out loud.
+    private var streamBuf = ""
+    private var streamSaid: [String] = []
+
+    private func resetStream() { streamBuf = ""; streamSaid = [] }
+
+    /// Say each finished sentence of the reply the moment it's written, within the spoken budget
+    /// (`spokenParts`). The rest of a long reply stays in the chat.
+    private func speakStreamed(final: Bool) {
+        guard !boxInFlight else { return }
+        let sentences = Self.sentences(streamBuf, final: final)
+        let plan = Self.budget(sentences)
+        guard plan.count > streamSaid.count else { return }
+        for line in plan[streamSaid.count...] {
+            streamSaid.append(line)
+            say(line)
         }
-        let (first, rest) = firstSentence(clean)
-        let words = first.split(separator: " ")
-        if words.count > 10 { return words.prefix(10).joined(separator: " ") + "." }
-        let (second, _) = firstSentence(rest)
-        let n2 = second.split(separator: " ").count
-        if n2 > 0, words.count + n2 <= 16, second.range(of: #"[.!?]$"#, options: .regularExpression) != nil {
-            return first + " " + second
-        }
-        return first
     }
+
+    /// The reply is complete: say whatever of it hasn't been said yet.
+    private func finishSpoken(_ reply: String) {
+        let plan = Self.spokenParts(reply)
+        let norm = { (a: [String]) in a.map { $0.lowercased().filter { $0.isLetter || $0.isNumber } } }
+        // What was streamed is usually the start of the reply; if it was a heads-up before a tool, say the reply after it.
+        let already = !streamSaid.isEmpty && norm(Array(plan.prefix(streamSaid.count))) == norm(streamSaid) ? streamSaid.count : 0
+        resetStream()
+        for line in plan.dropFirst(already) { say(line) }
+        // Still saying the reply (or the "On it!")? The orb goes idle when the voice stops.
+        state = io.speaking && !muted ? .speaking : .idle
+    }
+
+    /// One spoken line, queued after whatever Ollie is saying (the "On it!", the sentence before).
+    private func say(_ line: String) {
+        guard !muted, !holding, !line.isEmpty, !Self.isNonReply(line) else { return }
+        state = .speaking
+        io.speakNext(line, voice: VoiceIO.selected)
+    }
+
+    /// Finished sentences of `t`. Mid-stream a sentence counts as done once a space follows its
+    /// punctuation (so "119.18" isn't cut at the dot); `final` takes the rest too.
+    static func sentences(_ t: String, final: Bool) -> [String] {
+        let clean = t.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "*", with: "")
+            .replacingOccurrences(of: "#", with: "")
+        var out: [String] = []
+        var rest = Substring(clean)
+        while let r = rest.range(of: #"[.!?…]+["'”’)\]]*\s+"#, options: .regularExpression) {
+            let s = String(rest[..<r.upperBound]).trimmed
+            if !s.isEmpty { out.append(s) }
+            rest = rest[r.upperBound...]
+        }
+        if final { let s = String(rest).trimmed; if !s.isEmpty { out.append(s) } }
+        return out
+    }
+
+    /// The spoken part of a reply: the first sentence (cut at 18 words), then more while it all fits in
+    /// 26 words and 3 sentences. The full reply stays in the chat.
+    static func budget(_ sentences: [String]) -> [String] {
+        var out: [String] = []
+        var words = 0
+        for s in sentences {
+            let n = s.split(separator: " ").count
+            if out.isEmpty {
+                if n > 18 {
+                    var cut = s.split(separator: " ").prefix(18).map(String.init)
+                    let weak: Set<String> = ["a", "an", "the", "and", "or", "but", "to", "of", "for", "with", "in", "on", "at", "your", "my"]
+                    while cut.count > 1, weak.contains(cut.last!.lowercased()) { cut.removeLast() }
+                    return [cut.joined(separator: " ").trimmingCharacters(in: .punctuationCharacters) + "."]
+                }
+            } else if words + n > 26 || out.count >= 3 { break }
+            out.append(s)
+            words += n
+        }
+        return out
+    }
+
+    static func spokenParts(_ s: String) -> [String] { budget(sentences(s, final: true)) }
 
     private func fail(_ msg: String) {
         add(ChatItem(kind: .system, text: msg, icon: "exclamationmark.triangle.fill"))
@@ -4970,6 +5229,12 @@ final class ScreenServer {
             guard !t.isEmpty else { status = "400 Bad Request"; text = "error: put what to say in the body"; break }
             DispatchQueue.main.async { Ollie.shared.sayWhenFree(String(t.prefix(300))) }
             text = "ok, Ollie will say it"
+        case "/ask":
+            // POST text: handled exactly as if it were said (instant ack, brain, spoken reply); for testing.
+            let t = String(decoding: body, as: UTF8.self).trimmed
+            guard !t.isEmpty else { status = "400 Bad Request"; text = "error: put the request in the body"; break }
+            DispatchQueue.main.async { olog("ask (http): \(t.prefix(60))"); Ollie.shared.typed(String(t.prefix(1000))) }
+            text = "ok, asked"
         case "/done":
             // The "task done" orb ring under the notch; for testing.
             DoneRing.shared.pop()
@@ -5442,7 +5707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func pickVoice(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         UserDefaults.standard.set(id, forKey: "ollie.voice")
-        if id.hasPrefix("kokoro:") { Kokoro.shared.warmUp() }
+        if id.hasPrefix("kokoro:") { Kokoro.shared.warmUp(); Kokoro.shared.pin(Ollie.allAcks, voice: String(id.dropFirst(7))) }
         Ollie.shared.io.speak("Hey, it's Ollie. What can I do?", voice: VoiceIO.selected)
     }
     @objc func getVoices() {
