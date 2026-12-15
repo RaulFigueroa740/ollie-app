@@ -1196,6 +1196,42 @@ final class AgentBridge {
     - The reply is "ok …"/"drawn …"/"shown …" on success, or "error: …" telling you what to fix.
     - Showing something is not opening something: don't bring any app forward for it.
 
+    SEEING AND TRACKING (camera, Photo Booth, anything on screen)
+    - Ollie can watch a window live and find hands (with finger counts), faces and bodies in it, so a drawing follows \
+    the user. Use it for "look at Photo Booth", "how many fingers", "put numbers above my hand", "trace my hand with a \
+    vortex", "put a mask on me", "follow my face", "trace me". The camera is Photo Booth: if it isn't open, open -a \
+    "Photo Booth" in the same Bash call, right before (the endpoints wait for its window).
+    - A question, no drawing ("how many fingers am I holding up?"): curl -s "localhost:8180/look?app=Photo%20Booth" \
+    → JSON with summary, hands (fingers, up, center…), faces, bodies, labels (what's in view). Answer from it.
+    - A live drawing: POST HTML to /track. Same full-screen click-through layer as /draw, plus a live `ollie` object \
+    updated ~30 times a second. Example, a number above each hand:
+      curl -s "localhost:8180/track?app=Photo%20Booth&seconds=60" --data-binary @- <<'HTML'
+      <script>
+      const ctx = ollie.canvas();
+      ollie.onFrame(o => { ollie.clear(ctx);
+        ctx.font = "bold 72px -apple-system"; ctx.fillStyle = "white"; ctx.textAlign = "center";
+        for (const h of o.hands) ctx.fillText(h.fingers, h.top.x, h.top.y - 30); });
+      </script>
+      HTML
+      app: the app whose front window to watch (default: the frontmost app; "screen" = the whole screen). \
+    seconds: default 60, 0 = until cleared.
+    - ollie.hands[]: fingers (0-5), up {thumb,index,middle,ring,little: true if extended}, center, top (highest point), \
+    box {x,y,w,h}, size (hand span in px), tips [5 fingertips], outline [points around the hand], points {wrist, thumbCMC, \
+    thumbMP, thumbIP, thumbTip, indexMCP, indexPIP, indexDIP, indexTip, same for middle, ring, little} (unseen joints are missing).
+    - ollie.faces[]: box (brows to chin), center, size (face width), angle (head tilt in radians: rotate by it), \
+    eyes {left,right}, nose, mouth, contour [jaw points], lips [], leftEye [], rightEye [], leftBrow [], rightBrow [].
+    - ollie.bodies[]: points {nose, neck, leftShoulder, rightShoulder, leftElbow, rightElbow, leftWrist, rightWrist, root, \
+    leftHip, rightHip, leftKnee, rightKnee, leftAnkle, rightAnkle, leftEye, rightEye, leftEar, rightEar}.
+    - Every point is {x,y} in page pixels: draw right at it. ollie.window = the watched window's box. ollie.canvas() makes a \
+    full-screen 2D canvas, ollie.clear(ctx) wipes it, ollie.path(ctx, points, close) traces points. For moving effects \
+    (vortex, particles, trails, flames) run your own requestAnimationFrame loop and read ollie.hands / ollie.faces each \
+    tick; onFrame is for simple redraws. HTML/SVG elements work too (move them in onFrame). Nothing detected = draw nothing.
+    - A mask: center it on face.center, size it from face.size (a full mask is about 1.5x face.size tall, up past the box \
+    top), rotate by face.angle. Draw it yourself (canvas or SVG), in the style they asked for.
+    - Draw what they asked, the way they described it; it keeps running on its own. Reply in 6 words. \
+    "Stop"/"clear it" ends it: curl -s -X POST localhost:8180/clear
+    - If the reply says Ollie needs Screen Recording permission, tell the user "Allow Ollie screen recording first."
+
     CLAUDE CHATS → RUN WHAT THEY SAY
     - "Read this Claude chat", "do what Claude said", "run the commands from the chat", "set it up like Claude said": \
     read the chat with ONE Bash call:
@@ -1519,6 +1555,8 @@ final class AgentBridge {
                 if cmd.contains("8180/clear") { return ("eye.slash", "Clearing the screen") }
                 if cmd.contains("8180/show") { return ("checklist", "Showing it on screen") }
                 if cmd.contains("8180/draw") { return ("scribble.variable", "Drawing on screen") }
+                if cmd.contains("8180/track") { return ("hand.raised", "Tracking you live") }
+                if cmd.contains("8180/look") { return ("eye", "Looking") }
                 if cmd.contains("\"Notes\"") || cmd.contains("Application('Notes')") || cmd.contains("Application(\"Notes\")") {
                     return ("checklist", "Checking your notes")
                 }
@@ -3891,10 +3929,19 @@ final class ScreenShow {
     }
 
     /// Full-screen, transparent, click-through: nothing is added around what the agent drew.
-    func draw(_ html: String, seconds: Double) {
+    /// `tracking`: the page gets live hand/face/body data from `Tracker` as `window.ollie`.
+    func draw(_ html: String, seconds: Double, on screen: NSScreen? = nil, tracking: Bool = false) {
         drawGen += 1
         let g = drawGen
-        guard let screen = Self.targetScreen() else { return }
+        if !tracking { Tracker.shared.stop() }
+        self.tracking = tracking
+        if tracking {
+            Tracker.shared.onFrame = { [weak self] json in
+                guard let self, self.tracking, self.drawGen == g else { return }
+                self.web?.evaluateJavaScript("window.__ollieTrack&&window.__ollieTrack(\(json))", completionHandler: nil)
+            }
+        }
+        guard let screen = screen ?? Self.targetScreen() else { return }
         let w = drawWin ?? makeDrawWindow()
         drawWin = w
         w.setFrame(screen.frame, display: false)
@@ -3911,9 +3958,13 @@ final class ScreenShow {
         olog("screen draw: \(html.count) chars, secs=\(seconds)")
     }
 
+    private var tracking = false
+
     private func hideDrawing() {
         drawGen += 1
         let g = drawGen
+        tracking = false
+        Tracker.shared.stop()
         guard let w = drawWin, w.isVisible else { return }
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; w.animator().alphaValue = 0 }) { [weak self] in
             guard let self, self.drawGen == g else { return }
@@ -3932,6 +3983,33 @@ final class ScreenShow {
         """
     }
 
+    /// In every drawing page: `ollie` holds the latest hands/faces/bodies (filled while tracking) and small helpers.
+    static let trackRuntime = """
+    (function(){
+      var subs = [];
+      window.ollie = {
+        hands: [], faces: [], bodies: [], window: null, fps: 0, t: 0,
+        onFrame: function(f){ subs.push(f); },
+        canvas: function(){
+          var c = document.createElement('canvas'), d = window.devicePixelRatio || 1;
+          c.width = innerWidth * d; c.height = innerHeight * d;
+          c.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none';
+          (document.body || document.documentElement).appendChild(c);
+          var x = c.getContext('2d'); x.scale(d, d); return x;
+        },
+        clear: function(x){ x.clearRect(0, 0, innerWidth, innerHeight); },
+        path: function(x, pts, close){
+          if (!pts || !pts.length) return; x.beginPath(); x.moveTo(pts[0].x, pts[0].y);
+          for (var i = 1; i < pts.length; i++) x.lineTo(pts[i].x, pts[i].y); if (close) x.closePath();
+        }
+      };
+      window.__ollieTrack = function(d){
+        for (var k in d) ollie[k] = d[k];
+        for (var i = 0; i < subs.length; i++) { try { subs[i](ollie); } catch (e) { console.error(e); } }
+      };
+    })();
+    """
+
     private func makeDrawWindow() -> NSWindow {
         let w = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
         w.title = "Ollie Drawing"
@@ -3942,7 +4020,9 @@ final class ScreenShow {
         w.level = .screenSaver
         w.isReleasedWhenClosed = false
         w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let v = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let cfg = WKWebViewConfiguration()
+        cfg.userContentController.addUserScript(WKUserScript(source: Self.trackRuntime, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let v = WKWebView(frame: .zero, configuration: cfg)
         v.setValue(false, forKey: "drawsBackground")
         v.autoresizingMask = [.width, .height]
         w.contentView = v
@@ -4071,6 +4151,19 @@ final class ScreenServer {
         return .complete(parts.first.map(String.init) ?? "", parts.count > 1 ? String(parts[1]) : "/", Data(body.prefix(len)))
     }
 
+    /// Query string → [name: value], percent-decoded (+ is a space).
+    static func query(_ path: String) -> [String: String] {
+        var out: [String: String] = [:]
+        guard let q = path.split(separator: "?", maxSplits: 1).dropFirst().first else { return out }
+        for kv in q.split(separator: "&") {
+            let p = kv.split(separator: "=", maxSplits: 1).map {
+                String($0).replacingOccurrences(of: "+", with: " ").removingPercentEncoding ?? String($0)
+            }
+            if p.count == 2 { out[p[0]] = p[1] }
+        }
+        return out
+    }
+
     private func respond(_ c: NWConnection, _ method: String, _ path: String, _ body: Data) {
         var status = "200 OK", text = "ok"
         let route = path.split(separator: "?").first.map(String.init) ?? path
@@ -4104,12 +4197,49 @@ final class ScreenServer {
             let size = DispatchQueue.main.sync { ScreenShow.targetScreen()?.frame.size ?? .zero }
             DispatchQueue.main.async { ScreenShow.shared.draw(html, seconds: secs) }
             text = "drawn on a \(Int(size.width))x\(Int(size.height)) screen, \(secs > 0 ? "for \(Int(secs))s" : "until cleared")"
+        case "/track":
+            let html = String(decoding: body, as: UTF8.self)
+            if html.trimmed.isEmpty {
+                status = "400 Bad Request"
+                text = "error: send HTML (with SVG/CSS/JS) as the body; it reads live data from window.ollie"
+                break
+            }
+            let q = Self.query(path)
+            let secs = q["seconds"].flatMap(Double.init).map { max(0, $0) } ?? 60
+            guard Tracker.hasPermission() else {
+                Tracker.askPermission()
+                status = "403 Forbidden"; text = Tracker.permissionError
+                break
+            }
+            do {
+                let t = try Tracker.resolve(q["app"] ?? "")
+                try Tracker.shared.start(t)
+                DispatchQueue.main.async { ScreenShow.shared.draw(html, seconds: secs, on: t.screen, tracking: true) }
+                let f = t.frame
+                text = "tracking \(t.name) (window at \(Int(f.minX)),\(Int(f.minY)) size \(Int(f.width))x\(Int(f.height))); " +
+                    "hands, faces and bodies update live in window.ollie, \(secs > 0 ? "for \(Int(secs))s" : "until cleared")"
+            } catch {
+                status = "400 Bad Request"
+                text = "error: \(error.localizedDescription)"
+            }
+        case "/look":
+            guard Tracker.hasPermission() else {
+                Tracker.askPermission()
+                status = "403 Forbidden"; text = Tracker.permissionError
+                break
+            }
+            do {
+                text = try Tracker.shared.look(Self.query(path)["app"] ?? "")
+            } catch {
+                status = "400 Bad Request"
+                text = "error: \(error.localizedDescription)"
+            }
         case "/clear":
             DispatchQueue.main.async { ScreenShow.shared.clear() }
             text = "cleared"
         default:
             status = "404 Not Found"
-            text = "use POST /show, /draw or /clear"
+            text = "use POST /show, /draw, /track, /clear or GET /look"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"

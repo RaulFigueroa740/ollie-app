@@ -94,6 +94,16 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
     added around it. The user wants these plain and exactly as described: no glass, gradients, glows or sparkles.
   - Effects (confetti, fireworks, sparkles, hearts, snow, glow, ripple) via `/show {"effect": …}` only when the user
     names one. `POST /clear` hides everything. Bad input returns `error: …`.
+- **Seeing and tracking (`Tracker`, in `Sources/Tracker.swift`):** the agent can watch a window live (Photo Booth for the
+  camera, or any app, or `app=screen` for the whole display) and draw things that follow the user. ScreenCaptureKit captures
+  only that window (so Ollie's overlay isn't in the picture) at up to 30 fps, ≤1280 px; Apple Vision finds hands (21 joints,
+  finger count from joint distances, steadied as the mode of the last 5 frames), faces (landmarks, tilt from the eyes) and bodies.
+  Points are eased between frames, mapped from the window to the overlay's screen, and pushed into the drawing page as
+  `window.ollie` (`__ollieTrack(json)`; runtime `ScreenShow.trackRuntime`, with `ollie.onFrame`, `ollie.canvas()`, `ollie.clear`,
+  `ollie.path`). `POST /track?app=Photo%20Booth&seconds=60` with an HTML body starts it (default 60 s, 0 = until cleared); `/draw`,
+  `/clear` or the drawing timing out stops it. `GET /look?app=…` is a one-off screenshot + Vision (adds `summary` and
+  `labels`) for questions like "how many fingers". Left/right on faces are as seen on screen (Photo Booth mirrors).
+  Needs **Screen Recording** for Ollie; without it both endpoints return an error and macOS is asked.
 - **To-do list:** lives in the Apple Notes note named "To do" (a bulleted list). The persona reads it with
   `osascript -l JavaScript` and, for "what do I have today", shows it as a card titled "Today". Adding a task inserts a
   new `<li>` before the last `</ul>` of the note's body. The first time, macOS asks to let Ollie control Notes.
@@ -150,6 +160,7 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   chat rows · FullView · CompactView · open/close animation (IrisReveal, OrbPop, Shockwave) ·
   FnKeyWatcher · OrbCursor · ScreenShow/ScreenServer · AppDelegate (panel, menu bar, hotkey).
 - `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
+- `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.
 - `Resources/Info.plist`: bundle id `local.ollie.agent`, LSUIElement, mic + speech usage strings.
 - `Resources/make_icon.swift`: draws the orb icon.
