@@ -1,6 +1,6 @@
 #!/bin/bash
 # Sets up Ollie on this Mac: puts the app in Applications, installs Claude Code (Ollie's brain) and
-# Cua Driver (Ollie's hands), signs in to Claude, sets the Fn key, and opens Ollie.
+# Cua Driver (Ollie's hands), signs in to Claude, sets the Fn key, installs Whisper (better hearing), and opens Ollie.
 # Double-click it in Finder. Safe to run again: steps that are already done are skipped.
 # Test switches (for building the package, not for users): OLLIE_TEST=1 installs into $OLLIE_DEST,
 # never quits or opens Ollie, and skips the optional voice.
@@ -105,8 +105,34 @@ else
   ok "Set \"Press 🌐 key to\" to Do Nothing, so holding it only talks to Ollie"
 fi
 
-# --- 5. Optional nicer voice -----------------------------------------------------------------
-step "7. A more natural voice (optional)"
+# --- 5. Better hearing (Whisper) -------------------------------------------------------------
+step "7. Setting up Ollie's ears (Whisper)"
+WD="$HOME/Library/Application Support/Ollie/whisper"
+[ "$OLLIE_TEST" = 1 ] && WD="${OLLIE_DEST:?}/whisper"
+WSRC="$HERE/Whisper"
+MODEL=ggml-large-v3-turbo-q5_0.bin
+if [ -x "$WSRC/whisper-server" ] && [ -f "$WSRC/$MODEL" ]; then
+  mkdir -p "$WD/bin" "$WD/models"
+  if ! cmp -s "$WSRC/whisper-server" "$WD/bin/whisper-server"; then
+    cp "$WSRC/whisper-server" "$WD/bin/whisper-server"
+  fi
+  if [ "$(stat -f%z "$WSRC/$MODEL")" != "$(stat -f%z "$WD/models/$MODEL" 2>/dev/null)" ]; then
+    echo "  Copying the speech model (about 550 MB)…"
+    cp "$WSRC/$MODEL" "$WD/models/$MODEL"
+  fi
+  cp "$WSRC/LICENSE-whisper.cpp.txt" "$WD/" 2>/dev/null
+  chmod +x "$WD/bin/whisper-server"
+  xattr -dr com.apple.quarantine "$WD" 2>/dev/null
+  if "$WD/bin/whisper-server" --help >/dev/null 2>&1; then ok "Whisper is installed, so Ollie will understand you better"
+  else warn "Whisper didn't start on this Mac. Ollie will use Apple's speech recognition instead (that's fine)."; fi
+elif [ -x "$WD/bin/whisper-server" ]; then
+  ok "Already installed"
+else
+  warn "The Whisper folder is missing from the package. Ollie will use Apple's speech recognition instead."
+fi
+
+# --- 6. Optional nicer voice -----------------------------------------------------------------
+step "8. A more natural voice (optional)"
 VOICE="$HOME/Library/Application Support/Ollie/kokoro/models/voices-v1.0.bin"
 if [ -f "$VOICE" ]; then
   ok "Already installed"
@@ -123,8 +149,8 @@ else
   fi
 fi
 
-# --- 6. Open Ollie ---------------------------------------------------------------------------
-step "8. Opening Ollie"
+# --- 7. Open Ollie ---------------------------------------------------------------------------
+step "9. Opening Ollie"
 [ "$OLLIE_TEST" = 1 ] || open "$APP"
 echo "  Ollie lives at the top of your screen, around the camera."
 echo "  macOS will now ask about a few permissions. Say Allow / OK to each one."

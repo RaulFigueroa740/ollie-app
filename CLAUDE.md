@@ -110,6 +110,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   loading, fails or takes over 5 s. Silent clips skip Whisper, and if Apple heard nothing while Whisper returned only prompt words ("Ollie."),
   it's treated as silence (`isPromptEcho`). Menu → Whisper Transcription toggles it
   (`ollie.noWhisper`). Server log: `~/Library/Logs/Ollie-whisper.log`. `Info.plist` allows local networking.
+  That `bin/whisper-server` is built for this Mac only (GGML_NATIVE, macOS 26); `dist/build_whisper.sh` makes a portable one
+  (macOS 14+, any Apple chip) in `whisper/portable/` for the family install package.
 - **Voice (`Kokoro`):** open-source neural TTS, Kokoro-82M (Apache 2.0) via `kokoro-onnx`. Installed by
   `Resources/install_kokoro.sh` into `~/Library/Application Support/Ollie/kokoro/` (`bin/uv`, a Python 3.12 `venv/`,
   `models/kokoro-v1.0.onnx` + `voices-v1.0.bin`). `Resources/kokoro_server.py` (copied into the app bundle) is

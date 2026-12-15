@@ -8,4 +8,7 @@
   + the `~/.local/bin/cua-driver` link + its permissions guide, sets fn to Do Nothing (`AppleFnUsageType 0`), offers Kokoro.
   Safe to rerun. Dry run: `OLLIE_TEST=1 OLLIE_DEST=<dir> bash "Set Up Ollie.command"`.
 - On a non-owner account Ollie uses a neutral persona and blank memory (`AgentBridge.forOthers`, `Ollie --persona-others`).
-- Not shipped: Whisper (Apple's recognizer is the fallback), the 3D head (no welcome screen without it).
+- Whisper ships as `Whisper/` (portable `whisper-server` + model); `build_whisper.sh` makes the server (macOS 14+, no
+  GGML_NATIVE, so it runs on M1; the one in whisper/bin is built for this Mac only). The setup copies both into
+  `~/Library/Application Support/Ollie/whisper/`.
+- Not shipped: the 3D head (no welcome screen without it).
