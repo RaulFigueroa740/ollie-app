@@ -345,6 +345,10 @@ or works cuts it off; talking while it works doesn't (see Check-ins below).
   notch (tap to talk), a stop button or `NotchBars` right of it, and one line below (partial transcript, action, or Ollie's last reply).
   `NotchReveal` grows a mask from the notch's own size to the strip and shrinks it back on hide. The old chat window
   (`FullView`, `CompactView`, `IrisReveal`) is unused. Macs without a notch get a 24 pt top-center island.
+  With sound off (`Ollie.notchChat`: muted and there's a conversation), the strip grows by `NotchView.chatHeight` and shows
+  the back-and-forth (your messages right, Ollie's left, newest at the bottom, auto-scrolling); the line under it then says
+  "Sound off · hold Fn to talk" or the live status. It folds back 10 s after the last message (`chatAwake`; not while
+  Ollie works or Fn is held), and hovering the strip shows it again. `AppDelegate.fitNotch` sizes the window for both.
   Hovering the strip drops it open (`Ollie.notchOpen`, panel grows by `NotchView.extra`): Sound on/off, Speed (cycles Turbo/Fast/Smart),
   New chat, Hide, and a type box. It closes 0.5 s after the mouse leaves unless a message is half-typed (`AppDelegate.watchMouseLeave` polls the mouse, since SwiftUI's hover-exit stops arriving once the type box has focus).
   `OrbAnchor.full` is the orb's spot in the strip (cursor and shockwave start there).

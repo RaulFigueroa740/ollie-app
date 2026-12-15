@@ -1226,6 +1226,16 @@ final class AgentBridge {
     - The reply is "ok …"/"drawn …"/"shown …" on success, or "error: …" telling you what to fix.
     - Showing something is not opening something: don't bring any app forward for it.
 
+    STOCKS
+    - Any stock, crypto, ETF or index price or chart ("how's Tesla doing", "Apple stock", "bitcoin price", "Nvidia this year", \
+    "S&P 500"): don't open a website. Run curl -s "localhost:8180/stock?q=tesla&range=1d" (q: ticker or company name; \
+    range 1d, 5d, 1mo, 6mo, 1y or 5y; "this year" = 1y). It shows a little window with the live price and a chart, and \
+    replies with the price and change. Reply in 6 words, e.g. "Tesla's at 412, up 2%."
+    - Several stocks: ONE call with commas, q=apple,tesla,nvidia (up to 6); each gets its own window, stacked. A new call \
+    replaces the windows on screen; "add X" / "also X" keeps them: &add=1. Reply with the moves, e.g. "Apple down 1%, Tesla up 2%." \
+    Close them all: curl -s "localhost:8180/stock?close=1".
+    - Prices only: never tell the user to buy or sell, and never place a trade.
+
     SEEING AND TRACKING (camera, Photo Booth, anything on screen)
     - Ollie can watch a window live and find hands (with finger counts), faces and bodies in it, so a drawing follows \
     the user. Use it for "look at Photo Booth", "how many fingers", "put numbers above my hand", "trace my hand with a \
@@ -1993,7 +2003,9 @@ final class Ollie: ObservableObject {
     @Published var state: OllieState = .idle {
         didSet { if !state.busy { OrbCursor.shared.finish() } }
     }
-    @Published var items: [ChatItem] = []
+    @Published var items: [ChatItem] = [] {
+        didSet { if items.last?.id != oldValue.last?.id { wakeChat() } }
+    }
     @Published var partial = ""
     @Published var level: CGFloat = 0
     @Published var lastAction: String?
@@ -2008,6 +2020,23 @@ final class Ollie: ObservableObject {
     @Published var eyesHint = ""      // what the eyes see right now ("✋ Open hand", "Opening Chrome")
     @Published var notchOpen = false { didSet { onNotchOpen?(notchOpen) } }
     var onNotchOpen: ((Bool) -> Void)?
+    /// Sound off: the notch also shows the conversation (auto-scrolling), so replies can be read.
+    /// It folds back 10 s after the last message (`chatAwake`); hovering the strip brings it back.
+    var notchChat: Bool { muted && Self.hasChat(items) && (chatAwake || notchOpen) }
+    static func hasChat(_ items: [ChatItem]) -> Bool { items.contains { $0.kind == .user || $0.kind == .ollie } }
+    @Published var chatAwake = false
+    private var chatSleep: DispatchWorkItem?
+    func wakeChat() {
+        if !chatAwake { chatAwake = true }
+        chatSleep?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if self.state.busy || self.holding { self.wakeChat(); return }  // still mid-conversation
+            self.chatAwake = false
+        }
+        chatSleep = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: w)
+    }
     @Published var compact = false { didSet { onCompactChange?(compact) } }
     @Published var muted = UserDefaults.standard.bool(forKey: "ollie.muted") {
         didSet {
@@ -2220,6 +2249,8 @@ final class Ollie: ObservableObject {
             olog("ignored ack: \(text)")
             return
         }
+        if Stocks.closePhrases.contains(norm) { Stocks.shared.hide(); return }
+        if !agent.isRunning, let st = Stocks.spoken(norm) { stock(text, st.queries, range: st.range, add: st.add); return }
         if agent.isRunning, pendingBox == nil {
             // "How's it going?" / "are you done?" / "hello?" while working: answer, keep working.
             if Self.isCheckIn(words) { checkIn(words); return }
@@ -2335,6 +2366,25 @@ final class Ollie: ObservableObject {
         let joined = asks.count == 1 ? asks[0] : asks.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
         send("[You said you'd do this next, once the last task was done. Do it now.] " + joined, shown: nil)
     }
+
+    /// "Apple stock", "Apple and Tesla stock": look them up and show the stock windows without a model turn.
+    /// If none can be found, the agent gets it.
+    private func stock(_ text: String, _ queries: [String], range: String, add: Bool) {
+        state = .thinking
+        Stocks.shared.open(queries, range: range, add: add) { [weak self] r in
+            guard let self else { return }
+            switch r {
+            case .success(let qs):
+                self.state = .idle
+                self.userSaid(text)
+                self.announce(Stocks.spoken(qs))
+            case .failure(let e):
+                olog("stocks: fast path failed (\(e.localizedDescription)), asking the agent")
+                self.send(text)
+            }
+        }
+    }
+
     /// Typed in the side chat: handled just like speaking it.
     func typed(_ text: String) { command(text) }
 
@@ -3142,6 +3192,8 @@ struct NotchView: View {
     static let sideWidth: CGFloat = 46
     static let extra: CGFloat = 128  // controls, theme row and type box when open
     static var size: NSSize { NSSize(width: Notch.width + 2 * sideWidth, height: Notch.height + 22) }
+    static let chatHeight: CGFloat = 118  // the conversation, shown while sound is off
+    static func height(open: Bool, chat: Bool) -> CGFloat { size.height + (chat ? chatHeight : 0) + (open ? extra : 0) }
     @State private var closeWork: DispatchWorkItem?
     @FocusState private var typing: Bool
 
@@ -3200,6 +3252,36 @@ struct NotchView: View {
         .transition(.opacity)
     }
 
+    var chatItems: [ChatItem] { Array(o.items.filter { $0.kind != .action && !$0.text.isEmpty }.suffix(40)) }
+
+    /// The back-and-forth, newest at the bottom; scrolls itself as messages come in.
+    var chat: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 6) {
+                    ForEach(chatItems) { item in
+                        let mine = item.kind == .user
+                        Text(item.text)
+                            .font(.system(size: 11, weight: mine ? .regular : .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(mine ? 0.55 : (item.kind == .system ? 0.65 : 0.92)))
+                            .multilineTextAlignment(mine ? .trailing : .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+                            .padding(mine ? .leading : .trailing, 24)
+                            .id(item.id)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 4)
+            }
+            .onAppear { if let l = chatItems.last { proxy.scrollTo(l.id, anchor: .bottom) } }
+            .onChange(of: chatItems.last?.id) { _, id in
+                guard let id else { return }
+                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .bottom) }
+            }
+        }
+        .frame(height: NotchView.chatHeight)
+    }
+
     var line: String {
         let k = TalkKey.current.name
         switch o.display {
@@ -3208,6 +3290,7 @@ struct NotchView: View {
         case .working: return o.lastAction ?? "Working…"
         case .speaking, .idle, .error:
             if o.eyesOn, !o.eyesHint.isEmpty, o.display != .speaking { return "👁 " + o.eyesHint }
+            if o.notchChat { return o.fnReady ? "Sound off · hold \(k) to talk" : "Turn on Accessibility for Ollie" }
             if let r = o.items.last(where: { $0.kind == .ollie || $0.kind == .system }), !r.text.isEmpty { return r.text }
             return o.fnReady ? "Hold \(k) and talk" : "Turn on Accessibility for Ollie"
         }
@@ -3236,6 +3319,7 @@ struct NotchView: View {
                 .frame(width: NotchView.sideWidth)
             }
             .frame(height: Notch.height)
+            if o.notchChat { chat.transition(.opacity) }
             Text(line)
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.85))
@@ -3254,9 +3338,11 @@ struct NotchView: View {
         .onHover { hover($0) }
         // The black shape springs between sizes inside a window that's already big enough (see `onNotchOpen`).
         .background(alignment: .top) {
-            ThemedPanelBackground(height: NotchView.size.height + (o.notchOpen ? NotchView.extra : 0))
+            ThemedPanelBackground(height: NotchView.height(open: o.notchOpen, chat: o.notchChat))
                 .animation(.spring(response: 0.42, dampingFraction: o.notchOpen ? 0.78 : 0.9), value: o.notchOpen)
+                .animation(.spring(response: 0.42, dampingFraction: 0.85), value: o.notchChat)
         }
+        .animation(.easeOut(duration: 0.2), value: o.notchChat)
     }
 }
 
@@ -4837,6 +4923,21 @@ final class ScreenServer {
                 return SideChat.shared.isOn
             }
             text = now ? "side chat shown" : "side chat hidden"
+        case "/stock":
+            // ?q=apple,tesla (or q=…&q=…; names, tickers, crypto) &range=1d|5d|1mo|6mo|1y|5y &add=1: one small window per
+            // stock with a live price and chart (a new call replaces the open ones unless add=1). ?close=1 closes them all.
+            let q = Self.query(path)
+            if q["close"] != nil { DispatchQueue.main.async { Stocks.shared.hide() }; text = "stock windows closed"; break }
+            let names = (Self.queryAll(path, "q") + Self.queryAll(path, "symbol"))
+                .flatMap { $0.split(separator: ",").map { String($0).trimmed } }.filter { !$0.isEmpty }
+            guard !names.isEmpty else { text = DispatchQueue.main.sync { Stocks.shared.summary }; break }
+            do {
+                let add = ["1", "true", "yes"].contains(q["add"] ?? "")
+                text = try Stocks.shared.open(names, range: q["range"] ?? "1d", add: add).map(\.summary).joined(separator: "\n")
+            } catch {
+                status = "400 Bad Request"
+                text = "error: \(error.localizedDescription)"
+            }
         case "/dash":
             // ?dir=1 / -1 (&slow=N): the notch panel collapses and reappears, as on a window or desktop swipe; for testing.
             let d = Int(Self.query(path)["dir"] ?? "1") ?? 1
@@ -4861,7 +4962,7 @@ final class ScreenServer {
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /draw, /track, /clear, GET /look, /eyes, /become, /sidechat, /welcome, or /claude/send, /claude/status"
+            text = "use POST /show, /draw, /track, /clear, GET /look, /eyes, /become, /sidechat, /stock, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
@@ -4978,16 +5079,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         o.onNotchOpen = { [weak self] open in
             guard let self else { return }
-            func resize(_ h: CGFloat) {
-                let f = self.panel.frame
-                self.panel.setFrame(NSRect(x: f.minX, y: f.maxY - h, width: f.width, height: h), display: true)
-            }
             self.watchMouseLeave(open)
-            if open { resize(NotchView.size.height + NotchView.extra) }  // grow the window first, then the shape springs open
-            else {  // let the shape finish closing, then shrink the window
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if !Ollie.shared.notchOpen { resize(NotchView.size.height) } }
-            }
+            self.fitNotch(open: open, chat: o.notchChat)
         }
+        // Sound off with a conversation going: the strip grows to show the chat.
+        Publishers.CombineLatest3(o.$muted, o.$items.map(Ollie.hasChat), o.$chatAwake)
+            .map { m, c, a in m && c && (a || o.notchOpen) }.removeDuplicates()
+            .sink { [weak self] chat in self?.fitNotch(open: o.notchOpen, chat: chat) }.store(in: &bag)
         o.onCompactChange = { [weak self] c in self?.setCompact(c) }
         o.onHide = { [weak self] in self?.hideAnimated() }
         o.onShow = { [weak self] in if self?.isShown == false { self?.showAnimated() } }
@@ -5097,11 +5195,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if !shownBeforeFn && isShown { hideAnimated() }
     }
 
+    /// Grows the window first (then the shape springs open), or lets the shape finish closing before shrinking it.
+    func fitNotch(open: Bool, chat: Bool) {
+        guard panel != nil else { return }
+        func resize(_ h: CGFloat) {
+            let f = panel.frame
+            guard abs(f.height - h) > 0.5 else { return }
+            panel.setFrame(NSRect(x: f.minX, y: f.maxY - h, width: f.width, height: h), display: true)
+        }
+        let h = NotchView.height(open: open, chat: chat)
+        if h >= panel.frame.height { resize(h); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            let o = Ollie.shared
+            resize(NotchView.height(open: o.notchOpen, chat: o.notchChat))
+        }
+    }
+
     /// Hangs the panel from the top edge of the screen, centered on the camera notch.
     func positionAtNotch() {
         Ollie.shared.notchOpen = false
         let f = Notch.screen.frame
-        let w = min(fullSize.width, f.width), h = min(fullSize.height, f.height)
+        let w = min(fullSize.width, f.width), h = min(NotchView.height(open: false, chat: Ollie.shared.notchChat), f.height)
         panel.setFrame(NSRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h), display: false)
     }
 
@@ -5208,6 +5322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item("Eyes: Hand Gestures  (triple-tap \(k))", #selector(toggleEyes), on: Eyes.shared.isOn)
         item("Become Ollie  (double-tap \(k))", #selector(toggleBecome), on: BecomeOllie.shared.isOn)
         item("Side Chat  (say “sidechat”)", #selector(toggleSideChat), on: SideChat.shared.isOn)
+        item("Stocks  (say “Apple stock”)", #selector(toggleStocks), on: Stocks.shared.isOn)
         item("Show Welcome Screen", Welcome.hasAvatar ? #selector(showWelcome) : nil)
         let w = Whisper.shared
         item(w.installed ? "Whisper Transcription" + (w.enabled && !w.ready ? " (loading…)" : "") : "Whisper Transcription (not installed)",
@@ -5299,6 +5414,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func toggleEyes() { Ollie.shared.toggleEyes() }
     @objc func toggleBecome() { Ollie.shared.toggleBecome() }
     @objc func toggleSideChat() { SideChat.shared.toggle() }
+    @objc func toggleStocks() { Stocks.shared.toggle() }
     @objc func showWelcome() { Welcome.shared.show() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
     @objc func toggleMute() { Ollie.shared.muted.toggle() }

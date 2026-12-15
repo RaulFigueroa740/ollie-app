@@ -17,7 +17,7 @@ final class DoneRing {
         panel = p
         // Just below the notch strip (or below the open panel).
         let f = Notch.screen.frame
-        let strip = NotchView.size.height + (Ollie.shared.notchOpen ? NotchView.extra : 0)
+        let strip = NotchView.height(open: Ollie.shared.notchOpen, chat: Ollie.shared.notchChat)
         let s = Self.side
         p.setFrame(NSRect(x: f.midX - s / 2, y: f.maxY - strip - s + 18, width: s, height: s), display: false)
         p.orderFrontRegardless()
