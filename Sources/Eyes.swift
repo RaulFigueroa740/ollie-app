@@ -7,8 +7,9 @@
 //   🤏 pinch thumb to index finger    opens YouTube's comments; pinch again closes them
 //   🫰 snap your fingers              turns the eyes off
 // Every gesture is its own shape, so none has to pass through another one to be made.
-// Shapes are learned, not guessed: the first time, a ~25 s calibration records your own hand making each one
-// (saved in gestures.json), and every frame is matched against those samples (nearest neighbours).
+// Learned, not guessed: the first time, a ~1 min onboarding records your own hand making every gesture: each shape
+// (matched later by nearest neighbours), plus real swipes, a close-up fist and real snaps, which set how far a swipe
+// must travel, how close the fist must be and how hard a snap must be. Saved in gestures.json.
 
 import AppKit
 import AVFoundation
@@ -17,7 +18,7 @@ import Vision
 final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     static let shared = Eyes()
 
-    enum Pose { case none, open, fist, thumbsUp, point, pinch, other }
+    enum Pose { case none, open, fist, thumbsUp, point, pinch, snapReady, other }
 
     /// Main queue: eyes on/off and a short status ("✋ Open hand", "Opened Chrome").
     var onStatus: ((Bool, String) -> Void)?
@@ -61,22 +62,38 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private struct FistHold { var start: Date; var at: CGPoint; var frames = 0; var sure = 0 }
     private var fistHold: FistHold?
     static let fistHoldSecs = 1.0        // held this long
-    static let fistMinSize: CGFloat = 0.15   // wrist→knuckle length, in frame heights: the hand is close to the camera
     static let fistMaxDrift: CGFloat = 0.1   // palm moves less than this while held
     static let fistSureShare = 0.85      // share of held frames that are a clear fist (≥ 6 of 7 votes)
 
     // Learned shapes (q only)
     private var model: HandModel? = HandModel.load()
     private var calib: Calib?
-    private struct Calib { var step = 0; var start = Date(); var got: [HandModel.Sample] = []; var count = 0; var retried = false }
-    static let calibSteps: [(label: String, say: String, show: String, secs: Double)] = [
-        ("open", "Open hand.", "✋  Open hand, fingers spread", 2.4),
-        ("fist", "Make a fist.", "✊  Make a fist", 2.4),
-        ("thumbsUp", "Thumbs up.", "👍  Thumbs up", 2.4),
-        ("point", "Point one finger.", "☝️  Point with one finger", 2.4),
-        ("pinch", "Pinch.", "🤏  Pinch thumb to fingertip", 2.4),
-        ("other", "Now move your hand around, relaxed.", "🖐  Move your hand around, relaxed, no gesture", 4.0),
+    private struct Calib {
+        var step = 0, start = Date(), count = 0, retried = false, recording = false
+        var got: [HandModel.Sample] = []
+        var tuning = HandModel.Tuning()
+        var sizes: [CGFloat] = []                                         // fist step: wrist→knuckle, frame heights
+        var moves: [(t: Date, p: CGPoint)] = []                           // swipe steps: palm, frame heights
+        var snaps: [(t: Date, tm: CGFloat, ti: CGFloat, reach: CGFloat)] = []   // snap step, in palm lengths
+    }
+    enum StepKind { case pose, side, vert, snap }
+    /// The onboarding. Pose steps record the shape; the others record real motion and set the thresholds.
+    static let calibSteps: [(label: String, kind: StepKind, say: String, show: String, secs: Double)] = [
+        ("open", .pose, "Let's learn your gestures. Hold up an open hand, fingers spread.", "✋  Open hand, fingers spread", 3),
+        ("fist", .pose, "Make a fist, close to the camera. That one closes everything.", "✊  Fist, close to the camera", 3),
+        ("thumbsUp", .pose, "Thumbs up.", "👍  Thumbs up", 3),
+        ("point", .pose, "Point with one finger.", "☝️  Point with one finger", 3),
+        ("pinch", .pose, "Pinch your thumb and index finger together.", "🤏  Pinch thumb and index finger", 3),
+        ("snapReady", .pose, "Thumb and middle finger together, ready to snap. Don't snap yet.", "🫰  Thumb + middle finger together, don't snap yet", 3),
+        ("open", .side, "Now swipe your open hand left and right, a few times.", "✋ ↔︎  Swipe left and right, a few times", 5),
+        ("open", .vert, "Now swipe up and down, a few times.", "✋ ↕︎  Swipe up and down, a few times", 5),
+        ("", .snap, "Now snap your fingers, three times.", "🫰  Snap your fingers, three times", 5),
+        ("other", .pose, "Last one. Move your hand around, relaxed, no gesture.", "🖐  Move your hand around, relaxed", 4),
     ]
+    static let calibReady = 2.6   // seconds to hear the step and get into position
+
+    /// Thresholds set by the onboarding (defaults until then).
+    private var tn: HandModel.Tuning { model?.tuning ?? HandModel.Tuning() }
 
     static let idleTimeout: TimeInterval = 180
 
@@ -168,56 +185,166 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         announceStep(0, again: false)
     }
 
-    private func announceStep(_ i: Int, again: Bool) {
+    private func announceStep(_ i: Int, again: Bool, recording: Bool = false, why: String = "I didn't see your hand. ") {
         let st = Self.calibSteps[i]
+        let how = st.kind == .pose ? "hold it in view and move it a little" : "do it now"
         let spec = try? ScreenSpec(json: [
             "title": "Teach Ollie your hand",
-            "subtitle": "\(i + 1) of \(Self.calibSteps.count): hold it in view and move it a little",
+            "subtitle": "\(i + 1) of \(Self.calibSteps.count): " + (recording ? "● Recording, keep going" : "get ready, then " + how),
             "items": [st.show], "position": "center", "seconds": 0,
         ])
         DispatchQueue.main.async {
             if let spec { ScreenShow.shared.show(spec) }
-            self.onSay?((again ? "I didn't see your hand. " : "") + st.say)
-            if self.isOn { self.onStatus?(true, "Learning: " + st.show) }
+            if !recording { self.onSay?((again ? why : "") + st.say) }
+            if self.isOn { self.onStatus?(true, (recording ? "● " : "Learning: ") + st.show) }
         }
     }
 
-    /// Runs every frame while calibrating: 1.6 s to get ready, then records each frame the hand is seen.
-    private func calibTick(_ now: Date, _ feat: [Float]?) {
+    /// Runs every frame while calibrating: a moment to get ready, then records each frame the hand is seen.
+    private func calibTick(_ now: Date, _ p: [String: CGPoint]?, h: CGFloat) {
         guard var c = calib else { return }
         let st = Self.calibSteps[c.step]
         let t = now.timeIntervalSince(c.start)
-        if t >= 1.6, t < 1.6 + st.secs, let feat {
-            c.got.append(.init(label: st.label, f: feat)); c.count += 1
+        let ready = Self.calibReady + (c.step == 0 && !c.retried ? 1.5 : 0)   // the first step's intro is longer
+        if t >= ready, !c.recording {
+            c.recording = true
+            announceStep(c.step, again: false, recording: true)
         }
-        if t >= 1.6 + st.secs {
-            if c.count < 20 && !c.retried {
-                c.start = now; c.retried = true
-                calib = c
-                announceStep(c.step, again: true)
-                return
-            }
-            olog("eyes: learned \(st.label) from \(c.count) frames")
-            c.step += 1; c.count = 0; c.retried = false; c.start = now
-            if c.step == Self.calibSteps.count {
-                var m = HandModel(samples: c.got)
-                m.tune()
-                model = m
-                calib = nil
-                work.async { m.save() }
-                olog("eyes: calibrated, \(m.samples.count) samples, reject > \(m.reject)")
-                DispatchQueue.main.async {
-                    ScreenShow.shared.clear()
-                    self.onSay?("Got it. Gestures are on.")
+        if t >= ready, t < ready + st.secs {
+            if let p, let wrist = p["wrist"], let mid = p["middleMCP"] ?? p["indexMCP"] {
+                let palm = max(1, Tracker.dist(wrist, mid))
+                let feat = Self.features(p, wrist: wrist)
+                switch st.kind {
+                case .pose:
+                    if let feat { c.got.append(.init(label: st.label, f: feat)); c.count += 1 }
+                    if st.label == "fist" { c.sizes.append(palm / h) }
+                case .side, .vert:
+                    let palmAt = Tracker.mean(["wrist", "indexMCP", "middleMCP", "ringMCP", "littleMCP"].compactMap { p[$0] })
+                    c.moves.append((now, CGPoint(x: palmAt.x / h, y: palmAt.y / h)))
+                    c.count += 1
+                    if let feat, c.count % 2 == 0 { c.got.append(.init(label: st.label, f: feat)) }   // open hand, mid-swipe
+                case .snap:
+                    if let th = p["thumbTip"], let mt = p["middleTip"] {
+                        let ti = p["indexTip"].map { Tracker.dist(th, $0) / palm } ?? 9
+                        c.snaps.append((now, Tracker.dist(th, mt) / palm, ti, Tracker.dist(mt, wrist) / palm))
+                        c.count += 1
+                    }
                 }
-                reset()
-                return
             }
             calib = c
-            announceStep(c.step, again: false)
+            return
+        }
+        guard t >= ready + st.secs else { calib = c; return }
+
+        // The step is over: check it and learn from it.
+        var ok = c.count >= 20
+        var why = "I didn't see your hand. "
+        switch st.kind {
+        case .pose:
+            if ok, st.label == "fist" {
+                let m = Self.median(c.sizes)
+                c.tuning.fistSize = min(0.2, max(0.07, m * 0.75))
+                olog("eyes: fist size \(String(format: "%.2f", m)) → close-all needs ≥ \(String(format: "%.2f", c.tuning.fistSize))")
+            }
+        case .side, .vert:
+            let peaks = Self.strokePeaks(c.moves, axis: st.kind == .side ? 0 : 1)
+            olog("eyes: \(st.kind == .side ? "sideways" : "up/down") swipes \(peaks.map { String(format: "%.2f", $0) })")
+            if ok, peaks.count >= 2 {
+                let v = min(0.22, max(0.07, Self.median(peaks) * 0.55))
+                if st.kind == .side { c.tuning.side = v } else { c.tuning.vert = v; c.tuning.flick = min(0.2, max(0.07, v * 0.9)) }
+            } else if ok { ok = false; why = "I didn't catch the swipes. " }
+            c.moves = []
+        case .snap:
+            let ev = Self.snapEvents(c.snaps)
+            olog("eyes: snaps \(ev.map { String(format: "touch %.2f drop %.2f", $0.touch, $0.drop) })")
+            if !ev.isEmpty {
+                c.tuning.snapTouch = min(0.5, max(0.25, Self.median(ev.map(\.touch)) * 1.5))
+                c.tuning.snapDrop = min(0.4, max(0.08, Self.median(ev.map(\.drop)) * 0.6))
+                ok = true
+            } else { ok = false; why = "I didn't catch the snap. " }
+            c.snaps = []
+        }
+        if !ok && !c.retried {
+            c.start = now; c.retried = true; c.count = 0; c.recording = false
+            calib = c
+            announceStep(c.step, again: true, why: why)
+            return
+        }
+        olog("eyes: learned \(st.label.isEmpty ? "snap" : st.label) (\(st.kind)) from \(c.count) frames\(ok ? "" : ", using defaults")")
+        c.step += 1; c.count = 0; c.retried = false; c.recording = false; c.start = now
+        if c.step == Self.calibSteps.count {
+            var m = HandModel(samples: c.got)
+            m.tuning = c.tuning
+            m.tune()
+            model = m
+            calib = nil
+            work.async { m.save() }
+            let tu = c.tuning
+            olog("eyes: calibrated, \(m.samples.count) samples, reject > \(m.reject), side \(tu.side) vert \(tu.vert) flick \(tu.flick) fist \(tu.fistSize) snap touch \(tu.snapTouch) drop \(tu.snapDrop)")
+            DispatchQueue.main.async {
+                ScreenShow.shared.clear()
+                self.onSay?("Got it. Gestures are on.")
+            }
+            reset()
             return
         }
         calib = c
+        announceStep(c.step, again: false)
+    }
+
+    static func median(_ v: [CGFloat]) -> CGFloat {
+        guard !v.isEmpty else { return 0 }
+        let s = v.sorted()
+        return s[s.count / 2]
+    }
+
+    /// Each swipe's travel the way the detector sees it: the largest move along the axis within 0.3 s,
+    /// one peak per stroke.
+    static func strokePeaks(_ m: [(t: Date, p: CGPoint)], axis: Int) -> [CGFloat] {
+        guard m.count >= 3 else { return [] }
+        var d: [(t: Date, v: CGFloat)] = []
+        var j = 0
+        for i in m.indices {
+            while m[i].t.timeIntervalSince(m[j].t) > 0.3 { j += 1 }
+            let along = axis == 0 ? m[i].p.x - m[j].p.x : m[i].p.y - m[j].p.y
+            let across = axis == 0 ? m[i].p.y - m[j].p.y : m[i].p.x - m[j].p.x
+            d.append((m[i].t, abs(along) > abs(across) * 1.2 ? abs(along) : 0))
+        }
+        var peaks: [(t: Date, v: CGFloat)] = []
+        for i in d.indices where d[i].v >= 0.04 {
+            let lo = max(0, i - 3), hi = min(d.count - 1, i + 3)
+            guard d[lo...hi].allSatisfy({ $0.v <= d[i].v }) else { continue }
+            if let last = peaks.last, d[i].t.timeIntervalSince(last.t) < 0.25 {
+                if d[i].v > last.v { peaks[peaks.count - 1] = d[i] }
+                continue
+            }
+            peaks.append(d[i])
+        }
+        return peaks.map(\.v)
+    }
+
+    /// Snaps in the recording: thumb + middle together (2+ frames), then within 0.35 s apart. `touch` is how close they
+    /// were, `drop` how far the middle tip came back toward the wrist (palm lengths).
+    static func snapEvents(_ log: [(t: Date, tm: CGFloat, ti: CGFloat, reach: CGFloat)]) -> [(touch: CGFloat, drop: CGFloat)] {
+        var out: [(touch: CGFloat, drop: CGFloat)] = []
+        var run = 0
+        var i = 0
+        while i < log.count {
+            let e = log[i]
+            if e.tm < 0.5, e.ti > 0.35 { run += 1; i += 1; continue }
+            if run >= 2 {
+                let arm = log[i - 1]
+                var best: CGFloat = 0, k = i
+                while k < log.count, log[k].t.timeIntervalSince(arm.t) <= 0.35 {
+                    if log[k].tm > 0.6 { best = max(best, arm.reach - log[k].reach) }
+                    k += 1
+                }
+                if best > 0.05 { out.append((arm.tm, best)); i = k; run = 0; continue }
+            }
+            run = 0
+            i += 1
+        }
+        return out
     }
 
     private func reset() {
@@ -246,7 +373,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         // Low thresholds: a fast-moving hand is blurry, and dropping it mid-swipe loses the swipe.
         guard let obs = req.results?.first, obs.confidence > 0.3,
               let rp = try? obs.recognizedPoints(.all) else {
-            if calib != nil { calibTick(now, nil); return }
+            if calib != nil { calibTick(now, nil, h: h); return }
             return noHand(now)
         }
         // Pixels, mirrored, y down (so distances are true and +x is your right).
@@ -255,11 +382,11 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             if let v = rp[j], v.confidence > 0.25 { p[name] = CGPoint(x: (1 - v.location.x) * w, y: (1 - v.location.y) * h) }
         }
         guard p.count >= 8, let wrist = p["wrist"] else {
-            if calib != nil { calibTick(now, nil); return }
+            if calib != nil { calibTick(now, nil, h: h); return }
             return noHand(now)
         }
+        if calib != nil { calibTick(now, p, h: h); return }
         let feat = Self.features(p, wrist: wrist)
-        if calib != nil { calibTick(now, feat); return }
         guard let model else { return }
         if now.timeIntervalSince(lastSeen) > 0.3 { handSince = now }
         seenFrames += 1
@@ -314,7 +441,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         // 2) The close-everything fist: big in view (close to the camera), clearly a fist, held still for a second.
         let size = Tracker.dist(wrist, p["middleMCP"] ?? p["indexMCP"] ?? wrist) / h
         let palmN = CGPoint(x: palmAt.x / h, y: palmAt.y / h)
-        if pose == .fist, fired != .fist, now >= cooldown, size >= Self.fistMinSize,
+        if pose == .fist, fired != .fist, now >= cooldown, size >= tn.fistSize,
            now.timeIntervalSince(lastSwipe?.t ?? .distantPast) > 0.8 {
             var fh = fistHold ?? FistHold(start: now, at: palmN)
             if hypot(palmN.x - fh.at.x, palmN.y - fh.at.y) > Self.fistMaxDrift {
@@ -337,7 +464,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             }
             return status(now)
         }
-        if pose == .fist, fistHold == nil, size < Self.fistMinSize, fired != .fist {
+        if pose == .fist, fistHold == nil, size < tn.fistSize, fired != .fist {
             if flash == nil || now >= flash!.until { flash = ("✊ Closer to the camera to close all", now.addingTimeInterval(0.4)) }
         }
         fistHold = nil
@@ -373,6 +500,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     /// A finger snap: thumb and middle fingertip held together (index not touching, so it isn't the pinch) for 2+ frames,
     /// then within 0.3 s the two are far apart and the middle tip has dropped toward the wrist (it hit the palm).
+    /// How close and how far come from the snaps recorded in the onboarding.
     /// Opening the hand from the same start moves the middle tip away from the wrist instead, so it doesn't count.
     private func snapped(_ p: [String: CGPoint], wrist: CGPoint, now: Date) -> Bool {
         guard let thumb = p["thumbTip"], let mid = p["middleTip"] else { snapReady = 0; return false }
@@ -380,14 +508,15 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let tm = Tracker.dist(thumb, mid) / palm
         let ti = p["indexTip"].map { Tracker.dist(thumb, $0) / palm } ?? 9
         let reach = Tracker.dist(mid, wrist) / palm
-        if tm < 0.35, ti > 0.45 {
+        let tu = tn
+        if tm < tu.snapTouch, ti > max(0.45, tu.snapTouch + 0.1) {
             snapReady += 1
             if snapReady >= 2 { snapArmed = (now, reach) }
             return false
         }
         snapReady = 0
         guard let a = snapArmed, now.timeIntervalSince(a.t) <= 0.3 else { snapArmed = nil; return false }
-        if tm > 0.7, reach < a.reach - 0.25 {
+        if tm > max(0.6, tu.snapTouch + 0.3), reach < a.reach - tu.snapDrop {
             snapArmed = nil
             return true
         }
@@ -403,10 +532,11 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let span = last.t.timeIntervalSince(first.t)
         // Most of the motion has to be made in the gesture's shape, so moving the hand into view doesn't count.
         let share = { (ok: Set<Pose>) in Double(self.trail.filter { ok.contains($0.pose) }.count) / Double(self.trail.count) }
+        let tu = tn   // travel set by the swipes recorded in the onboarding
         var axis = -1
-        if kind == 0, abs(dx) >= 0.16, abs(dx) > abs(dy) * 1.6, share([.open]) >= 0.5 { axis = 0 }
-        else if kind == 0, abs(dy) >= 0.16, abs(dy) > abs(dx) * 1.6, share([.open]) >= 0.6 { axis = 1 }
-        else if kind == 1, abs(dy) >= 0.14, abs(dy) > abs(dx) * 1.6, span <= 0.25, share([.point, .pinch]) >= 0.5 { axis = 1 }
+        if kind == 0, abs(dx) >= tu.side, abs(dx) > abs(dy) * 1.6, share([.open]) >= 0.5 { axis = 0 }
+        else if kind == 0, abs(dy) >= tu.vert, abs(dy) > abs(dx) * 1.6, share([.open]) >= 0.6 { axis = 1 }
+        else if kind == 1, abs(dy) >= tu.flick, abs(dy) > abs(dx) * 1.6, span <= 0.25, share([.point, .pinch]) >= 0.5 { axis = 1 }
         guard axis >= 0 else { return nil }
         let dir = axis == 0 ? (dx > 0 ? 1 : -1) : (dy < 0 ? 1 : -1)
         if let s = lastSwipe, s.axis == axis {
@@ -439,6 +569,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             case .thumbsUp: h = "👍"
             case .point: h = "☝️ Pointing"
             case .pinch: h = "🤏"
+            case .snapReady: h = "🫰"
             case .other, .none: h = "Hand seen"
             }
         }
@@ -451,13 +582,19 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     static let jointOrder = Tracker.handJoints.map(\.1)
 
-    /// Every joint relative to the wrist, in palm lengths (NaN where Vision didn't see it).
+    /// Every joint relative to the wrist, in palm lengths, turned so the wrist→middle knuckle line points up
+    /// (a tilted hand is the same shape). NaN where Vision didn't see the joint.
     static func features(_ p: [String: CGPoint], wrist: CGPoint) -> [Float]? {
         guard let mid = p["middleMCP"] ?? p["indexMCP"] else { return nil }
         let palm = max(1, Tracker.dist(wrist, mid))
+        let turn = -CGFloat.pi / 2 - atan2(mid.y - wrist.y, mid.x - wrist.x)
+        let cs = cos(turn), sn = sin(turn)
         var f = [Float](repeating: .nan, count: jointOrder.count * 2)
         for (i, n) in jointOrder.enumerated() {
-            if let q = p[n] { f[2 * i] = Float((q.x - wrist.x) / palm); f[2 * i + 1] = Float((q.y - wrist.y) / palm) }
+            if let q = p[n] {
+                let x = (q.x - wrist.x) / palm, y = (q.y - wrist.y) / palm
+                f[2 * i] = Float(x * cs - y * sn); f[2 * i + 1] = Float(x * sn + y * cs)
+            }
         }
         return f
     }
@@ -692,8 +829,19 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 /// The user's own hand shapes, recorded by the calibration. Classifies a frame by its 7 nearest samples.
 struct HandModel: Codable {
     struct Sample: Codable { let label: String; let f: [Float] }
+    /// Thresholds from the onboarding: swipe travel (frame heights within 0.3 s), how close the close-all fist must be
+    /// (wrist→knuckle, frame heights), and the snap (thumb–middle touch, middle tip drop; palm lengths).
+    struct Tuning: Codable {
+        var side: CGFloat = 0.16, vert: CGFloat = 0.16, flick: CGFloat = 0.14
+        var fistSize: CGFloat = 0.15
+        var snapTouch: CGFloat = 0.35, snapDrop: CGFloat = 0.25
+    }
+    /// Bumped when the features or the onboarding change: an older gestures.json fails to load, so the onboarding runs again.
+    static let currentVersion = 2
+    var version = HandModel.currentVersion
     var samples: [Sample]
     var reject: Float = 1
+    var tuning = Tuning()
 
     static var url: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -705,7 +853,11 @@ struct HandModel: Codable {
         guard let d = try? Data(contentsOf: url) else { return nil }
         let dec = JSONDecoder()
         dec.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
-        return try? dec.decode(HandModel.self, from: d)
+        guard let m = try? dec.decode(HandModel.self, from: d), m.version == currentVersion else {
+            olog("eyes: gestures.json is from an older version, onboarding will run again")
+            return nil
+        }
+        return m
     }
 
     func save() {
@@ -748,6 +900,7 @@ struct HandModel: Codable {
         case "thumbsUp": pose = .thumbsUp
         case "point": pose = .point
         case "pinch": pose = .pinch
+        case "snapReady": pose = .snapReady
         default: pose = .other
         }
         return (pose, top.value)

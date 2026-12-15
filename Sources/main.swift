@@ -1893,9 +1893,9 @@ final class Ollie: ObservableObject {
     /// Bare acknowledgements: only worth sending when Ollie just asked something.
     private static let acks: Set<String> = ["okay", "ok", "k", "yeah", "yep", "alright", "all right", "cool", "got it",
                                             "okay okay", "okay okay okay", "nice", "bet", "word", "thanks", "thank you"]
-    private static let eyesOnPhrases: Set<String> = ["eyes on", "open your eyes", "watch my hand", "watch my hands", "gesture mode", "start gestures"]
-    private static let eyesCalibratePhrases: Set<String> = ["calibrate eyes", "calibrate my hand", "learn my hand", "teach gestures", "train gestures", "recalibrate"]
-    private static let eyesOffPhrases: Set<String> = ["eyes off", "close your eyes", "stop watching", "stop gestures", "gestures off"]
+    private static let eyesOnPhrases: Set<String> = ["eyes on", "open your eyes", "watch my hand", "watch my hands", "gesture mode", "start gestures", "sight on", "sight"]
+    private static let eyesCalibratePhrases: Set<String> = ["calibrate eyes", "calibrate my hand", "learn my hand", "teach gestures", "train gestures", "recalibrate", "learn my gestures", "redo gestures", "onboarding"]
+    private static let eyesOffPhrases: Set<String> = ["eyes off", "close your eyes", "stop watching", "stop gestures", "gestures off", "sight off"]
     /// Ollie's last finished reply (did it end with a question?).
     private var lastAnswer = ""
 
