@@ -64,7 +64,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   (`open -a` / `open url`), batch with `run_steps`, bring whatever was opened to the front,
   open sites in Safari (Chrome only when named, or for Snapchat/Instagram/Gmail), keep browser tabs tidy
   (reuse open tabs, no duplicate windows), ask before payments
-  only (never for anything else), and reply short and lively (REPLIES: pick up after the acknowledgment, lead
+  only (never for anything else), and reply short and lively (REPLIES: lead
   with the point since it's spoken as written, vary the wording; WHO YOU ARE has FLOW: react, have opinions, call back).
 - **Learning (`Memory`, `Learner`):** Ollie's long-term memory is `memory.md` in its working dir
   (`~/Library/Application Support/Ollie`). `AgentBridge.fullPrompt()` appends it to the persona at every launch,
