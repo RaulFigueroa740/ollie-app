@@ -2032,7 +2032,7 @@ final class Ollie: ObservableObject {
         let w = DispatchWorkItem { [weak self] in
             guard let self else { return }
             if self.state.busy || self.holding { self.wakeChat(); return }  // still mid-conversation
-            self.chatAwake = false
+            withAnimation(NotchView.chatSpring) { self.chatAwake = false }
         }
         chatSleep = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: w)
@@ -3193,8 +3193,10 @@ struct NotchView: View {
     static let extra: CGFloat = 128  // controls, theme row and type box when open
     static var size: NSSize { NSSize(width: Notch.width + 2 * sideWidth, height: Notch.height + 22) }
     static let chatHeight: CGFloat = 118  // the conversation, shown while sound is off
+    static let chatSpring = Animation.spring(response: 0.45, dampingFraction: 0.92)
     static func height(open: Bool, chat: Bool) -> CGFloat { size.height + (chat ? chatHeight : 0) + (open ? extra : 0) }
     @State private var closeWork: DispatchWorkItem?
+    @State private var lineHidden = false  // the line steps aside while the chat folds in or out
     @FocusState private var typing: Bool
 
     func hover(_ inside: Bool) {
@@ -3319,7 +3321,12 @@ struct NotchView: View {
                 .frame(width: NotchView.sideWidth)
             }
             .frame(height: Notch.height)
-            if o.notchChat { chat.transition(.opacity) }
+            if o.muted && Ollie.hasChat(o.items) {
+                // Folds up into the line below: the newest message stays in view until the end.
+                chat.frame(height: o.notchChat ? NotchView.chatHeight : 0, alignment: .bottom).clipped()
+                    .opacity(o.notchChat ? 1 : 0)
+                    .animation(.easeOut(duration: o.notchChat ? 0.3 : 0.14), value: o.notchChat)
+            }
             Text(line)
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.85))
@@ -3328,6 +3335,7 @@ struct NotchView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 18).padding(.bottom, 2)
                 .animation(.easeOut(duration: 0.15), value: line)
+                .opacity(lineHidden ? 0 : 1)
             controls
                 .opacity(o.notchOpen ? 1 : 0)
                 .allowsHitTesting(o.notchOpen)
@@ -3340,9 +3348,20 @@ struct NotchView: View {
         .background(alignment: .top) {
             ThemedPanelBackground(height: NotchView.height(open: o.notchOpen, chat: o.notchChat))
                 .animation(.spring(response: 0.42, dampingFraction: o.notchOpen ? 0.78 : 0.9), value: o.notchOpen)
-                .animation(.spring(response: 0.42, dampingFraction: 0.85), value: o.notchChat)
+                .animation(NotchView.chatSpring, value: o.notchChat)
         }
-        .animation(.easeOut(duration: 0.2), value: o.notchChat)
+        .animation(NotchView.chatSpring, value: o.notchChat)
+        // Nothing draws outside the black shape while it springs.
+        .mask(alignment: .top) {
+            Rectangle().frame(height: NotchView.height(open: o.notchOpen, chat: o.notchChat))
+                .animation(NotchView.chatSpring, value: o.notchChat)
+                .animation(.spring(response: 0.42, dampingFraction: o.notchOpen ? 0.78 : 0.9), value: o.notchOpen)
+                .frame(maxHeight: .infinity, alignment: .top)
+        }
+        .onChange(of: o.notchChat) { _, _ in
+            lineHidden = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { withAnimation(.easeIn(duration: 0.2)) { lineHidden = false } }
+        }
     }
 }
 
@@ -5205,7 +5224,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         let h = NotchView.height(open: open, chat: chat)
         if h >= panel.frame.height { resize(h); return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {  // after the spring has settled
             let o = Ollie.shared
             resize(NotchView.height(open: o.notchOpen, chat: o.notchChat))
         }
