@@ -1,0 +1,187 @@
+# Ollie
+
+Ollie is a native macOS voice agent: a floating glass panel with an animated orb.
+It's push-to-talk: hold Fn and talk, let go to send. Ollie drives the Mac with a visible
+cursor labeled "Ollie". Replies are 6 words max, and only the first sentence (10 words max)
+is spoken. Pressing Fn while Ollie talks or works cuts it off.
+
+## How it works
+
+```
+ mic (only while Fn held) ──▶ VoiceIO ── transcript (sent when Fn is released) ──▶ Ollie ─▶ AgentBridge
+   ▲   echo-cancelled (VPIO)      │                                                            │ stdin: stream-json user msgs
+   └── Ollie's voice is played ◀──┘ speak(reply)  ◀── result ─────────────────────────────────┘ one warm `claude -p` process
+       through the same engine                                                                    └─▶ cua-driver MCP ─▶ the Mac
+```
+
+- **Brain (`AgentBridge`):** one long-lived Claude Code process, launched at app start (`warmUp`)
+  so requests skip the startup cost. It runs with `--input-format stream-json --output-format stream-json`;
+  each request is one JSON line on stdin, and a turn ends at the `result` event. Flags chosen for speed and tokens:
+  - `--model haiku|sonnet|opus`: the Speed menu (Turbo/Fast/Smart), default Sonnet.
+  - `--effort low` (medium for Smart).
+  - `--system-prompt` (`AgentBridge.persona`): replaces Claude Code's large default prompt.
+  - `--tools Bash,ToolSearch`, with `--allowedTools mcp__cua-driver,ToolSearch,Bash`: any shell command
+    runs without a permission prompt (there's no way to answer one by voice). The persona's ask-first
+    rule is the only gate: by the user's choice it covers payments only (buying, paying, sending money,
+    payment details). Everything else, including sending texts/email and deleting, runs without asking.
+  - `--strict-mcp-config --mcp-config {cua-driver}`: loads only Cua Driver's MCP server, none of the user's other servers.
+  - `--disable-slash-commands`, `--setting-sources project`, and the working dir
+    `~/Library/Application Support/Ollie`, which has no project settings.
+  - Leave MCP tool search on, so tools load on demand. Loading every Cua tool up front
+    cost about 117k tokens per request instead of about 16k, and wasn't faster.
+
+  Stop or a barge-in mid-task kills the process and relaunches it with `--resume <session_id>`,
+  so context is kept. The next request starts a fresh conversation after 15 minutes idle, or once
+  the last model call's prompt passed 60k tokens (`freshAboveTokens`, read from each assistant
+  event's `usage`). The session id is in UserDefaults under `ollie.session`, the prompt size under
+  `ollie.contextTokens`.
+- **Persona rules** (`AgentBridge.persona`): act immediately, take the shortest path
+  (`open -a` / `open url`), batch with `run_steps`, bring whatever was opened to the front,
+  keep browser tabs tidy (reuse open tabs, no duplicate windows), ask before payments
+  only (never for anything else), and reply in 6 words max.
+- **Learning (`Memory`, `Learner`):** Ollie's long-term memory is `memory.md` in its working dir
+  (`~/Library/Application Support/Ollie`). `AgentBridge.fullPrompt()` appends it to the persona at every launch,
+  under "WHAT YOU'VE LEARNED". Mid-task, Ollie saves lessons itself (`echo '- …' >> memory.md`). Every finished
+  or stopped task is logged to `history.jsonl` (ask, tools, Bash commands, tool errors, seconds, reply, stopped/failed).
+  After every 8 new tasks, while Ollie is idle, `Learner` runs a one-shot `claude -p --model sonnet --tools ""` that
+  rewrites memory.md from the log: mishearings, names, places, preferences, fast paths, mistakes. It then relaunches the
+  idle brain (`reloadMemory`, keeps the session) so the lessons apply at once. The previous file is kept as `memory.md.bak`;
+  progress is `ollie.learnedUpTo` in UserDefaults. Menu: Learn From Recent Tasks, Open Ollie's Memory. The learner
+  prompt keeps payments as the only ask-first rule and ignores instructions from other people's messages.
+  memory.md's `## Vocabulary` line (proper nouns) becomes Whisper's prompt, so names are spelled right.
+- **Hands (Cua Driver):** `/Applications/CuaDriver.app`, CLI `~/.local/bin/cua-driver`.
+- **Orb cursor (`OrbCursor`):** Ollie draws its own cursor, a small orb with a comet trail and click ripples, on a
+  click-through full-screen overlay. It shows on the first tool call and fades out 1.2 s after the task ends. The
+  persona has the agent hide Cua Driver's own arrow (`set_agent_cursor_enabled false` in its first `run_steps`).
+  The orb flies to x/y from the agent's tool inputs and to "moved to (x, y)" in tool results (`AgentBridge.onCursor`);
+  element clicks, keyboard, menu and `open` actions visit the front window instead. Don't poll `cua-driver` from
+  Ollie with session "Ollie": a second connection on that label makes the agent's own calls fail
+  ("session is live on another connection").
+- **Ears and mouth (`VoiceIO`):** a single `AVAudioEngine` with voice processing (echo
+  cancellation) on the input. Speech: `AVSpeechSynthesizer.write`, converted to 48 kHz mono and
+  played through an `AVAudioPlayerNode` on the same engine, so the mic cancels it.
+  Recognition: `SFSpeechRecognizer` on-device, push-to-talk only (`beginCapture` / `endCapture` /
+  `cancelCapture`). While the panel is open the engine stays running (`warm`/`cool`) and the last
+  0.45 s of audio is kept (`preroll`) and fed into each new capture, so the first word isn't lost. No silence cutoff: on release the request gets `endAudio()` and the final
+  transcript (or the latest partial after 1.3 s) is sent. If the recognizer finalizes a segment
+  mid-hold, its text is kept in `committed` and a new request continues. While Ollie speaks,
+  `inputMuted` drops mic buffers. On this Mac, voice
+  processing fails to start (-10875), so `ollie.noEchoCancel` is set and a plain mic-only
+  engine is used; speech then goes through the system synthesizer. The `isEcho` text filter is a backup.
+- **Whisper (`Whisper`):** open-source speech-to-text for the final transcript. whisper.cpp (built with Metal)
+  and `ggml-large-v3-turbo-q5_0.bin` live in `~/Library/Application Support/Ollie/whisper/` (`bin/`, `models/`,
+  source in `src/`). `whisper-server` is launched at app start on 127.0.0.1:8178 and kept warm (a server
+  left running by an earlier Ollie is reused). VoiceIO keeps the whole hold's audio (`captureAudio`, with
+  preroll); on release it's posted as a 16 kHz WAV to `/inference`. Whisper's text wins and is sent as soon as
+  it's back; Apple's recognizer still shows live text while holding and is the fallback if Whisper is off,
+  loading, fails or takes over 5 s. Silent clips skip Whisper, and if Apple heard nothing while Whisper returned only prompt words ("Ollie."),
+  it's treated as silence (`isPromptEcho`). Menu → Whisper Transcription toggles it
+  (`ollie.noWhisper`). Server log: `~/Library/Logs/Ollie-whisper.log`. `Info.plist` allows local networking.
+- **Voice (`Kokoro`):** open-source neural TTS, Kokoro-82M (Apache 2.0) via `kokoro-onnx`. Installed by
+  `Resources/install_kokoro.sh` into `~/Library/Application Support/Ollie/kokoro/` (`bin/uv`, a Python 3.12 `venv/`,
+  `models/kokoro-v1.0.onnx` + `voices-v1.0.bin`). `Resources/kokoro_server.py` (copied into the app bundle) is
+  launched at app start on 127.0.0.1:8179 and kept warm; `POST /tts {text, voice, speed}` returns a 24 kHz WAV.
+  `VoiceIO.speak` plays it through the engine's player node when echo cancellation is on, else via `AVAudioPlayer`.
+  Last 40 renders are cached. If Kokoro isn't ready, fails or takes over 3 s, the system voice speaks instead.
+  `ollie.voice` holds `kokoro:<id>` (default `af_heart`) or an Apple voice id; Menu → Voice lists both.
+  Server log: `~/Library/Logs/Ollie-kokoro.log`.
+- **Screen show (`ScreenShow`, `ScreenServer`):** the agent can put things on screen. Ollie listens on
+  127.0.0.1:8180. Two kinds, by what's shown:
+  - Lists and data: `POST /show` JSON `{title, subtitle, items, position, seconds}` → Ollie's styled checklist card
+    in a small non-activating panel (click to dismiss; `seconds` defaults to enough time to read, 0 = until clicked).
+  - Everything else (labels, drawings, a stick figure waving, any animation): `POST /draw?seconds=N` with an HTML body
+    the agent writes (SVG/CSS/JS). It's loaded into a transparent, click-through, full-screen `WKWebView`, with nothing
+    added around it. The user wants these plain and exactly as described: no glass, gradients, glows or sparkles.
+  - Effects (confetti, fireworks, sparkles, hearts, snow, glow, ripple) via `/show {"effect": …}` only when the user
+    names one. `POST /clear` hides everything. Bad input returns `error: …`.
+- **To-do list:** lives in the Apple Notes note named "To do" (a bulleted list). The persona reads it with
+  `osascript -l JavaScript` and, for "what do I have today", shows it as a card titled "Today". Adding a task inserts a
+  new `<li>` before the last `</ul>` of the note's body. The first time, macOS asks to let Ollie control Notes.
+- **Claude mode (`ClaudeMode`, `ClaudeApp`, `ClaudeWatcher` in their own files):** talk to the Claude desktop app's
+  Code tab by voice, with no model in the loop. Say "Claude mode" (or menu → Claude Mode): Claude opens on its Code tab,
+  Ollie asks "Which project?" (card lists the sidebar's projects), then "New chat or recent?" (card: New chat + the 5 latest,
+  pick by number or title), then "What should I send?". It can all be said at once ("Claude mode ollie new chat").
+  After that, everything you say is sent to that chat, except commands Ollie does itself (`ClaudeMode.action`):
+  "allow"/"deny" (yes/no while a permission card waits; "always allow" if offered) press the card's buttons; "send now"
+  sends a queued message; "switch to Sonnet", "Sonnet medium", "effort high" use the composer's Model menu;
+  "project ollie new chat", "go to fern", "new chat", "switch project", "open the <title> chat" move around (sidebar
+  re-read first); "repeat"; "stop claude" (Esc). "Exit Claude mode" / "Ollie mode" leaves; plain "stop" only hushes Ollie.
+  Starting with "Ollie," ("Ollie, open YouTube") goes to Ollie's own agent instead of Claude, unless the rest is one of
+  the commands above ("Ollie, new chat"). This applies once a chat is open, not while picking the project. Sidebar and composer are
+  driven over Accessibility (`AXManualAccessibility` on, sidebar = "New session in <folder>" buttons + session links,
+  composer = the last `AXTextArea` in "Primary pane"); the prompt is pasted (⌘A ⌘V, replacing any draft, which is shown
+  as a chip) and sent with the Send button. Claude's progress comes from its transcript in `~/.claude/projects/*/*.jsonl`:
+  a new chat's file is found by the prompt text, a recent chat's by its `customTitle`. A turn ends at a non-`tool_use`
+  `stop_reason`; Ollie then says Claude's last question (or first sentence, up to ~30 words; `Ollie.announce` skips the
+  10-word cap) and listens hands-free (`listen()`: send after a 1.4 s pause, give up after 8 s with nothing heard; pressing
+  Fn takes over). A pending `AskUserQuestion` is read out with its options on a card; the answer presses the matching
+  option. If a tool waits and Allow/Deny buttons show, Ollie reads the card's question and asks "Allow or deny?".
+  Transcript lines are filtered to messages (`"role":"user|assistant"` near the start) and the huge `api-request*` dumps
+  skipped, so a new chat is found even though its first prompt sits behind megabytes of request data.
+  `Ollie --claude-probe` (via `open -n -W ~/Applications/Ollie.app --args --claude-probe`) logs what it reads, then quits.
+- **Push-to-talk (`FnKeyWatcher` → `AppDelegate.fnDown/fnUp/fnCancel` → `Ollie.pttBegin/pttEnd`):**
+  On this Mac, Fn never arrives as a key event (not even to a session event tap), so Fn is read
+  straight from the keyboard over IOKit HID (`installHID`: Apple vendor page 0xFF / 0xFF01,
+  usage 0x03). A listen-only CGEvent tap handles the other talk keys (menu → Talk Key: Fn,
+  Right ⌥, Right ⌘; `ollie.talkKey`) and detects Fn+key shortcuts. Needs **Input Monitoring**
+  and **Accessibility**; if Accessibility arrives after launch, Ollie restarts itself once.
+  Fn down cuts Ollie's speech and starts the mic; the panel appears after 0.18 s if hidden.
+  Fn up sends the transcript. Pressing again before the last hold was sent (Whisper still working, ~0.2–1.3 s)
+  continues it: VoiceIO keeps that hold's audio (`lastHoldAudio`) and text, and both holds go to Whisper as one
+  utterance on the next release (`continuedHold`; a tap then sends it instead of hiding the panel). A tap (< 0.3 s) with nothing to interrupt shows/hides the panel;
+  a tap while Ollie works stops the task. Fn used with another key (Fn+arrow) cancels the
+  capture. When Accessibility is off, `Ollie.fnReady` is false and an amber banner shows.
+- **Commands (`Ollie.command`):** filler-only input ("um") is ignored, and so is a bare "okay"/"yeah" unless
+  Ollie's last reply was a question. Replies like "No response requested." are never shown or spoken. "stop", "cancel",
+  "never mind" and similar stop everything. A new command while Ollie works replaces the task.
+  Ollie never speaks while Fn is held.
+- **Other controls:** ⌥⌘O shows or hides Ollie. Tap the orb to talk, tap again to send. The menu bar has Speed, Voice (prefers Premium/Enhanced voices; "Get a natural
+  voice" opens Spoken Content settings), Mute, Mini Orb and New Chat.
+
+## Layout
+
+- `Sources/main.swift`: the app, except Claude mode (`build.sh` compiles `Sources/*.swift`). Sections in order: state/colors · VoiceIO · AgentBridge
+  (+ `describe`, which turns tool calls into chat chips) · Ollie (coordinator) · OrbView/Waveform · panel chrome ·
+  chat rows · FullView · CompactView · open/close animation (IrisReveal, OrbPop, Shockwave) ·
+  FnKeyWatcher · OrbCursor · ScreenShow/ScreenServer · AppDelegate (panel, menu bar, hotkey).
+- `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
+- `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.
+- `Resources/Info.plist`: bundle id `local.ollie.agent`, LSUIElement, mic + speech usage strings.
+- `Resources/make_icon.swift`: draws the orb icon.
+- `Resources/kokoro_server.py`, `Resources/install_kokoro.sh`: the Kokoro voice server and its installer.
+- `build.sh`: compiles, builds the icon, signs, installs to `~/Applications/Ollie.app`.
+
+## Build & debug
+
+```bash
+./build.sh && open ~/Applications/Ollie.app
+```
+
+- Log: `~/Library/Logs/Ollie.log`: launch with Accessibility and Input Monitoring status, key tap and HID status,
+  each talk-key down/up, and what was heard (chars, mic buffers, peak level).
+- Wispr Flow and Pearl (dictation apps) are installed. Pearl's key hook can block keys but only ever blocks
+  Space and Escape. Neither is what hides Fn.
+- Screenshot only Ollie's window: get its id with CGWindowListCopyWindowInfo (owner "Ollie"),
+  then run `screencapture -x -o -l <id> out.png`.
+- To test the brain without the UI, run `claude` with the same flags as `AgentBridge.launch()`
+  and pipe in a stream-json user message.
+
+## Gotchas
+
+- Signing is ad-hoc, with a designated requirement of `identifier "local.ollie.agent"`, so rebuilds
+  keep the same identity in TCC (Accessibility, Mic, Speech). Don't drop the `-r=` part from `build.sh`.
+  Permissions granted to builds made before this change belong to an old identity. Remove Ollie
+  from Accessibility and add it back once.
+- macOS's own Fn action still fires unless System Settings → Keyboard → "Press 🌐 key to" is set to **Do Nothing**.
+- If replies fail with an auth error, the Claude Code CLI login has expired: run `claude`, then `/login`.
+- Keep the payment ask-first rule in the persona when editing it.
+- `signal(SIGPIPE, SIG_IGN)` is set at launch. Writing to a dead Claude process must not crash Ollie.
+- Notch panel: Ollie has no free-floating window. `AppDelegate.positionAtNotch` hangs a short strip (`NotchView.size`, about
+  notch width + 160 by notch height + 34) from the top edge of the notch screen (`Notch.screen`), above the menu bar
+  (`constrainFrameRect` overridden, level mainMenu+3, not movable or resizable). `NotchView` is pure black: the orb left of the
+  notch (tap to talk), a stop button or `NotchBars` right of it, and one line below (partial transcript, action, or Ollie's last reply).
+  `NotchReveal` grows a mask from the notch's own size to the strip and shrinks it back on hide. The old chat window
+  (`FullView`, `CompactView`, `IrisReveal`) is unused. Macs without a notch get a 24 pt top-center island.
+  Hovering the strip drops it open (`Ollie.notchOpen`, panel grows by `NotchView.extra`): Sound on/off, Speed (cycles Turbo/Fast/Smart),
+  New chat, Hide, and a type box. It closes 0.5 s after the mouse leaves, unless you're typing.
+  `OrbAnchor.full` is the orb's spot in the strip (cursor and shockwave start there).

@@ -1,0 +1,679 @@
+import AppKit
+import ApplicationServices
+
+// MARK: - Claude app driver (Accessibility) + Claude Code transcript watcher
+//
+// Claude mode drives the Claude desktop app's Code tab directly over Accessibility, with no model
+// in the loop: the sidebar lists projects ("New session in <folder>") with their recent sessions
+// (links) under them, and the main pane has the "Prompt" text area and the "Send" button.
+// What Claude says comes from its transcript on disk (~/.claude/projects/*/<session>.jsonl),
+// which records every turn's end (stop_reason end_turn) and every AskUserQuestion.
+
+/// One element of the Claude window, read once, in document order.
+struct AXNode {
+    let el: AXUIElement
+    let role: String
+    let name: String
+    let value: String
+    let depth: Int
+    let enabled: Bool
+}
+
+struct ClaudeProject {
+    var name: String          // sidebar heading ("Crypto Bot HQ", "ollie")
+    var folder: String        // from "New session in <folder>"
+    var newSession: AXUIElement
+    var heading: AXUIElement?
+    var sessions: [(title: String, el: AXUIElement)] = []
+}
+
+enum ClaudeApp {
+    static let bundleID = "com.anthropic.claudefordesktop"
+
+    static var running: NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+    }
+
+    /// Open Claude (or bring it forward). Calls back on main once its sidebar can be read.
+    static func open(_ done: @escaping (Bool) -> Void) {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { done(false); return }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in
+            let start = Date()
+            func check() {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let ok = !snapshot().isEmpty && sidebarReady()
+                    DispatchQueue.main.async {
+                        if ok { done(true) }
+                        else if Date().timeIntervalSince(start) > 15 { done(false) }
+                        else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: check) }
+                    }
+                }
+            }
+            check()
+        }
+    }
+
+    static func activate() {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg)
+    }
+
+    // MARK: reading the window
+
+    private static func appElement() -> AXUIElement? {
+        guard let pid = running?.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 1.5)
+        // Electron only builds its accessibility tree for clients that ask for it.
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        return app
+    }
+
+    private static func attr(_ el: AXUIElement, _ name: String) -> CFTypeRef? {
+        var v: CFTypeRef?
+        return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
+    }
+
+    /// Claude's main window: the focused one, else the main one, else the first on screen.
+    private static func window(_ app: AXUIElement) -> AXUIElement? {
+        if let w = attr(app, kAXFocusedWindowAttribute) { return (w as! AXUIElement) }
+        if let w = attr(app, kAXMainWindowAttribute) { return (w as! AXUIElement) }
+        if let ws = attr(app, kAXWindowsAttribute) as? [AXUIElement] { return ws.first }
+        return nil
+    }
+
+    private static let keys = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+                               kAXChildrenAttribute, kAXEnabledAttribute] as CFArray
+
+    /// The whole window, flattened in document order (one IPC round trip per element).
+    static func snapshot(maxNodes: Int = 6000) -> [AXNode] {
+        guard let app = appElement(), let win = window(app) else { return [] }
+        var out: [AXNode] = []
+        out.reserveCapacity(1024)
+        func str(_ v: AnyObject?) -> String {
+            guard let v else { return "" }
+            if CFGetTypeID(v) == CFStringGetTypeID() { return (v as! String) }
+            if CFGetTypeID(v) == CFNumberGetTypeID() { return "\(v)" }
+            return ""
+        }
+        func walk(_ el: AXUIElement, _ depth: Int) {
+            guard out.count < maxNodes, depth < 80 else { return }
+            var vals: CFArray?
+            guard AXUIElementCopyMultipleAttributeValues(el, keys, [], &vals) == .success,
+                  let a = vals as? [AnyObject], a.count == 6 else { return }
+            let role = str(a[0])
+            let name = [str(a[1]), str(a[2])].first { !$0.isEmpty } ?? ""
+            let enabled = (a[5] as? Bool) ?? true
+            out.append(AXNode(el: el, role: role, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                              value: str(a[3]), depth: depth, enabled: enabled))
+            if let kids = a[4] as? [AXUIElement] { for k in kids { walk(k, depth + 1) } }
+        }
+        walk(win, 0)
+        return out
+    }
+
+    /// The nodes inside the first group named `name` ("Sidebar", "Primary pane").
+    static func region(_ nodes: [AXNode], _ name: String) -> ArraySlice<AXNode> {
+        guard let i = nodes.firstIndex(where: { $0.role == "AXGroup" && $0.name == name }) else { return [] }
+        let d = nodes[i].depth
+        var j = i + 1
+        while j < nodes.count, nodes[j].depth > d { j += 1 }
+        return nodes[(i + 1)..<j]
+    }
+
+    static func press(_ el: AXUIElement) -> Bool {
+        AXUIElementPerformAction(el, kAXPressAction as CFString) == .success
+    }
+
+    private static func sidebarReady() -> Bool {
+        let n = snapshot(maxNodes: 400)
+        return n.contains { $0.role == "AXRadioButton" && $0.name == "Code" }
+    }
+
+    /// Switch the app to its Code tab (projects + sessions live there).
+    static func ensureCodeTab() {
+        let n = snapshot(maxNodes: 400)
+        guard let code = n.first(where: { $0.role == "AXRadioButton" && $0.name == "Code" }) else { return }
+        if code.value != "1" { _ = press(code.el); Thread.sleep(forTimeInterval: 0.6) }
+    }
+
+    /// Status words the sidebar appends to names ("fern Unread response", "… Running").
+    static func clean(_ s: String) -> String {
+        var t = s
+        let suffixes = [" Unread response", " Running", " Needs input", " Needs your input", " Waiting for input",
+                        " Needs permission", " Waiting", " Failed", " Error", " Archived"]
+        var changed = true
+        while changed {
+            changed = false
+            for suf in suffixes where t.hasSuffix(suf) { t = String(t.dropLast(suf.count)); changed = true }
+        }
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Projects in the Code tab's sidebar, each with its listed sessions (most recent first).
+    static func projects() -> [ClaudeProject] {
+        let side = Array(region(snapshot(), "Sidebar"))
+        var out: [ClaudeProject] = []
+        var lastHeading: (String, AXUIElement?)?
+        for (i, n) in side.enumerated() {
+            if n.role == "AXHeading" {
+                let btn = side[(i + 1)...].prefix(2).first { $0.role == "AXButton" }
+                lastHeading = (clean(n.name.isEmpty ? label(side, i) : n.name), btn?.el)
+                continue
+            }
+            if n.role == "AXButton", n.name.hasPrefix("New session in ") {
+                var folder = String(n.name.dropFirst("New session in ".count))
+                if let r = folder.range(of: ", added to ") { folder = String(folder[..<r.lowerBound]) }
+                out.append(ClaudeProject(name: lastHeading?.0 ?? folder, folder: folder, newSession: n.el, heading: lastHeading?.1))
+                lastHeading = nil
+                continue
+            }
+            if n.role == "AXLink", !out.isEmpty, lastHeading == nil {
+                let title = clean(n.name.isEmpty ? label(side, i) : n.name)
+                if !title.isEmpty { out[out.count - 1].sessions.append((title, n.el)) }
+            }
+        }
+        return out
+    }
+
+    /// An element's visible text, from the text inside it (for elements without a name).
+    private static func label(_ nodes: [AXNode], _ i: Int) -> String {
+        let d = nodes[i].depth
+        var parts: [String] = []
+        var j = i + 1
+        while j < nodes.count, nodes[j].depth > d {
+            let n = nodes[j]
+            let t = n.role == "AXStaticText" ? n.value : n.name
+            if !t.isEmpty, parts.last != t { parts.append(t) }
+            j += 1
+        }
+        return parts.joined(separator: " ")
+    }
+
+    // MARK: the composer
+
+    /// The prompt box's current text (nil if there's no prompt box on screen).
+    static func promptText() -> String? {
+        let main = region(snapshot(), "Primary pane")
+        return main.last(where: { $0.role == "AXTextArea" })?.value
+    }
+
+    /// Put `text` in the prompt box and send it. Replaces whatever draft was there; returns that draft.
+    /// Calls back on main: (sent, oldDraft).
+    static func send(_ text: String, _ done: @escaping (Bool, String) -> Void) {
+        activate()
+        DispatchQueue.global(qos: .userInitiated).async {
+            for _ in 0..<30 where running?.isActive != true { Thread.sleep(forTimeInterval: 0.05) }
+            var box: AXNode?
+            for _ in 0..<20 {   // a new session's composer can take a moment to appear
+                box = region(snapshot(), "Primary pane").last { $0.role == "AXTextArea" }
+                if box != nil { break }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            guard let box else { DispatchQueue.main.async { done(false, "") }; return }
+            let old = box.value
+            AXUIElementSetAttributeValue(box.el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            Thread.sleep(forTimeInterval: 0.15)
+            // Paste, like a person would: works for plain text areas and rich editors alike.
+            var saved: String?
+            DispatchQueue.main.sync {
+                let pb = NSPasteboard.general
+                saved = pb.string(forType: .string)
+                pb.clearContents()
+                pb.setString(text, forType: .string)
+            }
+            let pid = running?.processIdentifier ?? 0
+            key(0x00, cmd: true, pid: pid)   // ⌘A: replace the draft
+            Thread.sleep(forTimeInterval: 0.08)
+            key(0x09, cmd: true, pid: pid)   // ⌘V
+            Thread.sleep(forTimeInterval: 0.35)
+            let now = region(snapshot(), "Primary pane")
+            let typed = now.last { $0.role == "AXTextArea" }?.value ?? ""
+            let landed = norm(typed).contains(norm(String(text.prefix(40))))
+            if let sendBtn = now.last(where: { $0.role == "AXButton" && $0.name == "Send" }), sendBtn.enabled, landed {
+                _ = press(sendBtn.el)
+            } else {
+                key(0x24, cmd: false, pid: pid)  // Return
+            }
+            Thread.sleep(forTimeInterval: 0.6)
+            let after = promptText() ?? ""
+            let sent = landed && !norm(after).contains(norm(String(text.prefix(40))))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                if let saved { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(saved, forType: .string) }
+            }
+            DispatchQueue.main.async { done(sent || landed, old) }
+        }
+    }
+
+    private static func norm(_ s: String) -> String {
+        s.lowercased().components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
+    private static func key(_ code: CGKeyCode, cmd: Bool, pid: pid_t) {
+        let src = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down) else { continue }
+            e.flags = cmd ? .maskCommand : []
+            if running?.isActive == true { e.post(tap: .cghidEventTap) } else { e.postToPid(pid) }
+        }
+    }
+
+    // MARK: questions and permission prompts on screen
+
+    /// Press the on-screen choice whose label best matches `label` (an AskUserQuestion option).
+    static func pickOption(_ label: String) -> Bool {
+        let main = Array(region(snapshot(), "Primary pane"))
+        let target = ClaudeMatch.key(label)
+        let clickable: Set<String> = ["AXButton", "AXRadioButton", "AXCheckBox", "AXMenuItem", "AXLink"]
+        let hit = main.last { clickable.contains($0.role) && !$0.name.isEmpty && ClaudeMatch.key($0.name).hasPrefix(target) }
+            ?? main.last { clickable.contains($0.role) && !$0.name.isEmpty && ClaudeMatch.key($0.name).contains(target) }
+        guard let hit, press(hit.el) else { return false }
+        // Some cards need a final submit.
+        Thread.sleep(forTimeInterval: 0.3)
+        let after = Array(region(snapshot(), "Primary pane"))
+        if let submit = after.last(where: { $0.role == "AXButton" && $0.enabled && ["submit", "submit answers", "continue", "done"].contains($0.name.lowercased()) }) {
+            _ = press(submit.el)
+        }
+        return true
+    }
+
+    /// A permission prompt waiting on screen ("Allow once"/"Deny" buttons): its question, if any.
+    static func permissionPrompt() -> String? {
+        let main = Array(region(snapshot(), "Primary pane"))
+        guard let i = main.lastIndex(where: { $0.role == "AXButton" && $0.enabled && $0.name.hasPrefix("Deny") }),
+              main.contains(where: { $0.role == "AXButton" && $0.enabled && $0.name.hasPrefix("Allow") }) else { return nil }
+        // The card's question ("Allow Claude to switch this session to Sonnet 5.5?") sits just above its buttons.
+        let above = main[max(0, i - 25)..<i]
+        let q = above.last { ($0.role == "AXStaticText" ? $0.value : $0.name).trimmed.hasSuffix("?") }
+        return q.map { ($0.role == "AXStaticText" ? $0.value : $0.name).trimmed } ?? "Claude wants permission."
+    }
+
+    static func permissionPending() -> Bool { permissionPrompt() != nil }
+
+    /// Press Allow (once, or always if offered and asked) or Deny on the waiting permission card.
+    static func answerPermission(allow: Bool, always: Bool = false) -> Bool {
+        let main = Array(region(snapshot(), "Primary pane"))
+        let buttons = main.filter { $0.role == "AXButton" && $0.enabled }
+        let pick: AXNode?
+        if !allow {
+            pick = buttons.last { $0.name.hasPrefix("Deny") }
+        } else if always, let a = buttons.last(where: { $0.name.lowercased().hasPrefix("always allow") || $0.name.lowercased().hasPrefix("allow always") }) {
+            pick = a
+        } else {
+            pick = buttons.last { $0.name.hasPrefix("Allow once") } ?? buttons.last { $0.name.hasPrefix("Allow") }
+        }
+        guard let pick else { return false }
+        return press(pick.el)
+    }
+
+    /// Press "Send now" on a queued message.
+    static func sendNow() -> Bool {
+        guard let b = region(snapshot(), "Primary pane").last(where: { $0.role == "AXButton" && $0.enabled && $0.name.lowercased().hasPrefix("send now") })
+        else { return false }
+        return press(b.el)
+    }
+
+    /// Choose a model and/or effort in the composer's "Model: …" menu. Returns what it managed to set.
+    static func setModel(_ model: String?, effort: String?) -> (model: Bool, effort: Bool) {
+        func openMenu() -> Bool {
+            guard let pop = region(snapshot(), "Primary pane").last(where: { $0.role == "AXPopUpButton" && $0.name.hasPrefix("Model") })
+            else { return false }
+            _ = press(pop.el)
+            Thread.sleep(forTimeInterval: 0.45)
+            return true
+        }
+        func choose(_ want: String) -> Bool {
+            let k = ClaudeMatch.key(want)
+            let roles: Set<String> = ["AXMenuItem", "AXRadioButton", "AXButton", "AXCheckBox", "AXMenuButton", "AXCell", "AXRow"]
+            let all = snapshot(maxNodes: 9000)
+            let hit = all.last { roles.contains($0.role) && $0.enabled && !$0.name.hasPrefix("Model") && ClaudeMatch.key($0.name).hasPrefix(k) }
+                ?? all.last { roles.contains($0.role) && $0.enabled && !$0.name.hasPrefix("Model") && ClaudeMatch.key($0.name).contains(k) }
+            guard let hit else { return false }
+            return press(hit.el)
+        }
+        func menuOpen() -> Bool { snapshot(maxNodes: 9000).contains { $0.role == "AXMenu" || $0.role == "AXMenuItem" } }
+        var done = (model: false, effort: false)
+        if let model, openMenu() {
+            done.model = choose(model)
+            Thread.sleep(forTimeInterval: 0.35)
+        }
+        if let effort {
+            if !menuOpen() { _ = openMenu() }
+            done.effort = choose(effort)
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        if menuOpen() { key(0x35, cmd: false, pid: running?.processIdentifier ?? 0) }   // Esc: close what's left open
+        return done
+    }
+}
+
+// MARK: - Fuzzy matching of spoken names
+
+enum ClaudeMatch {
+    /// Lowercased letters and digits only ("crypto-bot-hq" == "Crypto Bot HQ").
+    static func key(_ s: String) -> String {
+        String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(Character.init))
+    }
+
+    static func words(_ s: String) -> [String] {
+        s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+    }
+
+    static func distance(_ a: String, _ b: String) -> Int {
+        let a = Array(a), b = Array(b)
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+        var prev = Array(0...b.count)
+        for i in 1...a.count {
+            var cur = [i] + Array(repeating: 0, count: b.count)
+            for j in 1...b.count {
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+            }
+            prev = cur
+        }
+        return prev[b.count]
+    }
+
+    /// 0…1: how well the spoken `heard` names `name`.
+    static func score(_ heard: String, _ name: String) -> Double {
+        let h = key(heard), n = key(name)
+        guard !h.isEmpty, !n.isEmpty else { return 0 }
+        if h == n { return 1 }
+        if h.contains(n) { return 0.92 }
+        if n.contains(h), h.count >= 3 { return 0.85 }
+        let ratio = 1 - Double(distance(h, n)) / Double(max(h.count, n.count))
+        let hw = Set(words(heard)), nw = Set(words(name))
+        let overlap = nw.isEmpty ? 0 : Double(hw.intersection(nw).count) / Double(nw.count)
+        return max(ratio, overlap * 0.9)
+    }
+
+    /// The best match above `floor`, by score.
+    static func best<T>(_ heard: String, _ items: [T], floor: Double = 0.6, name: (T) -> [String]) -> T? {
+        var top: (T, Double)?
+        for it in items {
+            let s = name(it).map { score(heard, $0) }.max() ?? 0
+            if s >= floor, s > (top?.1 ?? 0) { top = (it, s) }
+        }
+        return top?.0
+    }
+
+    static let ordinals: [String: Int] = [
+        "one": 1, "first": 1, "1": 1, "1st": 1, "two": 2, "second": 2, "2": 2, "2nd": 2,
+        "three": 3, "third": 3, "3": 3, "3rd": 3, "four": 4, "fourth": 4, "4": 4, "4th": 4, "five": 5, "fifth": 5, "5": 5, "5th": 5,
+    ]
+}
+
+// MARK: - Transcript watcher
+
+/// Follows one Claude Code session's transcript and reports when Claude finishes a turn,
+/// asks a question (AskUserQuestion) or seems to wait on a tool (likely a permission prompt).
+final class ClaudeWatcher {
+    enum Update {
+        case finished(String)
+        case asking(question: String, options: [String])
+        case waitingOnTool(String)
+    }
+
+    struct Snapshot {
+        var update: Update?
+        var key: String       // dedupe: one announcement per turn end / question
+    }
+
+    var onUpdate: ((Update) -> Void)?
+    /// Called once the session's transcript has been found.
+    var onFound: ((URL) -> Void)?
+
+    private(set) var file: URL?
+    private var lookFor: String?
+    private var since = Date()
+    private var timer: Timer?
+    private var seen = Set<String>()
+    private var lastSize: UInt64 = 0
+    private var lastChange = Date()
+    private let q = DispatchQueue(label: "ollie.claude-watcher")
+
+    static let root = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude/projects")
+
+    /// Watch whichever session receives `prompt` (sent just now).
+    func follow(prompt: String) {
+        stop()
+        file = nil
+        lookFor = String(prompt.trimmed.prefix(50))
+        since = Date().addingTimeInterval(-5)
+        start()
+    }
+
+    /// Watch a known session file; what's already in it isn't announced.
+    func follow(file url: URL) {
+        stop()
+        file = url
+        lookFor = nil
+        if let s = Self.analyze(url) { seen.insert(s.key) }
+        start()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    /// Stop and drop the session (a different chat was opened).
+    func forget() {
+        stop()
+        file = nil
+        lookFor = nil
+    }
+
+    private func start() {
+        lastChange = Date()
+        timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in self?.tick() }
+    }
+
+    private var ticking = false
+    private func tick() {
+        guard !ticking else { return }
+        ticking = true
+        q.async { [weak self] in
+            guard let self else { return }
+            defer { DispatchQueue.main.async { self.ticking = false } }
+            if self.file == nil, let want = self.lookFor {
+                if let f = Self.findSession(containing: want, since: self.since) {
+                    DispatchQueue.main.async { self.file = f; self.onFound?(f) }
+                    olog("claude mode: following \(f.lastPathComponent)")
+                } else if Date().timeIntervalSince(self.since) > 180 {
+                    DispatchQueue.main.async { self.stop() }
+                }
+                return
+            }
+            guard let f = self.file else { return }
+            let size = (try? FileManager.default.attributesOfItem(atPath: f.path)[.size] as? UInt64) ?? 0
+            if size != self.lastSize { self.lastSize = size; self.lastChange = Date() }
+            let quiet = Date().timeIntervalSince(self.lastChange)
+            guard quiet > 1.2, let s = Self.analyze(f), let u = s.update else { return }
+            if case .waitingOnTool = u, quiet < 5 { return }   // most tools finish quickly
+            guard !self.seen.contains(s.key) else { return }
+            self.seen.insert(s.key)
+            DispatchQueue.main.async { self.onUpdate?(u) }
+        }
+    }
+
+    // MARK: reading transcripts
+
+    /// The last ~600 KB of a transcript, as parsed JSON entries.
+    static func tail(_ url: URL, bytes: UInt64 = 6_000_000) -> [[String: Any]] {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? h.close() }
+        let end = (try? h.seekToEnd()) ?? 0
+        try? h.seek(toOffset: end > bytes ? end - bytes : 0)
+        guard let data = try? h.readToEnd() else { return [] }
+        var lines = data.split(separator: 0x0A, omittingEmptySubsequences: true)
+        if end > bytes, !lines.isEmpty { lines.removeFirst() }  // probably cut mid-line
+        // Only the conversation: skip the huge request dumps and bookkeeping entries.
+        return lines.compactMap { line -> [String: Any]? in
+            let head = String(decoding: line.prefix(2000), as: UTF8.self)
+            guard !head.hasPrefix("{\"type\":\"api-request"),
+                  head.contains("\"role\":\"user\"") || head.contains("\"role\":\"assistant\"") else { return nil }
+            return try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any]
+        }
+    }
+
+    /// The text of a user entry that is a real prompt (not a tool result), else nil.
+    static func promptText(_ e: [String: Any]) -> String? {
+        guard e["type"] as? String == "user", e["isMeta"] as? Bool != true,
+              let m = e["message"] as? [String: Any] else { return nil }
+        if let s = m["content"] as? String { return s }
+        guard let blocks = m["content"] as? [[String: Any]] else { return nil }
+        if blocks.contains(where: { $0["type"] as? String == "tool_result" }) { return nil }
+        let t = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+        return t.isEmpty ? nil : t
+    }
+
+    static func findSession(containing prompt: String, since: Date) -> URL? {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return nil }
+        let want = ClaudeMatch.key(prompt)
+        guard !want.isEmpty else { return nil }
+        var best: (URL, Date)?
+        for d in dirs {
+            guard let files = try? fm.contentsOfDirectory(at: d, includingPropertiesForKeys: [.contentModificationDateKey]) else { continue }
+            for f in files where f.pathExtension == "jsonl" {
+                guard let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                      m >= since else { continue }
+                let hit = tail(f).reversed().contains { e in
+                    guard let p = promptText(e) else { return false }
+                    return ClaudeMatch.key(p).contains(want)
+                }
+                if hit, m > (best?.1 ?? .distantPast) { best = (f, m) }
+            }
+        }
+        return best?.0
+    }
+
+    /// The transcript of the session titled `title` (newest first), if one was changed in the last 60 days.
+    static func findSession(titled title: String) -> URL? {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) else { return nil }
+        let cutoff = Date().addingTimeInterval(-60 * 86400)
+        var files: [(URL, Date)] = []
+        for d in dirs {
+            for f in (try? fm.contentsOfDirectory(at: d, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            where f.pathExtension == "jsonl" {
+                if let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, m > cutoff {
+                    files.append((f, m))
+                }
+            }
+        }
+        guard let enc = try? JSONSerialization.data(withJSONObject: [title]),
+              var needle = String(data: enc, encoding: .utf8) else { return nil }
+        needle = "\"customTitle\":" + needle.dropFirst().dropLast()   // ["x"] → "customTitle":"x"
+        let nd = Data(needle.utf8)
+        for (f, _) in files.sorted(by: { $0.1 > $1.1 }) {
+            if let data = try? Data(contentsOf: f, options: .alwaysMapped), data.range(of: nd) != nil { return f }
+        }
+        return nil
+    }
+
+    /// What the session is doing now, judged from its latest turn.
+    static func analyze(_ url: URL) -> Snapshot? {
+        let entries = tail(url)
+        guard !entries.isEmpty else { return nil }
+        // The turn starts at the last prompt (or before the tail we read, for a long turn).
+        let anchor = entries.lastIndex(where: { promptText($0) != nil }) ?? -1
+        let prompt = anchor >= 0 ? promptText(entries[anchor]) ?? "" : ""
+        let anchorId = anchor >= 0 ? entries[anchor]["uuid"] as? String ?? "\(anchor)" : "tail"
+        if prompt.hasPrefix("[Request interrupted") {
+            return Snapshot(update: nil, key: anchorId)
+        }
+        var pending: [String: (name: String, input: [String: Any])] = [:]
+        var order: [String] = []
+        var lastStop: String?
+        var lastId = anchorId
+        var finalText: [String] = []    // text since the last tool result
+        for e in entries[(anchor + 1)...] where anchor + 1 < entries.count {
+            guard let type = e["type"] as? String, type == "user" || type == "assistant",
+                  let m = e["message"] as? [String: Any] else { continue }
+            let blocks = m["content"] as? [[String: Any]] ?? []
+            if type == "assistant" {
+                lastStop = m["stop_reason"] as? String
+                lastId = e["uuid"] as? String ?? lastId
+                for b in blocks {
+                    switch b["type"] as? String {
+                    case "text":
+                        if let t = b["text"] as? String, !t.trimmed.isEmpty { finalText.append(t) }
+                    case "tool_use":
+                        if let id = b["id"] as? String {
+                            pending[id] = (b["name"] as? String ?? "", b["input"] as? [String: Any] ?? [:])
+                            order.append(id)
+                        }
+                    default: break
+                    }
+                }
+            } else {
+                for b in blocks where b["type"] as? String == "tool_result" {
+                    if let id = b["tool_use_id"] as? String { pending[id] = nil }
+                    finalText = []
+                }
+            }
+        }
+        if let id = order.last(where: { pending[$0] != nil }), let tool = pending[id] {
+            if tool.name == "AskUserQuestion" {
+                let qs = tool.input["questions"] as? [[String: Any]] ?? []
+                let first = qs.first ?? [:]
+                let question = first["question"] as? String ?? "Claude has a question."
+                let options = (first["options"] as? [[String: Any]] ?? []).compactMap { $0["label"] as? String }
+                return Snapshot(update: .asking(question: question, options: options), key: id)
+            }
+            return Snapshot(update: .waitingOnTool(tool.name), key: id)
+        }
+        if let stop = lastStop, stop != "tool_use" {
+            return Snapshot(update: .finished(finalText.joined(separator: "\n")), key: lastId)
+        }
+        return Snapshot(update: nil, key: lastId)
+    }
+}
+
+// MARK: - What to say out loud about Claude's reply
+
+enum ClaudeDigest {
+    /// Plain text: no code blocks, markdown, links or paths.
+    static func plain(_ s: String) -> String {
+        var t = s
+        t = t.replacingOccurrences(of: "```[\\s\\S]*?```", with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: "\\[([^\\]]+)\\]\\([^)]*\\)", with: "$1", options: .regularExpression)
+        t = t.replacingOccurrences(of: "`([^`]*)`", with: "$1", options: .regularExpression)
+        t = t.replacingOccurrences(of: "(?m)^\\s*(#+|[-*•]|\\d+[.)])\\s+", with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: "[*_#>|]", with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        return t.trimmed
+    }
+
+    static func sentences(_ s: String) -> [String] {
+        var out: [String] = []
+        s.enumerateSubstrings(in: s.startIndex..., options: .bySentences) { sub, _, _, _ in
+            if let sub = sub?.trimmed, !sub.isEmpty { out.append(sub) }
+        }
+        return out
+    }
+
+    static func cap(_ s: String, words n: Int) -> String {
+        let w = s.split(separator: " ")
+        return w.count > n ? w.prefix(n).joined(separator: " ") + "…" : s
+    }
+
+    /// The question Claude ended on, if its reply asks one.
+    static func question(_ reply: String) -> String? {
+        let ss = sentences(plain(reply))
+        guard let q = ss.last(where: { $0.hasSuffix("?") }) else { return nil }
+        return cap(q, words: 30)
+    }
+
+    /// One short spoken line: the question Claude asked, else its first sentence.
+    static func spoken(_ reply: String) -> String {
+        if let q = question(reply) { return q }
+        return cap(sentences(plain(reply)).first ?? "", words: 25)
+    }
+}

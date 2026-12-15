@@ -1,0 +1,35 @@
+#!/bin/bash
+# Builds Ollie.app and installs it to ~/Applications.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+APP=build/Ollie.app
+rm -rf "$APP" build/Ollie.iconset
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/Ollie.iconset
+
+echo "==> compiling"
+swiftc -O -swift-version 5 -target arm64-apple-macos14.0 Sources/*.swift -o "$APP/Contents/MacOS/Ollie"
+
+echo "==> icon"
+swiftc -O Resources/make_icon.swift -o build/make_icon
+build/make_icon build/icon_1024.png >/dev/null
+for s in 16 32 128 256 512; do
+  sips -z $s $s build/icon_1024.png --out "build/Ollie.iconset/icon_${s}x${s}.png" >/dev/null
+  d=$((s * 2))
+  sips -z $d $d build/icon_1024.png --out "build/Ollie.iconset/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns build/Ollie.iconset -o "$APP/Contents/Resources/Ollie.icns"
+
+cp Resources/Info.plist "$APP/Contents/Info.plist"
+cp Resources/kokoro_server.py Resources/claude_chat.py "$APP/Contents/Resources/"
+
+echo "==> signing (ad-hoc)"
+# Identifier-based requirement: rebuilds keep the same identity, so macOS keeps the Accessibility/Mic grants.
+codesign --force --sign - --identifier local.ollie.agent -r='designated => identifier "local.ollie.agent"' "$APP"
+
+echo "==> installing to ~/Applications"
+mkdir -p "$HOME/Applications"
+pkill -x Ollie 2>/dev/null || true
+rm -rf "$HOME/Applications/Ollie.app"
+cp -R "$APP" "$HOME/Applications/Ollie.app"
+echo "done: $HOME/Applications/Ollie.app"
