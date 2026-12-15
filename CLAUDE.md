@@ -149,6 +149,13 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   by itself. `AgentBridge.send(_:image:)` puts the PNG in front of a "[BOX] …" text (rect + file path); the persona's BOXES section
   lets that reply run to 30 words, shown in a bubble next to the box (`BecomeOllie.answer`). Esc, right-click, switching apps,
   double-tap again, or "become me" / "back to normal" / "stop being Ollie" leaves. Needs **Screen Recording**.
+- **Side chat (`SideChat`, in `Sources/SideChat.swift`):** say "sidechat" (also "side chat", "chat window", "open side chat";
+  matched in `Ollie.command` via `SideChat.match`, a leading "hey"/"Ollie" is dropped), menu → Side Chat, or
+  `GET /sidechat?on=1|0` on 127.0.0.1:8180, and a small plain chat window (340×460, solid dark box, no theme/gradients/glow)
+  pops up at the top right of the screen. It shows the same conversation as the notch (`Ollie.items`: your messages, Ollie's
+  replies, step lines), a status line (listening / thinking / the current step), and a type box; typed text goes through
+  `Ollie.typed` → `command`, so it works like speaking. A stop button shows while Ollie works. Floating, on every desktop,
+  non-activating, movable by its background, resizable; its frame is saved (`OllieSideChat`). Esc, the × or "close sidechat" hides it.
 - **Daily welcome (`Welcome`, in `Sources/Welcome.swift`):** the first time Ollie opens each day (launch, or the Mac waking /
   unlocking on a new day; `ollie.welcomeDay`), a full-screen transparent window (level floating, under the notch panel)
   shows a centered HUD card: the user's 3D head in grey, spinning, with "USER" over it, then today's to-do list (the
@@ -269,6 +276,7 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
 - `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
 - `Sources/Eyes.swift`: camera hand gestures (calibration, learned shapes, window switching, YouTube comments, snap off).
 - `Sources/BecomeOllie.swift`: "become Ollie" (your cursor is the orb; drag a box to ask about it).
+- `Sources/SideChat.swift`: the "sidechat" window (plain floating chat with Ollie, type box).
 - `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
 - `Resources/avatar/`: the 3D head (`head.js`, three.js), `welcome.html`, the talking-head page, `make_head.py`.
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.

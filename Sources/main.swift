@@ -2080,6 +2080,7 @@ final class Ollie: ObservableObject {
         if Self.becomeOnPhrases.contains(norm) || (words.count == 2 && words[0] == "become" && !BecomeOllie.shared.isOn) {
             setBecome(true); return
         }
+        if let on = SideChat.match(words) { SideChat.shared.set(on); return }   // "sidechat": the little chat window
         if pendingBox != nil {
             // What you said is about the box you just drew.
             if Self.stopPhrases.contains(norm) { clearBox(); BecomeOllie.shared.cancelThinking(); stop(); return }
@@ -2107,6 +2108,9 @@ final class Ollie: ObservableObject {
         }
         send(text)
     }
+
+    /// Typed in the side chat: handled just like speaking it.
+    func typed(_ text: String) { command(text) }
 
     func submitDraft() {
         let t = draft.trimmed
@@ -4578,6 +4582,14 @@ final class ScreenServer {
                 return BecomeOllie.shared.isOn
             }
             text = now ? "become ollie on: the user drags a box to ask about it" : "become ollie off"
+        case "/sidechat":
+            // ?on=1 / ?on=0 shows or hides the side chat window; no query = status.
+            let on = Self.query(path)["on"]
+            let now: Bool = DispatchQueue.main.sync {
+                if let on { SideChat.shared.set(on == "1" || on == "true") }
+                return SideChat.shared.isOn
+            }
+            text = now ? "side chat shown" : "side chat hidden"
         case "/dash":
             // ?dir=1 / -1 (&slow=N): the notch panel collapses and reappears, as on a window or desktop swipe; for testing.
             let d = Int(Self.query(path)["dir"] ?? "1") ?? 1
@@ -4594,7 +4606,7 @@ final class ScreenServer {
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /draw, /track, /clear, GET /look, /eyes, /become, /welcome, or /claude/send, /claude/status"
+            text = "use POST /show, /draw, /track, /clear, GET /look, /eyes, /become, /sidechat, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
@@ -4940,6 +4952,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item("Open Ollie's Memory", #selector(openMemory))
         item("Eyes: Hand Gestures  (triple-tap \(k))", #selector(toggleEyes), on: Eyes.shared.isOn)
         item("Become Ollie  (double-tap \(k))", #selector(toggleBecome), on: BecomeOllie.shared.isOn)
+        item("Side Chat  (say “sidechat”)", #selector(toggleSideChat), on: SideChat.shared.isOn)
         item("Show Welcome Screen", Welcome.hasAvatar ? #selector(showWelcome) : nil)
         let w = Whisper.shared
         item(w.installed ? "Whisper Transcription" + (w.enabled && !w.ready ? " (loading…)" : "") : "Whisper Transcription (not installed)",
@@ -5030,6 +5043,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
     @objc func toggleEyes() { Ollie.shared.toggleEyes() }
     @objc func toggleBecome() { Ollie.shared.toggleBecome() }
+    @objc func toggleSideChat() { SideChat.shared.toggle() }
     @objc func showWelcome() { Welcome.shared.show() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
     @objc func toggleMute() { Ollie.shared.muted.toggle() }
