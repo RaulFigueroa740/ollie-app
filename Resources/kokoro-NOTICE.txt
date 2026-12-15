@@ -1,0 +1,4 @@
+Ollie's natural voice
+- Kokoro-82M (kokoro-v1.0.onnx, voices-v1.0.bin) by hexgrad: Apache License 2.0. https://huggingface.co/hexgrad/Kokoro-82M
+  ONNX export from kokoro-onnx by thewh1teagle (MIT): https://github.com/thewh1teagle/kokoro-onnx
+- uv by Astral: MIT or Apache License 2.0. https://github.com/astral-sh/uv

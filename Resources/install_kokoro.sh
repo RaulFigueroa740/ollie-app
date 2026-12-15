@@ -1,8 +1,10 @@
 #!/bin/bash
 # Installs Ollie's open-source voice (Kokoro-82M via kokoro-onnx) into
 # ~/Library/Application Support/Ollie/kokoro: uv, a Python 3.12 venv, and the model files.
+# Files already there (uv, models; e.g. copied in by the family package's setup) aren't downloaded again.
+# KOKORO_DIR overrides the folder (for testing).
 set -euo pipefail
-K="$HOME/Library/Application Support/Ollie/kokoro"
+K="${KOKORO_DIR:-$HOME/Library/Application Support/Ollie/kokoro}"
 mkdir -p "$K/bin" "$K/models" "$K/dl"
 
 if [ ! -x "$K/bin/uv" ]; then
@@ -14,6 +16,8 @@ fi
 
 echo "==> python venv + kokoro-onnx"
 export UV_PYTHON_INSTALL_DIR="$K/python" UV_CACHE_DIR="$K/dl/uv-cache"
+# Always its own Python in $K/python (downloaded once), never one that happens to be on this Mac.
+export UV_PYTHON_PREFERENCE=only-managed
 "$K/bin/uv" venv --python 3.12 "$K/venv"
 "$K/bin/uv" pip install --python "$K/venv/bin/python" kokoro-onnx soundfile
 

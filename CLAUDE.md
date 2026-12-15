@@ -120,6 +120,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   Last 40 renders are cached. If Kokoro isn't ready, fails or takes over 3 s, the system voice speaks instead.
   `ollie.voice` holds `kokoro:<id>` (default `af_heart`) or an Apple voice id; Menu → Voice lists both.
   Server log: `~/Library/Logs/Ollie-kokoro.log`.
+  The installer keeps its own Python in `kokoro/python` (`UV_PYTHON_PREFERENCE=only-managed`) and skips files already
+  there, so the family package ships the model files + uv and only the Python part downloads (`KOKORO_DIR` = test folder).
 - **Screen show (`ScreenShow`, `ScreenServer`):** the agent can put things on screen. Ollie listens on
   127.0.0.1:8180. Two kinds, by what's shown:
   - Lists and data: `POST /show` JSON `{title, subtitle, items, position, seconds, style}` → a plain card (`PlainCardView`:

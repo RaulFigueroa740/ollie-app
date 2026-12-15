@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the install package for family Macs: ~/Desktop/Ollie.zip, holding a folder "Ollie" with
 # Ollie.app (the installed build), "Set Up Ollie.command", "Start Here - Ollie Guide.pdf" and Whisper/
-# (a portable whisper-server from build_whisper.sh + the speech model, ~560 MB).
+# (a portable whisper-server from build_whisper.sh + the speech model, ~560 MB) and Voice/ (Kokoro model files + uv, ~370 MB).
 # Nothing personal goes in: no memory, history, logs, logins or keys (those live outside the app).
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -26,6 +26,12 @@ mkdir -p "$STAGE/Whisper"
 cp "$W/portable/whisper-server" "$W/portable/LICENSE-whisper.cpp.txt" "$STAGE/Whisper/"
 cp "$W/models/ggml-large-v3-turbo-q5_0.bin" "$STAGE/Whisper/"
 otool -l "$STAGE/Whisper/whisper-server" | grep -A4 LC_BUILD_VERSION | grep -q 'minos 14.0'
+
+echo "==> voice (Kokoro model + uv)"
+K="$HOME/Library/Application Support/Ollie/kokoro"
+mkdir -p "$STAGE/Voice"
+cp "$K/models/kokoro-v1.0.onnx" "$K/models/voices-v1.0.bin" "$K/bin/uv" "$STAGE/Voice/"
+cp ../Resources/kokoro-NOTICE.txt "$STAGE/Voice/NOTICE.txt"
 
 echo "==> guide (PDF)"
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --no-pdf-header-footer \

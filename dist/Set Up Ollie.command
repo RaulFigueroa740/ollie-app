@@ -131,21 +131,32 @@ else
   warn "The Whisper folder is missing from the package. Ollie will use Apple's speech recognition instead."
 fi
 
-# --- 6. Optional nicer voice -----------------------------------------------------------------
-step "8. A more natural voice (optional)"
-VOICE="$HOME/Library/Application Support/Ollie/kokoro/models/voices-v1.0.bin"
-if [ -f "$VOICE" ]; then
+# --- 6. Natural voice (Kokoro) ---------------------------------------------------------------
+step "8. Setting up Ollie's voice"
+K="$HOME/Library/Application Support/Ollie/kokoro"
+[ "$OLLIE_TEST" = 1 ] && K="${OLLIE_DEST:?}/kokoro"
+VSRC="$HERE/Voice"
+voice_ok() { [ -x "$K/venv/bin/python" ] && [ -f "$K/models/kokoro-v1.0.onnx" ] && [ -f "$K/models/voices-v1.0.bin" ]; }
+if voice_ok; then
   ok "Already installed"
-elif [ "$OLLIE_TEST" = 1 ]; then
-  ok "Skipped (test)"
 else
-  echo "  Ollie can use a warmer, more human-sounding voice. It's a ~400 MB download."
-  read -r -p "  Install it? (y/n) " yn </dev/tty
-  if [[ "$yn" == [Yy]* ]]; then
-    if /bin/bash "$APP/Contents/Resources/install_kokoro.sh"; then ok "Voice installed"
-    else warn "The voice didn't install. Ollie will use the Mac's built-in voice instead (that's fine)."; fi
+  # The big model files come in the package; only the small Python part is downloaded (about 80 MB).
+  mkdir -p "$K/bin" "$K/models"
+  for f in kokoro-v1.0.onnx voices-v1.0.bin; do
+    if [ -f "$VSRC/$f" ] && [ "$(stat -f%z "$VSRC/$f")" != "$(stat -f%z "$K/models/$f" 2>/dev/null)" ]; then
+      cp "$VSRC/$f" "$K/models/$f"
+    fi
+  done
+  [ -x "$K/bin/uv" ] || { [ -f "$VSRC/uv" ] && cp "$VSRC/uv" "$K/bin/uv" && chmod +x "$K/bin/uv"; }
+  cp "$VSRC/NOTICE.txt" "$K/" 2>/dev/null
+  xattr -dr com.apple.quarantine "$K" 2>/dev/null
+  rm -rf "$K/venv"   # a half-finished earlier try
+  echo "  Installing the voice (a couple of minutes)…"
+  if KOKORO_DIR="$K" /bin/bash "$APP/Contents/Resources/install_kokoro.sh" >"$K/install.log" 2>&1 && voice_ok; then
+    ok "Ollie's natural voice is installed"
   else
-    ok "Skipped. Ollie will use the Mac's built-in voice."
+    warn "The voice didn't finish installing (details: $K/install.log)."
+    warn "Ollie will use the Mac's built-in voice for now. Run this setup again later to retry."
   fi
 fi
 
