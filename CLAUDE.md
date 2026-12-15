@@ -170,6 +170,18 @@ or works cuts it off; talking while it works doesn't (see Check-ins below).
   replies, step lines), a status line (listening / thinking / the current step), and a type box; typed text goes through
   `Ollie.typed` → `command`, so it works like speaking. A stop button shows while Ollie works. Floating, on every desktop,
   non-activating, movable by its background, resizable; its frame is saved (`OllieSideChat`). Esc, the × or "close sidechat" hides it.
+- **Stocks (`Stocks`, `StockCard`, in `Sources/Stocks.swift`):** live prices and a chart in small plain windows (340×250,
+  solid dark box, green/red only for up/down), one per stock, crypto, ETF or index, stacked top-right (then a column to the left;
+  up to 6). Say "Apple stock", "Apple, Tesla and Nvidia stock", "add Microsoft stock" / "also bitcoin stock" (keeps the open ones),
+  "stock price of Tesla this year", "how's the Dow doing": `Stocks.spoken` parses it in `Ollie.command` (no model turn; anything with
+  buy/sell/trade/invest/should goes to the agent) and Ollie says the moves ("Apple down 1.1% and Tesla up 1.4%."); if nothing is
+  found, the agent gets it. The agent uses `GET 127.0.0.1:8180/stock?q=apple,tesla&range=1d|5d|1mo|6mo|1y|5y` (`&add=1` keeps the
+  open windows; a new call replaces them; `?close=1` closes all; no q = summary of what's open), persona STOCKS section (prices
+  only, never buy/sell advice). Data: Yahoo Finance's public `v8/finance/chart` and `v1/finance/search` (no key); names resolve via
+  search (exact ticker, then a US listing), plus `Stocks.aliases` for indexes and names search gets wrong (S&P 500, Dow, Nasdaq,
+  Johnson & Johnson, Berkshire, Google); "brk.b" goes straight to BRK-B. Each window refreshes every 15 s while its market is open
+  (60 s otherwise), has 1D 5D 1M 6M 1Y 5Y buttons, a dotted previous-close line on 1D (which spans the whole session), and
+  shows the price and time under the mouse. Esc or × closes one; "close stocks" closes all. Menu → Stocks.
 - **Daily welcome (`Welcome`, in `Sources/Welcome.swift`):** the first time Ollie opens each day (launch, or the Mac waking /
   unlocking on a new day; `ollie.welcomeDay`), a full-screen transparent window (level floating, under the notch panel)
   shows a centered HUD card: the user's 3D head in grey, spinning, with "USER" over it, then today's to-do list (the
@@ -301,6 +313,7 @@ or works cuts it off; talking while it works doesn't (see Check-ins below).
 - `Sources/Eyes.swift`: camera hand gestures (calibration, learned shapes, window switching, YouTube comments, snap off).
 - `Sources/BecomeOllie.swift`: "become Ollie" (your cursor is the orb; drag a box to ask about it).
 - `Sources/SideChat.swift`: the "sidechat" window (plain floating chat with Ollie, type box).
+- `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
 - `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
 - `Resources/avatar/`: the 3D head (`head.js`, three.js), `welcome.html`, the talking-head page, `make_head.py`.
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
