@@ -7,13 +7,9 @@ cursor labeled "Ollie". Task replies are about 8 words; small talk and reports u
 (`Ollie.budget`, `spokenParts`). Ollie has a personality (warm, upbeat, playful, conversational flow). Pressing Fn
 while Ollie talks or works cuts it off; talking while it works doesn't (see Check-ins below).
 
-**Talking back instantly** (release → first word ~40 ms, real answer ~1.5–2.5 s):
-- *Instant acknowledgment* (`Ollie.ack`, `ackPool`): the moment a request goes to the brain, Ollie says a short line
-  picked by what was said: task ("On it!", "Easy!"), question ("Hmm.", "Let's see."), greeting ("Hey!"), thanks
-  ("Anytime!"), cut-in ("Got it."), other ≥4 words ("Oh!", "Okay, so."); short fragments get none. Never the same
-  twice in a row. All are pre-rendered at launch (`Kokoro.pin`, one at a time: the server renders serially), so they
-  play at once. Each phrase was checked by ear (Kokoro → Whisper): "Ooh" sounds like "Ew", "Mm-hm" gets spelled out.
-  The brain is told (`[You already said "On it!" out loud.]`, sent as `note`, not logged in the ask) so it doesn't repeat it.
+**Talking back instantly** (release → "heard you" tick at once, real answer ~1.5–2.5 s):
+- *Heard-you tick* (`Ollie.heardSound`): the moment a request goes to the brain, a soft "Tink" plays (half volume).
+  There are no spoken acknowledgments ("On it!", "Got it.", "Hey!"): the user found them weird and chose the sound.
 - *Streamed reply*: `--include-partial-messages`; text deltas (`.delta`) are split into sentences (`Ollie.sentences`,
   a sentence ends at punctuation + space) and each is spoken as soon as it's written (`VoiceIO.speakNext` queues it
   behind the line playing and pre-renders it). The rest is said at the end (`finishSpoken`).

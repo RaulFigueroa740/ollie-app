@@ -1441,10 +1441,6 @@ final class AgentBridge {
     make the first sentence the key point (only it is spoken). No markdown.
 
     REPLIES (spoken aloud, as you write them)
-    - The instant the user stops talking, Ollie says a quick acknowledgment out loud ("On it!", "Hmm.", "Hey!"), and \
-    the message ends with [You already said "…" out loud.]. Pick up right after it, like the second half of one breath: \
-    don't repeat it or acknowledge again ("Sure!", "Okay,", "Got it,", "On it" are already said). If it was a greeting \
-    or thanks and nothing else is needed, a few warm words or an empty reply are both fine.
     - Your words are spoken sentence by sentence while you write them, so the first sentence is what they hear first: \
     lead with the answer or the reaction, never with filler.
     - Tasks: one lively line when done, about 8 words max, different every time. Examples (don't copy them): \
@@ -2242,10 +2238,6 @@ final class Ollie: ObservableObject {
             guard let self, !on, self.state == .speaking else { return }
             self.state = self.agent.isRunning ? (self.didWork ? .working : .thinking) : .idle
         }
-        // Render the instant acknowledgments ahead of time, so "On it!" plays the moment you let go.
-        Kokoro.shared.onReady = {
-            if case .kokoro(let id) = VoiceIO.selected { Kokoro.shared.pin(Ollie.allAcks, voice: id) }
-        }
         agent.onEvent = { [weak self] e in self?.handle(e) }
         agent.onTool = { name, input in OrbCursor.shared.tool(name, input) }
         agent.onCursor = { p in OrbCursor.shared.driverMoved(to: p) }
@@ -2386,72 +2378,7 @@ final class Ollie: ObservableObject {
                 return
             }
         }
-        ack(words)
         send(text)
-    }
-
-    // MARK: instant acknowledgment
-
-    /// What Ollie said out loud the instant you stopped talking (told to the brain, so it doesn't repeat it).
-    private var ackSaid: String?
-    private var lastAck = ""
-
-    static let taskAcks = ["On it!", "You got it!", "Sure thing!", "Yep, on it!", "Coming right up!", "Easy!", "Got it!", "Okie dokie!"]
-    // Each one checked by ear (Kokoro → Whisper): "Ooh" comes out as "Ew", "Mm-hm" gets spelled out.
-    static let thinkAcks = ["Hmm.", "Let's see.", "Oh, good question.", "Hmm, let's see.", "Okay, so."]
-    static let greetAcks = ["Hey!", "Hey there!", "Heyyy!", "Hi hi!"]
-    static let thanksAcks = ["Anytime!", "Of course!", "You bet!", "Happy to!"]
-    static let cutInAcks = ["Got it.", "Okay!", "Oh, okay."]
-    static let chatAcks = ["Oh!", "Okay!", "Oh, okay.", "Okay, so."]
-    static var allAcks: [String] { taskAcks + thinkAcks + greetAcks + thanksAcks + cutInAcks + chatAcks }
-
-    /// Say a quick, natural acknowledgment the instant a request goes to the brain ("On it!", "Hmm.",
-    /// "Hey!"), so there's no dead air while it thinks. Pre-rendered, so it plays at once.
-    private func ack(_ raw: [String]) {
-        ackSaid = nil
-        guard !muted, !holding, pendingBox == nil else { return }
-        let pool = Self.ackPool(Self.plainWords(raw), cuttingIn: agent.isRunning)
-        guard let line = pool.filter({ $0 != lastAck }).randomElement() ?? pool.first else { return }
-        lastAck = line
-        ackSaid = line
-        io.speak(line, voice: VoiceIO.selected)
-    }
-
-    static func ackPool(_ w: [String], cuttingIn: Bool) -> [String] {
-        if cuttingIn { return cutInAcks }
-        var w = w
-        while w.count > 1, let f = w.first, ["alright", "allright", "aight", "yeah", "yes", "yep", "now", "um", "uh", "ok", "okay",
-                                             "so", "cool", "alrighty", "well", "actually", "ollie"].contains(f) { w.removeFirst() }
-        let s = w.joined(separator: " ")
-        func starts(_ list: [String]) -> Bool { list.contains { s == $0 || s.hasPrefix($0 + " ") } }
-        if starts(["thanks", "thank you", "thank u", "thx", "ty", "appreciate it", "appreciate you", "good job", "nice job",
-                   "great job", "nice work", "good work", "you rock", "love you", "perfect", "awesome"]) { return thanksAcks }
-        if starts(["hi", "hey", "hello", "yo", "sup", "whats up", "wassup", "whats good", "good morning", "good afternoon",
-                   "good evening", "good night", "how are you", "how you doing", "how are you doing", "hows it going",
-                   "how is it going", "hows your day", "how was your day", "hey ollie", "hi ollie"]) { return greetAcks }
-        // "Can you open…", "could you…", "please…": a request, even though it's phrased as a question.
-        if starts(["can you", "could you", "would you", "will you", "can u", "please", "lets", "go", "i want you to",
-                   "i need you to"]) { return taskAcks }
-        let qWords: Set<String> = ["what", "whats", "how", "hows", "why", "who", "whos", "when", "where", "wheres", "which",
-                                   "is", "are", "am", "do", "does", "did", "can", "could", "would", "should", "will", "was",
-                                   "were", "have", "has", "tell", "explain", "describe", "whatre", "whens", "whys"]
-        if let f = w.first, qWords.contains(f) { return thinkAcks }
-        let verbs: Set<String> = ["open", "close", "quit", "play", "pause", "stop", "resume", "skip", "show", "pull", "put",
-                                  "send", "text", "message", "email", "call", "reply", "search", "google", "look", "find",
-                                  "check", "read", "go", "scroll", "click", "type", "write", "make", "create", "add",
-                                  "remove", "delete", "move", "set", "turn", "start", "launch", "run", "install", "download",
-                                  "upload", "save", "copy", "paste", "draw", "full", "fullscreen", "minimize", "maximize",
-                                  "switch", "change", "clean", "organize", "sort", "fix", "update", "remind", "schedule",
-                                  "book", "order", "take", "grab", "get", "bring", "hide", "mute", "unmute", "volume",
-                                  "translate", "summarize", "list", "track", "watch", "listen", "zoom", "refresh", "reload",
-                                  "navigate", "jump", "split", "rename", "share", "post", "like", "follow", "subscribe",
-                                  "lock", "sleep", "restart", "shut", "enable", "disable", "connect", "join", "leave",
-                                  "kill", "build", "deploy", "push", "commit", "test", "try", "do", "finish", "continue",
-                                  "keep", "help", "remember", "forget", "note", "plan", "cancel", "undo", "redo", "back"]
-        if let f = w.first, verbs.contains(f) { return taskAcks }
-        if w.contains(where: { ["open", "pull", "play", "send", "close", "show"].contains($0) }) { return taskAcks }
-        // Short fragments ("Dude.", "The", "I like it") are usually side talk: no acknowledgment.
-        return w.count >= 4 ? chatAcks : []
     }
 
     /// Asks that came in while Ollie worked, to send once the current task finishes.
@@ -2611,7 +2538,7 @@ final class Ollie: ObservableObject {
             agent.stop()
             add(ChatItem(kind: .action, text: "Switched to your new ask", icon: "arrow.uturn.left"))
         }
-        if ackSaid == nil { io.stopSpeaking() }   // don't cut off the "On it!" that just started
+        io.stopSpeaking()
         errorReset?.cancel()
         partial = ""
         lastAction = nil
@@ -2621,12 +2548,19 @@ final class Ollie: ObservableObject {
         if shownText != nil { add(ChatItem(kind: .user, text: shown)) }
         state = .thinking
         resetStream()
-        let note = ackSaid.map { "[You already said \"\($0)\" out loud.]" }
-        if ackSaid == nil { NSSound(named: "Tink")?.play() }
-        olog("ask sent\(ackSaid.map { " (said \"\($0)\")" } ?? "")")
-        ackSaid = nil
-        agent.send(ask, image: image, note: note)
+        // A soft tick says "heard you" the instant the ask goes out (no spoken "On it!", by the user's choice).
+        Self.heardSound?.stop()
+        Self.heardSound?.play()
+        olog("ask sent")
+        agent.send(ask, image: image)
     }
+
+    /// The soft "heard you" tick played when a request goes to the brain.
+    static let heardSound: NSSound? = {
+        let s = NSSound(named: "Tink")
+        s?.volume = 0.5
+        return s
+    }()
 
     func stop() {
         clearBox()
@@ -5707,7 +5641,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func pickVoice(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         UserDefaults.standard.set(id, forKey: "ollie.voice")
-        if id.hasPrefix("kokoro:") { Kokoro.shared.warmUp(); Kokoro.shared.pin(Ollie.allAcks, voice: String(id.dropFirst(7))) }
+        if id.hasPrefix("kokoro:") { Kokoro.shared.warmUp() }
         Ollie.shared.io.speak("Hey, it's Ollie. What can I do?", voice: VoiceIO.selected)
     }
     @objc func getVoices() {
