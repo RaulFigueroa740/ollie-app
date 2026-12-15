@@ -37,7 +37,8 @@ is spoken. Pressing Fn while Ollie talks or works cuts it off.
   `ollie.contextTokens`.
 - **Persona rules** (`AgentBridge.persona`): act immediately, take the shortest path
   (`open -a` / `open url`), batch with `run_steps`, bring whatever was opened to the front,
-  keep browser tabs tidy (reuse open tabs, no duplicate windows), ask before payments
+  open sites in Safari (Chrome only when named, or for Snapchat/Instagram/Gmail), keep browser tabs tidy
+  (reuse open tabs, no duplicate windows), ask before payments
   only (never for anything else), and reply in 6 words max.
 - **Learning (`Memory`, `Learner`):** Ollie's long-term memory is `memory.md` in its working dir
   (`~/Library/Application Support/Ollie`). `AgentBridge.fullPrompt()` appends it to the persona at every launch,
