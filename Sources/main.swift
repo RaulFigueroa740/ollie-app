@@ -1207,9 +1207,7 @@ final class AgentBridge {
     batch several actions into one run_steps call; verify once at the end, not after every step.
     - Pass session "Ollie" on every cua-driver call that accepts it.
     - Never touch the window or menu bar item named Ollie. That's you.
-    - Your cua-driver cursor is how the user sees you work, so keep it on screen. EVERY run_steps starts with this \
-    step, exactly: {"tool":"set_agent_cursor_motion","args":{"session":"Ollie","idle_hide_ms":0}}. \
-    Never hide the cursor or call set_agent_cursor_enabled false. No other set_agent_cursor_* calls.
+    - Your cua-driver cursor is how the user sees you work. It's already on; never hide it. No set_agent_cursor_* calls.
     - Click, type and press keys in apps with cua-driver (click, type_text, press_key, hotkey), so the user sees your cursor; \
     not with osascript System Events keystrokes or clicks, even where WHAT YOU'VE LEARNED says so. \
     Opening apps and URLs with open -a / open stays as is.
@@ -1594,7 +1592,12 @@ final class AgentBridge {
         let workDir = URL(fileURLWithPath: "\(home)/Library/Application Support/Ollie", isDirectory: true)
         try? FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
-        let mcp = #"{"mcpServers":{"cua-driver":{"command":"\#(home)/.local/bin/cua-driver","args":["mcp"]}}}"#
+        // Cua Driver runs behind cua_cursor_proxy.py, which keeps its agent cursor on screen (see that file).
+        let driver = "\(home)/.local/bin/cua-driver"
+        let proxy = (Bundle.main.resourcePath ?? "") + "/cua_cursor_proxy.py"
+        let mcp = FileManager.default.fileExists(atPath: proxy)
+            ? #"{"mcpServers":{"cua-driver":{"command":"/usr/bin/python3","args":["\#(proxy)","\#(driver)","mcp"]}}}"#
+            : #"{"mcpServers":{"cua-driver":{"command":"\#(driver)","args":["mcp"]}}}"#
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     // Stream the reply as it's written, so Ollie can start talking before the turn ends.
                     "--include-partial-messages",
