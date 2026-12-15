@@ -264,6 +264,17 @@ or works cuts it off; talking while it works doesn't (see Check-ins below).
   Mishearings accepted: claw/claws/clog/clogged + mode/moon/mood. Whisper's prompt always includes "Claude, Claude mode" and
   drops "cloud mode" from memory's vocabulary (it taught Whisper the slip).
   `Ollie --claude-probe` (via `open -n -W ~/Applications/Ollie.app --args --claude-probe`) logs what it reads, then quits.
+- **Project mode (`ClaudeMode` with `projectMode`, `ProjectIntent` in `Sources/ClaudeMode.swift`):** "Ollie, let's work on
+  project Vega options bot" (also "work on X", "I want to work on X"; `ClaudeMode.workTrigger`, only filler words may come
+  before "work on") opens Claude's Code tab, finds the project (fuzzy, plus `ClaudeMode.aliases`: Vega / options bot →
+  `options-trading-bot`), always starts a new chat there, and says "Okay, <project>. What are we doing?". Then each thing
+  you say is sorted by `ProjectIntent.classify` (per sentence; any sentence asking for a change wins): a **change** is sent as
+  "Change: …", a **question** as "Question (just answer, don't edit any files): …". The first message also tells Claude it's
+  voice, that the tag is a guess, to ask before guessing on a change, and to lead with one or two short plain sentences.
+  When Claude ends a turn with a question (or AskUserQuestion), Ollie reads it out and listens hands-free; your answer is sent
+  as is (`awaitingAnswer`). Otherwise Ollie says "Done. <first two sentences>" (plus the done ring) for a change, or the
+  answer for a question, and listens again. A leading "Ollie," still goes to the project here. "Let's work on <another
+  project>" switches; "done with the project" / "stop working on…" / "that's all" leaves (a chat still working becomes a job).
 - **Push-to-talk (`FnKeyWatcher` → `AppDelegate.fnDown/fnUp/fnCancel` → `Ollie.pttBegin/pttEnd`):**
   On this Mac, Fn never arrives as a key event (not even to a session event tap), so Fn is read
   straight from the keyboard over IOKit HID (`installHID`: Apple vendor page 0xFF / 0xFF01,

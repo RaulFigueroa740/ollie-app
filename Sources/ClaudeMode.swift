@@ -34,6 +34,12 @@ final class ClaudeMode {
     private var listenAfterSpeech = false
     private let q = DispatchQueue(label: "ollie.claude-mode", qos: .userInitiated)
 
+    // Project mode ("let's work on Vega"): each thing you say is a change or a question for Claude.
+    private(set) var projectMode = false
+    private var lastKind: ProjectIntent = .change
+    private var awaitingAnswer = false   // Claude asked you something: what you say next is the answer, sent as is
+    private var sentInChat = 0           // messages sent to this chat (the first one explains the tags)
+
     private var o: Ollie { Ollie.shared }
 
     private init() {
@@ -46,11 +52,20 @@ final class ClaudeMode {
     func handle(_ text: String) -> Bool {
         let w = ClaudeMatch.words(text)
         if !active {
+            if let name = Self.workTrigger(w) { enter(name, work: true); return true }
             guard let rest = Self.trigger(w) else { return false }
             enter(rest)
             return true
         }
         if Self.isExit(w) { exit(); return true }
+        // "Let's work on fern" while in it: another project (only if it names one; else it's a request).
+        if let name = Self.workTrigger(w), !projects.isEmpty,
+           let p = ClaudeMatch.best(Self.alias(name), projects, floor: 0.72, name: { [$0.name, $0.folder] }) {
+            if p.folder == project?.folder, projectMode { say("We're on \(Self.spoken(p.name)). What's next?"); return true }
+            handOff()
+            enter(name, work: true)
+            return true
+        }
         let bare = Array(w.drop(while: { ["ollie", "olly", "hey", "enter", "go", "to", "into", "start", "back"].contains($0) }))
         if bare.count >= 2, bare.count <= 9, Self.trigger(Array(bare.prefix(2))) != nil {   // "Claude mode" again while in it
             let rest = bare.dropFirst(2).joined(separator: " ")
@@ -69,7 +84,7 @@ final class ClaudeMode {
         }
         // "Ollie, …" in a chat is for Ollie, not Claude (unless it's one of Claude mode's own commands).
         let names: Set<String> = ["ollie", "olly", "ollies", "hey"]
-        if step == .chat, let first = w.first, first != "hey" ? names.contains(first) : (w.count > 1 && names.contains(w[1])) {
+        if step == .chat, !projectMode, let first = w.first, first != "hey" ? names.contains(first) : (w.count > 1 && names.contains(w[1])) {
             let rest = Array(w.drop(while: { names.contains($0) }))
             if rest.isEmpty { return true }      // just "Ollie": nothing to do
             if action(rest) { return true }
@@ -99,8 +114,35 @@ final class ClaudeMode {
         return nil
     }
 
+    /// "Let's work on the Vega options bot", "Ollie, work on project fern", "I want to work on ollie".
+    /// Returns the project name that was said.
+    static func workTrigger(_ w: [String]) -> String? {
+        guard let i = w.firstIndex(where: { $0 == "work" || $0 == "working" }), i + 1 < w.count, w[i + 1] == "on" else { return nil }
+        let lead: Set<String> = ["ollie", "olly", "hey", "okay", "ok", "so", "alright", "now", "let", "lets", "s", "we", "re", "are",
+                                 "going", "gonna", "to", "start", "can", "i", "want", "wanna", "time", "back", "and", "um", "uh", "yo"]
+        guard w[..<i].allSatisfy(lead.contains), !(w[..<i].contains("can") && !w[..<i].contains("we")) else { return nil }
+        let name = w[(i + 2)...].drop(while: { ["the", "project", "my", "our", "a"].contains($0) })
+            .filter { !["project", "please", "now"].contains($0) }
+        return name.isEmpty ? nil : name.joined(separator: " ")
+    }
+
+    /// Names that don't sound like their folder.
+    private static let aliases: [String: String] = ["vega": "options trading bot", "vegas": "options trading bot",
+        "vaga": "options trading bot", "vecka": "options trading bot", "options bot": "options trading bot",
+        "trading bot": "options trading bot"]
+    static func alias(_ heard: String) -> String {
+        let s = " " + ClaudeMatch.words(heard).joined(separator: " ") + " "
+        for (k, v) in aliases where s.contains(" \(k) ") { return v }
+        return heard
+    }
+    /// "options-trading-bot" → "options trading bot", for speaking.
+    static func spoken(_ name: String) -> String { name.replacingOccurrences(of: "[-_]+", with: " ", options: .regularExpression) }
+
     static func isExit(_ w: [String]) -> Bool {
         let s = w.joined(separator: " ")
+        if ["done with the project", "done with this project", "stop working on", "done working", "exit project", "leave project",
+            "leave the project", "close the project", "close project", "end project"].contains(where: s.contains) { return true }
+        if ["we re done", "that s all", "that s all for now", "that s it for now", "all done"].contains(s) { return true }
         if w.contains("mode"), w.contains(where: { ["exit", "leave", "quit", "close", "end", "off", "done", "out"].contains($0) }) { return true }
         if w.count <= 3, w.contains("stop"), w.contains("mode") { return true }
         return ["ollie mode", "normal mode", "back to ollie", "done with claude", "bye claude", "goodbye claude"].contains { s.contains($0) }
@@ -130,16 +172,18 @@ final class ClaudeMode {
 
     // MARK: entering and leaving
 
-    func enter(_ rest: String) {
+    func enter(_ rest: String, work: Bool = false) {
         if o.agent.isRunning { o.agent.stop() }
         subscribe()
+        projectMode = work
+        awaitingAnswer = false
         step = .project
         misses = 0
         project = nil
         chatTitle = ""
         fromJob = false
         question = nil
-        o.note("Claude mode", icon: "sparkles")
+        o.note(work ? "Project mode" : "Claude mode", icon: work ? "hammer" : "sparkles")
         o.state = .working
         loading = true
         pendingWhileLoading = ""
@@ -174,19 +218,26 @@ final class ClaudeMode {
 
     func exit() {
         let still = claudeWorking ? watcher.file : nil
-        let title = chatTitle, pname = project?.name ?? ""
+        let wasProject = projectMode, pname = project?.name ?? ""
+        handOff()
         leave()
-        o.note("Left Claude mode", icon: "arrow.uturn.left")
-        if let still {
-            ClaudeJobs.shared.adopt(file: still, title: title.isEmpty ? ClaudeWatcher.title(of: still) ?? "" : title, project: pname)
-            say("Back to normal. I'll tell you when Claude's done.", listen: false)
-        } else {
-            say("Back to normal.", listen: false)
-        }
+        o.note(wasProject ? "Done with \(pname)" : "Left Claude mode", icon: "arrow.uturn.left")
+        let head = wasProject && !pname.isEmpty ? "Done with \(Self.spoken(pname))." : "Back to normal."
+        say(still != nil ? "\(head) I'll tell you when Claude's done." : head, listen: false)
+    }
+
+    /// Claude is still working on this chat: keep following it as a job (you hear when it's done).
+    private func handOff() {
+        guard claudeWorking, let f = watcher.file else { return }
+        ClaudeJobs.shared.adopt(file: f, title: chatTitle.isEmpty ? ClaudeWatcher.title(of: f) ?? "" : chatTitle, project: project?.name ?? "")
+        claudeWorking = false
+        watcher.forget()
     }
 
     private func leave() {
         step = .off
+        projectMode = false
+        awaitingAnswer = false
         loading = false
         fromJob = false
         watcher.forget()
@@ -217,6 +268,8 @@ final class ClaudeMode {
         if active && !fromJob { return }   // you're already talking to Claude
         subscribe()
         step = .chat
+        projectMode = false
+        awaitingAnswer = false
         fromJob = true
         loading = false
         misses = 0
@@ -266,7 +319,7 @@ final class ClaudeMode {
         let wantsNew = w.contains("new")
         let wantsRecent = w.contains { ["recent", "last", "latest", "resume", "continue", "previous"].contains($0) }
         let name = w.filter { !Self.chatWords.contains($0) }.joined(separator: " ")
-        let candidate = name.isEmpty ? text : name
+        let candidate = Self.alias(name.isEmpty ? text : name)
         guard let p = ClaudeMatch.best(candidate, projects, floor: 0.55, name: { [$0.name, $0.folder] }) else {
             misses += 1
             card(title: "Which project?", subtitle: "Say its name", items: projects.prefix(10).map(\.name))
@@ -276,7 +329,7 @@ final class ClaudeMode {
         misses = 0
         project = p
         o.note("Project: \(p.name)", icon: "folder")
-        if wantsNew { openNew(); return }
+        if wantsNew || projectMode { openNew(); return }   // project mode: always a fresh chat
         if p.sessions.isEmpty, let heading = p.heading {
             // Collapsed in the sidebar: expand it to see its chats (and fold it back if that showed nothing).
             q.async {
@@ -331,6 +384,8 @@ final class ClaudeMode {
         chatTitle = ""
         question = nil
         lastReply = ""
+        sentInChat = 0
+        awaitingAnswer = false
         watcher.forget()
         ScreenShow.shared.clear()
         q.async {
@@ -343,7 +398,7 @@ final class ClaudeMode {
                 guard self.step == .chat else { return }
                 guard ok else { self.say("Couldn't start a new chat.", listen: false); return }
                 self.o.note("New chat in \(p.name)", icon: "plus.bubble")
-                self.say("What should I send?")
+                self.say(self.projectMode ? "Okay, \(Self.spoken(p.name)). What are we doing?" : "What should I send?")
             }
         }
     }
@@ -430,6 +485,7 @@ final class ClaudeMode {
     private func chat(_ text: String) {
         let w = ClaudeMatch.words(text)
         if action(w) { return }
+        if projectMode && !(question.map { !$0.options.isEmpty } ?? false) { work(text); return }
         if let qn = question, !qn.options.isEmpty {
             var pick: String?
             if w.count <= 4, let n = w.compactMap({ ClaudeMatch.ordinals[$0] }).first, n <= qn.options.count { pick = qn.options[n - 1] }
@@ -559,6 +615,35 @@ final class ClaudeMode {
         return false
     }
 
+    // MARK: project mode: a change or a question
+
+    private static let workIntro = """
+        (I'm talking to you by voice through my assistant Ollie, so this is speech-to-text and a word may be off. \
+        Ollie tags each message as a change or a question; if a tag is clearly wrong, go by what I mean. \
+        For a change: make it, and if something is unclear or there's a real choice to make, ask me first instead of guessing. \
+        For a question: just answer, don't edit any files. Ollie reads the start of your reply out loud, so begin every reply \
+        with one or two short plain sentences: what you changed, the answer, or your question for me.)
+        """
+
+    private func work(_ raw: String) {
+        // "Ollie, make it blue" in project mode is still for the project.
+        let text = raw.replacingOccurrences(of: "^\\s*(hey[,\\s]+)?(ollie|olly)[,.!:\\s]+", with: "",
+                                            options: [.regularExpression, .caseInsensitive]).trimmed
+        guard !text.isEmpty else { return }
+        if awaitingAnswer || question != nil {   // answering Claude: send it as is
+            awaitingAnswer = false
+            o.note("Answer → Claude", icon: "arrowshape.turn.up.right")
+            send(text)
+            return
+        }
+        let kind = ProjectIntent.classify(text)
+        lastKind = kind
+        let head = kind == .change ? "Change: \(text)" : "Question (just answer, don't edit any files): \(text)"
+        o.note(kind == .change ? "Change → Claude" : "Question → Claude", icon: kind == .change ? "hammer" : "questionmark.bubble")
+        say(kind == .change ? "On it, telling Claude." : "Asking Claude.", listen: false)
+        send(sentInChat == 0 ? head + "\n\n" + Self.workIntro : head, shown: text)
+    }
+
     /// Re-read the sidebar (new chats appear in it), then go where `text` says.
     private func navigate(_ text: String) {
         step = .project
@@ -572,10 +657,10 @@ final class ClaudeMode {
         }
     }
 
-    private func send(_ text: String) {
+    private func send(_ text: String, shown: String? = nil) {
         question = nil
         ScreenShow.shared.clear()
-        o.userSaid(text)
+        o.userSaid(shown ?? text)
         o.state = .thinking
         if chatTitle.isEmpty, let f = watcher.file { chatTitle = ClaudeWatcher.title(of: f) ?? "" }
         let title = chatTitle
@@ -598,6 +683,7 @@ final class ClaudeMode {
                 return
             }
             self.o.note("Sent to Claude", icon: "paperplane")
+            self.sentInChat += 1
             self.claudeWorking = true
             self.o.state = .working
             if self.watcher.file == nil { self.watcher.follow(prompt: text) }
@@ -628,6 +714,17 @@ final class ClaudeMode {
             let plain = ClaudeDigest.plain(text)
             let line = ClaudeDigest.spoken(text)
             o.note("Claude: \(plain.prefix(220))\(plain.count > 220 ? "…" : "")", icon: "text.bubble")
+            if projectMode {
+                if let qn = ClaudeDigest.question(text) {
+                    awaitingAnswer = true
+                    say("Claude asks: \(qn)", chat: "Claude asks: \(qn)")
+                } else {
+                    let lead = ClaudeDigest.cap(ClaudeDigest.sentences(plain).prefix(2).joined(separator: " "), words: 35)
+                    if lastKind == .change { DoneRing.shared.pop() }
+                    say(lastKind == .change ? (lead.isEmpty ? "Done." : "Done. \(lead)") : (lead.isEmpty ? "Claude's done." : lead))
+                }
+                return
+            }
             if fromJob && ClaudeDigest.question(text) == nil {
                 DoneRing.shared.pop()
                 say(line.isEmpty ? "Claude's done." : "Claude's done. \(line)", listen: false)
@@ -638,6 +735,7 @@ final class ClaudeMode {
         case .asking(let qn, let options):
             claudeWorking = false
             permissionWaiting = false
+            awaitingAnswer = projectMode
             o.state = .idle
             ask(qn, options)
         case .waitingOnTool:
@@ -746,5 +844,52 @@ final class ClaudeMode {
         lines.append("  prompt box: \(ClaudeApp.promptText().map { "\"\($0.prefix(40))\"" } ?? "none")")
         lines.append("  permission pending: \(ClaudeApp.permissionPending())")
         lines.forEach(olog)
+    }
+}
+
+// MARK: - Change or question? (project mode)
+
+/// Sorts what you said in project mode: something to change in the project, or a question to just answer.
+/// Whisper punctuates, so each sentence is looked at: any sentence asking for a change makes it a change
+/// ("What's wrong with the login? Fix it."). Claude is told the tag is a guess.
+enum ProjectIntent {
+    case change, question
+
+    private static let lead: Set<String> = ["ollie", "olly", "hey", "ok", "okay", "so", "um", "uh", "and", "also", "alright",
+                                            "yo", "now", "claude", "please", "oh", "well", "actually", "then", "next"]
+    private static let questionStarts: Set<String> = ["what", "whats", "why", "how", "hows", "where", "when", "which", "who",
+        "whose", "is", "isn", "are", "aren", "does", "doesn", "did", "didn", "was", "were", "has", "have", "had", "should",
+        "am", "explain", "tell", "describe", "summarize", "remind", "walk"]
+    private static let askVerbs: Set<String> = ["tell", "explain", "show", "describe", "summarize", "remind", "walk", "give", "list",
+                                              "check", "see", "look", "find"]
+
+    static func classify(_ text: String) -> ProjectIntent {
+        var parts: [String] = []
+        text.enumerateSubstrings(in: text.startIndex..., options: .bySentences) { sub, _, _, _ in
+            if let sub = sub?.trimmed, !sub.isEmpty { parts.append(sub) }
+        }
+        if parts.isEmpty { parts = [text] }
+        return parts.contains { one($0) == .change } ? .change : .question
+    }
+
+    private static func one(_ sentence: String) -> ProjectIntent {
+        let w = Array(ClaudeMatch.words(sentence).drop(while: lead.contains))
+        guard let first = w.first else { return .question }   // nothing but filler: doesn't make it a change
+        let s = " " + w.joined(separator: " ") + " "
+        // A change asked politely: "can you make it faster?", "could we add dark mode".
+        if ["can", "could", "would", "will"].contains(first), w.count > 2, ["you", "we", "u"].contains(w[1]) {
+            let verb = w.dropFirst(2).first { !["please", "just", "quickly", "maybe", "also", "go", "ahead", "and", "like"].contains($0) } ?? ""
+            return askVerbs.contains(verb) ? .question : .change
+        }
+        if [" want to know ", " wondering ", " curious ", " i wonder ", " do you know ", " any idea "].contains(where: s.contains) { return .question }
+        if [" i want ", " i need ", " i d like ", " we need ", " we should ", " let s ", " lets ", " go ahead ", " make sure "].contains(where: s.contains) {
+            return .change
+        }
+        if [" how about ", " what if we ", " why don t we ", " why not "].contains(where: { s.hasPrefix($0) }) { return .change }
+        if first == "do" { return w.count > 1 && ["you", "we", "i", "they", "these", "those"].contains(w[1]) ? .question : .change }
+        if first == "show" && w.count > 1 && ["me", "us"].contains(w[1]) { return .question }
+        if questionStarts.contains(first) { return .question }
+        if sentence.trimmed.hasSuffix("?") { return .question }
+        return .change
     }
 }
