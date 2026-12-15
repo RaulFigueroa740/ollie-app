@@ -22,6 +22,7 @@ iconutil -c icns build/Ollie.iconset -o "$APP/Contents/Resources/Ollie.icns"
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/kokoro_server.py Resources/claude_chat.py "$APP/Contents/Resources/"
+cp -R Resources/avatar "$APP/Contents/Resources/avatar"   # daily welcome page + 3D head (head data lives in App Support)
 
 echo "==> signing (ad-hoc)"
 # Identifier-based requirement: rebuilds keep the same identity, so macOS keeps the Accessibility/Mic grants.

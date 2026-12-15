@@ -2015,7 +2015,7 @@ final class Ollie: ObservableObject {
 
     /// Fn down (or orb tap): Ollie stops talking right away and starts listening.
     func pttBegin() {
-        guard !holding else { ClaudeMode.shared.fnTookOver(); return }
+        guard !holding else { ClaudeMode.shared.fnTookOver(); Welcome.shared.fnTookOver(); return }
         holding = true
         interruptedOnDown = io.speaking || agent.isRunning
         if io.speaking { io.stopSpeaking() }
@@ -2071,6 +2071,7 @@ final class Ollie: ObservableObject {
             if pendingBox != nil, boxVoice { send("") }
             return
         }
+        if Welcome.shared.handle(text, words: words) { return }   // the morning welcome: "ready" closes it
         if Self.becomeOffPhrases.contains(norm) { setBecome(false); return }
         if Self.becomeOnPhrases.contains(norm) || (words.count == 2 && words[0] == "become" && !BecomeOllie.shared.isOn) {
             setBecome(true); return
@@ -4417,7 +4418,14 @@ final class ScreenServer {
     private func respond(_ c: NWConnection, _ method: String, _ path: String, _ body: Data) {
         var status = "200 OK", text = "ok"
         let route = path.split(separator: "?").first.map(String.init) ?? path
+        if route.hasPrefix("/avatar/") { serveAvatar(c, String(route.dropFirst(8))); return }
         switch route {
+        case "/welcome":
+            // Shows the daily welcome now (3D head, today's to-do list, "Let me know when you're ready").
+            // ?close=1 closes it (for testing).
+            if Self.query(path)["close"] != nil { DispatchQueue.main.async { Welcome.shared.close() }; text = "welcome closed"; break }
+            DispatchQueue.main.async { Welcome.shared.show() }
+            text = Welcome.hasAvatar ? "welcome shown" : "no 3D head yet (make one with Resources/avatar/make_head.py)"
         case "/show":
             do {
                 guard let obj = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
@@ -4518,11 +4526,34 @@ final class ScreenServer {
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /draw, /track, /clear, GET /look, /eyes, /become, or /claude/send, /claude/status"
+            text = "use POST /show, /draw, /track, /clear, GET /look, /eyes, /become, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
         c.send(content: Data(resp.utf8), completion: .contentProcessed { _ in c.cancel() })
+    }
+
+    /// GET /avatar/<file>: the welcome page and 3D head code from the app bundle, the user's head data
+    /// (face.png, mesh.json) from `Welcome.dataDir`.
+    private func serveAvatar(_ c: NWConnection, _ name: String) {
+        let n = name.removingPercentEncoding ?? name
+        var body = Data("not found\n".utf8), status = "404 Not Found", type = "text/plain"
+        if !n.isEmpty, !n.contains("..") {
+            let places = [Bundle.main.resourceURL?.appendingPathComponent("avatar/" + n), Welcome.dataDir.appendingPathComponent(n)]
+            if let u = places.compactMap({ $0 }).first(where: { FileManager.default.fileExists(atPath: $0.path) }),
+               let d = try? Data(contentsOf: u) {
+                body = d; status = "200 OK"
+                switch u.pathExtension.lowercased() {
+                case "html": type = "text/html; charset=utf-8"
+                case "js": type = "text/javascript; charset=utf-8"
+                case "json": type = "application/json"
+                case "png": type = "image/png"
+                default: type = "application/octet-stream"
+                }
+            }
+        }
+        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        c.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in c.cancel() })
     }
 }
 
@@ -4658,6 +4689,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         Whisper.shared.warmUp()
         Kokoro.shared.warmUp()
         showAnimated()
+        Welcome.shared.watch()   // once a day: the 3D head + today's to-do list, until you say "ready"
     }
 
     private var shownBeforeFn = false
@@ -4840,6 +4872,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item("Open Ollie's Memory", #selector(openMemory))
         item("Eyes: Hand Gestures  (triple-tap \(k))", #selector(toggleEyes), on: Eyes.shared.isOn)
         item("Become Ollie  (double-tap \(k))", #selector(toggleBecome), on: BecomeOllie.shared.isOn)
+        item("Show Welcome Screen", Welcome.hasAvatar ? #selector(showWelcome) : nil)
         let w = Whisper.shared
         item(w.installed ? "Whisper Transcription" + (w.enabled && !w.ready ? " (loading…)" : "") : "Whisper Transcription (not installed)",
              w.installed ? #selector(toggleWhisper) : nil, on: w.enabled && w.installed)
@@ -4929,6 +4962,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
     @objc func toggleEyes() { Ollie.shared.toggleEyes() }
     @objc func toggleBecome() { Ollie.shared.toggleBecome() }
+    @objc func showWelcome() { Welcome.shared.show() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
     @objc func toggleMute() { Ollie.shared.muted.toggle() }
     @objc func pickTheme(_ sender: NSMenuItem) { withAnimation { ThemeStore.shared.theme = Theme.all[sender.tag] } }
