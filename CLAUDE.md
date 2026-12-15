@@ -260,7 +260,13 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   "project ollie new chat", "go to fern", "new chat", "switch project", "open the <title> chat" move around (sidebar
   re-read first); "repeat"; "stop claude" (Esc). "Exit Claude mode" / "Ollie mode" leaves; plain "stop" only hushes Ollie.
   Starting with "Ollie," ("Ollie, open YouTube") goes to Ollie's own agent instead of Claude, unless the rest is one of
-  the commands above ("Ollie, new chat"). This applies once a chat is open, not while picking the project. Sidebar and composer are
+  the commands above ("Ollie, new chat"). This applies once a chat is open, not while picking the project.
+  Without "Ollie," too, `Addressee.of` (in `Sources/Addressee.swift`) decides who it's for, in Claude mode and project mode:
+  clear "do it for me" requests go to Ollie (open/quit/pull up an installed app or a known site, play/pause/skip/volume,
+  text/call/email someone, "my messages/calendar/to do", weather, time, timers, "remind me to", "google …", screenshot,
+  stocks, themes, eyes); anything with a code word (file, bug, button, build, commit…) or that says "Claude" ("tell Claude
+  to…") stays with Claude, and so does anything unsure. Every sentence must be for Ollie. Skipped while Claude's
+  multiple-choice question waits. The log says `is for me → Ollie` when it routes one. Sidebar and composer are
   driven over Accessibility (`AXManualAccessibility` on, sidebar = "New session in <folder>" buttons + session links,
   composer = the last `AXTextArea` in "Primary pane"); the prompt is pasted (⌘A ⌘V, replacing any draft, which is shown
   as a chip) and sent with the Send button. Claude's progress comes from its transcript in `~/.claude/projects/*/*.jsonl`:
@@ -345,6 +351,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
 - `Sources/ClaudeJobs.swift`: jobs handed to the Claude app (`/claude/*` endpoints, background follow-up, spoken status).
 - `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.
+- `Sources/Addressee.swift`: in Claude mode, is what you said for Claude or for Ollie ("open Spotify", "text mom")?
 - `Resources/Info.plist`: bundle id `local.ollie.agent`, LSUIElement, mic + speech usage strings.
 - `Resources/make_icon.swift`: draws the orb icon.
 - `Resources/kokoro_server.py`, `Resources/install_kokoro.sh`: the Kokoro voice server and its installer.

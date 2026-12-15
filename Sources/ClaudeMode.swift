@@ -91,6 +91,13 @@ final class ClaudeMode {
             olog("claude mode: \"\(text.prefix(60))\" → Ollie")
             return false
         }
+        // Something to do for you, not for Claude ("open Spotify", "text mom…", "what's the weather"): Ollie does it.
+        // Not while Claude's multiple-choice question waits (that answer is a pick), and Claude mode's own commands win.
+        if step == .chat, !(question.map { !$0.options.isEmpty } ?? false), Addressee.of(text) == .ollie {
+            if action(w) { return true }
+            olog("claude mode: \"\(text.prefix(60))\" is for me → Ollie")
+            return false
+        }
         switch step {
         case .off: return false
         case .project:
