@@ -822,7 +822,7 @@ final class LocalBridge {
         toolRunning = false
         stream?.cancel()
         stream = nil
-        if let s = shell, s.isRunning { s.terminate() }
+        if let s = shell, s.isRunning { killTree(s.processIdentifier) }   // and whatever the command started
         shell = nil
         // Every tool call needs an answer, or the next request confuses the model.
         if let last = messages.last, last["role"] as? String == "assistant", let calls = last["tool_calls"] as? [[String: Any]] {

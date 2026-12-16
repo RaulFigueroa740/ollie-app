@@ -733,6 +733,34 @@ enum VoiceChoice {
 /// Tiny debug log: ~/Library/Logs/Ollie.log
 /// Run `f` on the main thread and return its result. Already on the main thread, it just runs:
 /// DispatchQueue.main.sync from there is a deadlock that libdispatch kills the app for (it crashed /point once).
+/// Every process started under `pid` (children, their children…), deepest first. Read before `pid` is killed:
+/// once it's gone they're reparented to launchd and can't be found this way.
+func descendantPids(of pid: pid_t) -> [pid_t] {
+    var out: [pid_t] = []
+    var queue = [pid]
+    while let p = queue.popLast() {
+        var buf = [pid_t](repeating: 0, count: 512)
+        let n = proc_listchildpids(p, &buf, Int32(buf.count * MemoryLayout<pid_t>.size))
+        guard n > 0 else { continue }
+        let kids = buf.prefix(Int(n)).filter { $0 > 0 }
+        out.append(contentsOf: kids)
+        queue.append(contentsOf: kids)
+    }
+    return out.reversed()
+}
+
+/// Stop now means now: kill `pid` and whatever it was running (a Bash command mid-way, osascript, a sleep loop).
+/// Processes the agent left running on purpose (`nohup … &` reminders) were already handed to launchd and aren't touched.
+func killTree(_ pid: pid_t) {
+    let kids = descendantPids(of: pid)
+    for k in kids { Darwin.kill(k, SIGTERM) }
+    Darwin.kill(pid, SIGTERM)
+    guard !kids.isEmpty else { return }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {   // anything that ignored SIGTERM
+        for k in kids where Darwin.kill(k, 0) == 0 { Darwin.kill(k, SIGKILL) }
+    }
+}
+
 func onMain<T>(_ f: () throws -> T) rethrows -> T {
     if Thread.isMainThread { return try f() }
     return try DispatchQueue.main.sync(execute: f)
@@ -1175,7 +1203,11 @@ final class AgentBridge {
     private var killed = Set<ObjectIdentifier>()
     private var pendingSession: String?
     private var sessionId: String? = UserDefaults.standard.string(forKey: "ollie.session")
-    private var lastActivity = Date()
+    /// Kept across app launches, so a launch after a long break starts fresh instead of resuming a stale conversation.
+    private var lastActivity = Date(timeIntervalSince1970: UserDefaults.standard.double(forKey: "ollie.lastActivity")) {
+        didSet { UserDefaults.standard.set(lastActivity.timeIntervalSince1970, forKey: "ollie.lastActivity") }
+    }
+    private var freshTimer: DispatchWorkItem?
     private let errLock = NSLock()
     private var stderrText = ""
     /// The task in flight, for the task log the Learner reads.
@@ -1466,6 +1498,10 @@ final class AgentBridge {
 
     OPENING THINGS
     - Whatever the user asks you to open or show must end up in front, visible on screen.     open -a / open "url" already brings it forward; for an app or window that's already open, use bring_to_front.
+    - Opening is one step, then reply. After open / open -a, don't sleep, don't check the front app or the URL, don't take a \
+    screenshot: open already did it. Only wait (curl localhost:8180/wait, not sleep) when your NEXT step needs the page loaded.
+    - A note "[Done instantly by Ollie's quick path …]" lists what Ollie did by itself without you (opened an app or site, \
+    quit an app, paused, changed the volume). It already happened: don't redo it; use it for "it", "that", "close it".
     - Safari is the user's main browser. Open every site, search and link in Safari (open -a Safari "url"), reusing an open Safari tab for it if there is one. \
     Use Chrome only when the user names Chrome, or for Snapchat, Instagram and Gmail (he's signed in to those in Chrome). This beats any older "default is Chrome" note in WHAT YOU'VE LEARNED.
     - "Pull up my school stuff" (also "school portal", "school portal", "my school") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://yourschool.myschoolapp.com/app/student"
@@ -1886,7 +1922,31 @@ final class AgentBridge {
 
     /// Spin up the Claude process ahead of time so the first request starts instantly.
     func warmUp() {
+        if sessionId != nil, needsFresh {
+            olog("fresh conversation at launch: \(contextTokens > freshAboveTokens ? "context \(contextTokens) tokens" : "idle")")
+            forgetSession()
+        }
         if proc?.isRunning != true { launch() }
+        freshenWhenIdle()
+    }
+
+    private var needsFresh: Bool {
+        sessionId != nil && (Date().timeIntervalSince(lastActivity) > freshAfter || contextTokens > freshAboveTokens)
+    }
+
+    /// Start the next fresh conversation now, while idle, so the next ask doesn't wait for a cold brain and a long
+    /// uncached prompt (that cost seconds, once 14 s+, when it happened right as the user spoke).
+    private func freshenWhenIdle(after delay: TimeInterval? = nil) {
+        freshTimer?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, !self.busy, self.steers.isEmpty, self.needsFresh else { return }
+            olog("fresh conversation, ready ahead: \(self.contextTokens > self.freshAboveTokens ? "context \(self.contextTokens) tokens" : "idle")")
+            self.forgetSession()
+            self.relaunchWhenIdle = false
+            self.relaunch()
+        }
+        freshTimer = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + (delay ?? freshAfter + 1), execute: w)
     }
 
     /// New conversation (forget context).
@@ -1981,7 +2041,7 @@ final class AgentBridge {
         guard let p = proc else { return }
         killed.insert(ObjectIdentifier(p))
         try? input?.close()
-        p.terminate()
+        if p.isRunning { killTree(p.processIdentifier) } else { p.terminate() }
         proc = nil
         input = nil
         steers = []      // they were in the dead process's input
@@ -2160,7 +2220,9 @@ final class AgentBridge {
         }
         onEvent?(.done(reply, isErr))
         // Words said just as the reply ended run as the next turn: a relaunch now would lose them.
-        if relaunchWhenIdle, steers.isEmpty { relaunchWhenIdle = false; relaunch() }
+        if relaunchWhenIdle, steers.isEmpty, !needsFresh { relaunchWhenIdle = false; relaunch() }
+        // Too long a conversation: start the fresh one now (a moment after the reply), not when the next ask comes.
+        freshenWhenIdle(after: needsFresh ? 1.5 : nil)
     }
 
     private func noteUsage(_ msg: [String: Any]) {
@@ -2736,8 +2798,45 @@ final class Ollie: ObservableObject {
     /// Did this press continue the previous hold (pressed again before it was sent)? Then it's not a tap.
     private(set) var continuedOnDown = false
 
-    private static let stopPhrases: Set<String> = ["stop", "stop it", "cancel", "cancel that", "never mind", "nevermind",
-                                                   "shut up", "quiet", "be quiet", "hold on", "wait", "enough", "that's all", "thats all"]
+    /// "Stop" in all the ways people say it. Matched against the whole utterance (after the lead-ins and tails below),
+    /// so "stop the music" or "never mind, open Safari" are still asks, not stops.
+    private static let stopPhrases: Set<String> = [
+        "stop", "stop it", "stop that", "stop this", "stop now", "stop everything", "stop all", "stop all that",
+        "stop doing that", "stop doing it", "stop doing this", "stop doing anything", "stop working", "stop the task",
+        "stop what youre doing", "stop what you are doing", "stop whatever youre doing", "stop right there",
+        "stop that task", "stop the whole thing", "stop that right now", "stop moving", "stop typing", "stop clicking",
+        "cancel", "cancel it", "cancel that", "cancel this", "cancel the task", "cancel everything", "cancel all",
+        "abort", "abort it", "abort that", "abort mission", "halt", "freeze", "quit it", "quit that",
+        "end it", "end that", "kill it", "kill that", "leave it", "leave it there", "drop it", "scratch that",
+        "never mind", "nevermind", "nvm", "forget it", "forget that", "forget about it",
+        "shut up", "quiet", "be quiet", "hush", "shush", "shh", "hold on", "hold up", "wait", "wait a second",
+        "wait a minute", "wait a sec", "enough", "thats enough", "thats all", "dont", "dont do that", "dont do it",
+        "no no", "no no no", "no no no no", "no dont", "no stop", "stahp"]
+    private static let stopLead: Set<String> = ["ollie", "olly", "oli", "hey", "yo", "okay", "ok", "no", "wait", "um", "uh",
+                                                "oh", "please", "just", "actually", "alright", "dude", "bro", "man", "so",
+                                                "whoa", "woah", "and", "but", "now"]
+    private static let stopTail: Set<String> = ["please", "now", "ollie", "olly", "already", "dude", "bro", "man",
+                                                "immediately", "asap", "thanks", "thank", "you", "right", "pls", "plz"]
+
+    /// Did they just tell Ollie to stop? ("stop", "Ollie stop", "okay stop it now", "no no no", "stop stop stop",
+    /// "cancel that please", "stop what you're doing").
+    static func isStop(_ raw: [String]) -> Bool {
+        var w = raw.map { $0.replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "’", with: "") }
+        guard !w.isEmpty, w.count <= 10 else { return false }
+        if stopPhrases.contains(w.joined(separator: " ")) { return true }
+        // "stop stop", "stop stop stop", "cancel cancel": the same stop word over and over
+        if Set(w).count == 1, ["stop", "cancel", "wait", "abort", "halt", "no", "quiet", "enough"].contains(w[0]) { return true }
+        while w.count > 1, stopTail.contains(w.last!) { w.removeLast() }
+        while w.count > 1, stopLead.contains(w.first!) {
+            w.removeFirst()
+            if stopPhrases.contains(w.joined(separator: " ")) { return true }
+        }
+        let s = w.joined(separator: " ")
+        if stopPhrases.contains(s) { return true }
+        // "stop, stop it", "stop. cancel": every word a stop word
+        let stopWords: Set<String> = ["stop", "it", "that", "cancel", "wait", "no", "abort", "now", "please", "enough", "halt"]
+        return w.contains("stop") && w.allSatisfy { stopWords.contains($0) }
+    }
     private static let filler: Set<String> = ["um", "uh", "hmm", "hm", "ah", "oh", "mm", "huh", "er", "erm"]
     /// Bare acknowledgements: only worth sending when Ollie just asked something.
     private static let acks: Set<String> = ["okay", "ok", "k", "yeah", "yep", "alright", "all right", "cool", "got it",
@@ -2861,10 +2960,19 @@ final class Ollie: ObservableObject {
             return
         }
         let interrupted = interruptedOnDown
+        // "Stop" while it works: stop the moment Fn is let go, from Apple's live words, not ~0.3–1.3 s later when
+        // Whisper's text is back. Whisper's text still goes on as usual if it turns out to say more ("stop, open Safari").
+        var stoppedEarly = false
+        if interrupted, !ClaudeMode.shared.active, pendingBox == nil, Self.isStop(Self.spokenWords(partial)) {
+            olog("stop heard live: \(partial)")
+            stop()
+            stoppedEarly = true
+        }
         io.endCapture { [weak self] text in
             guard let self else { return }
             self.hearing = false
             self.partial = ""
+            if stoppedEarly, text.trimmed.isEmpty || Self.isStop(Self.spokenWords(text)) { return }
             if text.trimmed.isEmpty {
                 if self.pendingBox != nil, self.boxVoice { self.send(""); return }
                 if interrupted && self.agent.isRunning { self.stop() }
@@ -2898,9 +3006,11 @@ final class Ollie: ObservableObject {
         if let on = SideChat.match(words) { SideChat.shared.set(on); return }   // "sidechat": the little chat window
         if let on = Reporter.match(words) { Reporter.shared.set(on); return }   // "reporter mode": camera, captions, graphics
         if Reporter.shared.handle(norm) { return }                              // "labels off", "clear graphics" while reporting
+        // A stop beats everything else (but Claude mode has its own stop words: there "stop" hushes or leaves).
+        if !ClaudeMode.shared.active, Self.isStop(words) { olog("stop said: \(text)"); stop(); return }
         if pendingBox != nil {
             // What you said is about the box you just drew.
-            if Self.stopPhrases.contains(norm) { clearBox(); BecomeOllie.shared.cancelThinking(); stop(); return }
+            if Self.isStop(words) { clearBox(); BecomeOllie.shared.cancelThinking(); stop(); return }
             send(text)
             return
         }
@@ -2924,7 +3034,7 @@ final class Ollie: ObservableObject {
             return
         }
         #endif
-        if Self.stopPhrases.contains(norm) || (words.count <= 3 && words.first == "stop") {
+        if Self.isStop(words) || (words.count <= 3 && words.first == "stop") {
             stop()
             return
         }
@@ -2940,7 +3050,48 @@ final class Ollie: ObservableObject {
         // "How's it going?" / "are you done?" / "hello?" while working: answer, keep working.
         // Anything else said mid-task (a fix, "also …", "when you're done …", a new ask) goes into the running task: send → steer.
         if agent.isRunning, pendingBox == nil, Self.isCheckIn(words) { checkIn(words); return }
+        // "Pull up X", "open Messages", "quit Chrome", "pause", "what time is it": done here at once, no model turn.
+        if !agent.isRunning, !agent.steerPending, let q = Quick.match(text) { quick(text, q); return }
         send(text)
+    }
+
+    /// Instant actions done since the brain last heard from us: told to it with the next ask, so "close it" works.
+    private var quickDone: [String] = []
+
+    private func quick(_ text: String, _ a: Quick.Action) {
+        let t0 = Date()
+        io.stopSpeaking()
+        errorReset?.cancel()
+        partial = ""
+        userSaid(text)
+        olog("quick: \(a.log) ← \(text)")
+        a.run { [weak self] alt in
+            guard let self else { return }
+            let secs = Date().timeIntervalSince(t0)
+            let reply = alt ?? a.reply
+            olog("quick: done in \(Int(secs * 1000)) ms")
+            if a.silent, alt == nil {
+                self.add(ChatItem(kind: .ollie, text: reply))
+                self.lastAnswer = reply
+                if self.state == .thinking { self.state = .idle }
+            } else {
+                self.announce(reply)
+            }
+            let f = DateFormatter()
+            f.dateFormat = "h:mm a"
+            self.quickDone.append("\(alt == nil ? a.log : "tried: " + a.log + " (" + reply + ")") at \(f.string(from: Date())), when I said \"\(text)\"")
+            if self.quickDone.count > 8 { self.quickDone.removeFirst() }
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime]
+            Memory.record(["t": iso.string(from: t0), "ask": text, "tools": ["quick: " + a.log], "errors": [String](),
+                           "reply": reply, "secs": (secs * 10).rounded() / 10, "quick": true])
+        }
+    }
+
+    /// Lowercased words of an utterance, as `command` splits them.
+    static func spokenWords(_ text: String) -> [String] {
+        text.lowercased().components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'’")).inverted)
+            .filter { !$0.isEmpty }
     }
 
     private static func plainWords(_ w: [String]) -> [String] {
@@ -3105,6 +3256,12 @@ final class Ollie: ObservableObject {
         if Prefs.shared.heardTick {
             Self.heardSound?.stop()
             Self.heardSound?.play()
+        }
+        if !quickDone.isEmpty {
+            let q = "[Done instantly by Ollie's quick path since your last turn (you didn't run these): "
+                + quickDone.joined(separator: "; ") + ".]"
+            note = note.map { $0 + "\n" + q } ?? q
+            quickDone = []
         }
         olog("ask sent")
         agent.send(ask, image: image, note: note)
@@ -6586,6 +6743,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
 if CommandLine.arguments.contains("--claude-probe") { ClaudeMode.probe(); exit(0) }
 // `Ollie --route-test [--model]`: check how Claude mode sorts what you say between Claude and Ollie, then quit.
+if CommandLine.arguments.contains("--quick-test") { exit(Quick.selfTest() ? 0 : 1) }
 if CommandLine.arguments.contains("--route-test") { exit(Addressee.selfTest(model: CommandLine.arguments.contains("--model")) ? 0 : 1) }
 // `Ollie --persona-others`: print the persona and first memory a non-owner Mac gets (checks nothing personal leaks), then quit.
 if CommandLine.arguments.contains("--persona-others") {
@@ -6641,6 +6799,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--eyes-video"), i + 1 < Command
 }
 if let i = CommandLine.arguments.firstIndex(of: "--eyes-coach-sheet"), i + 1 < CommandLine.arguments.count {
     MainActor.assumeIsolated { EyesCoach.sheet(to: CommandLine.arguments[i + 1]) }
+    exit(0)
+}
+if let i = CommandLine.arguments.firstIndex(of: "--claude-card-sheet"), i + 1 < CommandLine.arguments.count {
+    MainActor.assumeIsolated { ClaudeCardSheet.render(to: CommandLine.arguments[i + 1]) }
     exit(0)
 }
 if let i = CommandLine.arguments.firstIndex(of: "--customize-sheet"), i + 1 < CommandLine.arguments.count {

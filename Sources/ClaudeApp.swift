@@ -37,11 +37,13 @@ enum ClaudeApp {
     }
 
     /// Open Claude (or bring it forward). Calls back on main once its sidebar can be read.
-    static func open(_ done: @escaping (Bool) -> Void) {
+    /// `activate: false` leaves it where it is (it's driven over Accessibility, which works in the background):
+    /// Claude usually sits full screen on its own desktop, so bringing it forward swipes the user over there.
+    static func open(activate: Bool = true, _ done: @escaping (Bool) -> Void) {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { done(false); return }
         let cfg = NSWorkspace.OpenConfiguration()
-        cfg.activates = true
-        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in
+        cfg.activates = activate
+        func ready() {
             let start = Date()
             func check() {
                 DispatchQueue.global(qos: .userInitiated).async {
@@ -55,6 +57,8 @@ enum ClaudeApp {
             }
             check()
         }
+        if !activate, running != nil { DispatchQueue.main.async { ready() }; return }
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in ready() }
     }
 
     static func activate() {
@@ -80,11 +84,14 @@ enum ClaudeApp {
         return AXUIElementCopyAttributeValue(el, name as CFString, &v) == .success ? v : nil
     }
 
-    /// Claude's main window: the focused one, else the main one, else the first on screen.
+    /// Claude's main window: the main one, else the focused one, else the first standard one.
+    /// (Claude also has a thin, untitled strip window when full screen; that one is never it.)
     private static func window(_ app: AXUIElement) -> AXUIElement? {
-        if let w = attr(app, kAXFocusedWindowAttribute) { return (w as! AXUIElement) }
         if let w = attr(app, kAXMainWindowAttribute) { return (w as! AXUIElement) }
-        if let ws = attr(app, kAXWindowsAttribute) as? [AXUIElement] { return ws.first }
+        if let w = attr(app, kAXFocusedWindowAttribute) { return (w as! AXUIElement) }
+        if let ws = attr(app, kAXWindowsAttribute) as? [AXUIElement] {
+            return ws.first { (attr($0, kAXSubroleAttribute) as? String) == "AXStandardWindow" } ?? ws.first
+        }
         return nil
     }
 
@@ -235,9 +242,19 @@ enum ClaudeApp {
 
     /// Put `text` in the prompt box and send it. Replaces whatever draft was there; returns that draft.
     /// Calls back on main: (sent, oldDraft).
-    static func send(_ text: String, _ done: @escaping (Bool, String) -> Void) {
-        activate()
+    /// The text is set straight into the box over Accessibility and Send is pressed the same way, so Claude
+    /// can stay in the background (no keys, no clipboard). Only if that doesn't take does it fall back to
+    /// bringing Claude forward and pasting. `activate: true` brings Claude forward first anyway (Claude mode).
+    static func send(_ text: String, activate bringForward: Bool = false, _ done: @escaping (Bool, String) -> Void) {
+        if bringForward { activate() }
         DispatchQueue.global(qos: .userInitiated).async {
+            if let r = sendQuietly(text) {
+                olog("claude app: sent in the background (\(r.sent ? "sent" : "typed, not confirmed"))")
+                DispatchQueue.main.async { done(true, r.old) }
+                return
+            }
+            olog("claude app: background send didn't take; bringing Claude forward to paste")
+            activate()
             for _ in 0..<30 where running?.isActive != true { Thread.sleep(forTimeInterval: 0.05) }
             var box: AXNode?
             for _ in 0..<20 {   // a new session's composer can take a moment to appear
@@ -278,6 +295,35 @@ enum ClaudeApp {
             }
             DispatchQueue.main.async { done(sent || landed, old) }
         }
+    }
+
+    /// The background way: set the box's value, press Send. nil if the text didn't land in the box.
+    private static func sendQuietly(_ text: String) -> (sent: Bool, old: String)? {
+        var box: AXNode?
+        for _ in 0..<20 {   // a new session's composer can take a moment to appear
+            box = region(snapshot(), "Primary pane").last { $0.role == "AXTextArea" }
+            if box != nil { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        guard let box else { return nil }
+        let old = box.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let want = norm(String(text.prefix(40)))
+        guard AXUIElementSetAttributeValue(box.el, kAXValueAttribute as CFString, text as CFString) == .success else { return nil }
+        var landed = false
+        var sendBtn: AXNode?
+        for _ in 0..<10 {
+            Thread.sleep(forTimeInterval: 0.15)
+            let now = region(snapshot(), "Primary pane")
+            landed = norm(now.last { $0.role == "AXTextArea" }?.value ?? "").contains(want)
+            sendBtn = now.last { $0.role == "AXButton" && $0.name == "Send" && $0.enabled }
+            if landed && sendBtn != nil { break }
+        }
+        guard landed, let sendBtn, press(sendBtn.el) else { return nil }
+        for _ in 0..<12 {   // sent once the box empties
+            Thread.sleep(forTimeInterval: 0.15)
+            if !norm(promptText() ?? "").contains(want) { return (true, old) }
+        }
+        return (false, old)
     }
 
     private static func norm(_ s: String) -> String {

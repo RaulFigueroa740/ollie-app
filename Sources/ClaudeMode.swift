@@ -199,7 +199,7 @@ final class ClaudeMode {
         o.state = .working
         loading = true
         pendingWhileLoading = ""
-        ClaudeApp.open { [weak self] ok in
+        ClaudeApp.open(activate: !work) { [weak self] ok in   // project mode works in the background
             guard let self, self.step == .project else { return }
             guard ok else {
                 olog("claude mode: Claude didn't open (or its sidebar never showed)")
@@ -404,8 +404,9 @@ final class ClaudeMode {
         awaitingAnswer = false
         watcher.forget()
         ScreenShow.shared.clear()
+        let quiet = projectMode
         q.async {
-            ClaudeApp.activate()
+            if !quiet { ClaudeApp.activate() }
             var ok = ClaudeApp.press(p.newSession)
             if !ok {   // the sidebar was rebuilt: find the button again
                 ok = ClaudeApp.projects().first { $0.folder == p.folder }.map { ClaudeApp.press($0.newSession) } ?? false
@@ -429,8 +430,9 @@ final class ClaudeMode {
         lastReply = ""
         watcher.forget()
         ScreenShow.shared.clear()
+        let quiet = projectMode
         q.async {
-            ClaudeApp.activate()
+            if !quiet { ClaudeApp.activate() }
             var ok = ClaudeApp.press(s.el)
             if !ok, let fresh = ClaudeApp.projects().first(where: { $0.folder == p.folder })?.sessions.first(where: { $0.title == s.title }) {
                 ok = ClaudeApp.press(fresh.el)
@@ -724,17 +726,21 @@ final class ClaudeMode {
     }
 
     private func typeIn(_ text: String) {
-        ClaudeApp.send(text) { [weak self] sent, old in
+        let quiet = projectMode
+        if quiet { ClaudeCard.shared.sending(key: "project", project: project.map { Self.spoken($0.name) } ?? "", prompt: text) }
+        ClaudeApp.send(text, activate: !quiet) { [weak self] sent, old in
             guard let self else { return }
             if !old.trimmed.isEmpty, !ClaudeMatch.key(old).contains(ClaudeMatch.key(String(text.prefix(30)))) {
                 self.o.note("Replaced draft: \(old.prefix(120))", icon: "doc.on.clipboard")
                 olog("claude mode: replaced draft: \(old)")
             }
             guard sent else {
+                if quiet { ClaudeCard.shared.failed(key: "project", "Couldn't type into Claude.") }
                 self.o.state = .idle
                 self.say("Couldn't type into Claude.", listen: false)
                 return
             }
+            if quiet { ClaudeCard.shared.sent(key: "project", whereTo: self.chatTitle.isEmpty ? "New chat" : self.chatTitle) }
             self.o.note("Sent to Claude", icon: "paperplane")
             self.sentInChat += 1
             self.claudeWorking = true
@@ -768,6 +774,7 @@ final class ClaudeMode {
             let line = ClaudeDigest.spoken(text)
             o.note("Claude: \(plain.prefix(220))\(plain.count > 220 ? "…" : "")", icon: "text.bubble")
             if projectMode {
+                ClaudeCard.shared.update(key: "project", ClaudeDigest.question(text).map { .needs($0) } ?? .done(text))
                 if let qn = ClaudeDigest.question(text) {
                     awaitingAnswer = true
                     asked = qn
@@ -790,6 +797,7 @@ final class ClaudeMode {
             claudeWorking = false
             permissionWaiting = false
             awaitingAnswer = projectMode
+            if projectMode { ClaudeCard.shared.update(key: "project", .needs(qn)) }
             o.state = .idle
             ask(qn, options)
         case .waitingOnTool:

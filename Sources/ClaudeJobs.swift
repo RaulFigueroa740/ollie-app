@@ -29,6 +29,7 @@ final class ClaudeJobs {
         var file: URL?
         var state: State = .working("")
         var changed = Date()
+        var card = ""                         // its ClaudeCard key ("" = none)
         let watcher = ClaudeWatcher()
         init(id: Int, project: String, prompt: String) { self.id = id; self.project = project; self.prompt = prompt }
 
@@ -52,9 +53,21 @@ final class ClaudeJobs {
         var effort: String?
     }
 
-    /// Open the right chat in Claude and send `r.text` there, then follow it as a job.
+    /// Open the right chat in Claude and send `r.text` there, then follow it as a job. Claude stays in the
+    /// background (no swiping over to it): a small card shows the prompt that went out, then how it's going.
     /// Blocking (a few seconds): call it off the main thread. Returns the HTTP reply text.
     func send(_ r: Request) -> (ok: Bool, text: String) {
+        let key = "send-\(UUID().uuidString.prefix(8))"
+        if !r.text.trimmed.isEmpty {
+            onMain { ClaudeCard.shared.sending(key: key, project: r.project?.trimmed ?? "", prompt: r.text.trimmed,
+                                               files: r.files.filter { !$0.trimmed.isEmpty }) }
+        }
+        let res = deliver(r, card: key)
+        if !res.ok { onMain { ClaudeCard.shared.failed(key: key, res.text.replacingOccurrences(of: "error: ", with: "")) } }
+        return res
+    }
+
+    private func deliver(_ r: Request, card: String) -> (ok: Bool, text: String) {
         var text = r.text.trimmed
         guard !text.isEmpty else { return (false, "error: no text to send (put the prompt in the body)") }
         var paths: [String] = []
@@ -143,18 +156,25 @@ final class ClaudeJobs {
         }
         let id: Int = onMain {
             let j = self.track(project: projectName, title: title, prompt: text)
+            j.card = card
+            ClaudeCard.shared.sent(key: card, project: projectName, whereTo: title.isEmpty ? "New chat" : "“\(title)”", chat: title)
             self.o.note("Sent to Claude: \(whereTo)", icon: "paperplane")
             return j.id
+        }
+        // You're looking at Claude right now: put back the chat you had open instead of jumping to this one.
+        if ClaudeApp.running?.isActive == true, let before = current, before != title {
+            Thread.sleep(forTimeInterval: 0.8)
+            ClaudeApp.show(chat: before)
         }
         olog("claude jobs: #\(id) sent to \(whereTo) (\(text.count) chars)")
         return (true, "sent to \(whereTo); job #\(id). Ollie will say when Claude finishes or needs the user. Reply to the user now; don't wait.")
     }
 
-    /// Open Claude (or bring it forward) and wait until its sidebar can be read.
+    /// Open Claude if it isn't (without bringing it forward) and wait until its sidebar can be read.
     private static func openClaude() -> Bool {
         let sem = DispatchSemaphore(value: 0)
         var ok = false
-        DispatchQueue.main.async { ClaudeApp.open { r in ok = r; sem.signal() } }
+        DispatchQueue.main.async { ClaudeApp.open(activate: false) { r in ok = r; sem.signal() } }
         return sem.wait(timeout: .now() + 20) == .success && ok
     }
 
@@ -256,8 +276,19 @@ final class ClaudeJobs {
 
     private func update(_ j: Job, _ u: ClaudeWatcher.Update) {
         j.changed = Date()
-        if j.title.isEmpty, let f = j.file, let t = ClaudeWatcher.title(of: f) { j.title = t }
+        if j.title.isEmpty, let f = j.file, let t = ClaudeWatcher.title(of: f) {
+            j.title = t
+            if !j.card.isEmpty { ClaudeCard.shared.titled(key: j.card, t) }
+        }
         let claudeModeHasIt = ClaudeMode.shared.isFollowing(j.file)
+        if !j.card.isEmpty {
+            switch u {
+            case .finished(let reply):
+                ClaudeCard.shared.update(key: j.card, ClaudeDigest.question(reply).map { .needs($0) } ?? .done(reply))
+            case .asking(let qn, _): ClaudeCard.shared.update(key: j.card, .needs(qn))
+            case .waitingOnTool(let tool): ClaudeCard.shared.update(key: j.card, .working(tool))
+            }
+        }
         switch u {
         case .finished(let reply):
             j.state = .done(reply)
@@ -299,6 +330,7 @@ final class ClaudeJobs {
                 DispatchQueue.main.async {
                     guard let self, let j, case .working = j.state else { return }
                     j.state = .permission(onScreen ?? "Claude wants to use \(tool).")
+                    if !j.card.isEmpty { ClaudeCard.shared.update(key: j.card, .needs(onScreen ?? "Allow \(tool)?")) }
                     olog("claude jobs: #\(j.id) waits for permission (\(tool))")
                     self.whenFree {
                         if ClaudeMode.shared.active { self.o.announce("Claude needs permission in \(j.name).") }
