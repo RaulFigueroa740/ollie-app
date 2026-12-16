@@ -501,6 +501,9 @@ final class LocalBridge {
         contextTokens = 0
     }
 
+    /// Nothing outlives a turn here (the bash tool waits for its command), so there's nothing to end.
+    @discardableResult func killBackground() -> Int { 0 }
+
     func stop() {
         guard busy else { return }
         stopWork()

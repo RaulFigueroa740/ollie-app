@@ -749,6 +749,19 @@ func descendantPids(of pid: pid_t) -> [pid_t] {
     return out.reversed()
 }
 
+/// The processes `pid` started itself (not their children).
+func childPids(of pid: pid_t) -> [pid_t] {
+    var buf = [pid_t](repeating: 0, count: 512)
+    let n = proc_listchildpids(pid, &buf, Int32(buf.count * MemoryLayout<pid_t>.size))
+    return n > 0 ? buf.prefix(Int(n)).filter { $0 > 0 } : []
+}
+
+/// The executable a process runs ("/bin/zsh").
+func pidPath(_ pid: pid_t) -> String {
+    var buf = [CChar](repeating: 0, count: 4096)
+    return proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 ? String(cString: buf) : ""
+}
+
 /// Stop now means now: kill `pid` and whatever it was running (a Bash command mid-way, osascript, a sleep loop).
 /// Processes the agent left running on purpose (`nohup … &` reminders) were already handed to launchd and aren't touched.
 func killTree(_ pid: pid_t) {
@@ -2037,6 +2050,17 @@ final class AgentBridge {
         launch()
     }
 
+    /// Shell commands the brain left running in the background (Bash `run_in_background`, "it's running now"): "stop"
+    /// ends those too, even after the turn is over. Only shells are touched, never the Cua MCP connection (Python), and
+    /// reminders/watchers started with `nohup … &` already belong to launchd.
+    @discardableResult func killBackground() -> Int {
+        guard let p = proc, p.isRunning else { return 0 }
+        let shells = childPids(of: p.processIdentifier).filter { ["zsh", "bash", "sh"].contains((pidPath($0) as NSString).lastPathComponent) }
+        for k in shells { killTree(k) }
+        if !shells.isEmpty { olog("stop: ended \(shells.count) background command(s)") }
+        return shells.count
+    }
+
     private func kill() {
         guard let p = proc else { return }
         killed.insert(ObjectIdentifier(p))
@@ -3320,9 +3344,12 @@ final class Ollie: ObservableObject {
         steerWatch?.invalidate()
         DispatchQueue.global().async { Play.shared.stop("the user said stop") }   // lets go of any game keys
         if boxInFlight { boxInFlight = false; BecomeOllie.shared.cancelThinking() }
+        let background = agent.killBackground()
         if agent.isRunning {
             agent.stop()
             add(ChatItem(kind: .system, text: "Stopped.", icon: "stop.circle"))
+        } else if background > 0 {
+            add(ChatItem(kind: .system, text: "Stopped what was running.", icon: "stop.circle"))
         }
         io.stopSpeaking()
         hearing = false

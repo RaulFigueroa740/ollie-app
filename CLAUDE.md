@@ -557,8 +557,17 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   or by voice ("Christmas theme", "next theme"). Stored as `ollie.theme`. `Ollie --theme-sheet out.png` renders every
   theme's open panel and orbs into one image and quits (NSView parts like the text field show as placeholders there).
 - **Commands (`Ollie.command`):** filler-only input ("um") is ignored, and so is a bare "okay"/"yeah" unless
-  Ollie's last reply was a question. Replies like "No response requested." are never shown or spoken. "stop", "cancel",
-  "never mind" and similar stop everything. A new command while Ollie works replaces the task.
+  Ollie's last reply was a question. Replies like "No response requested." are never shown or spoken.
+  **Stop is instant and never steered** (`Ollie.isStop`): "stop", "Ollie stop", "okay stop it now", "stop stop stop",
+  "stop what you're doing", "cancel that please", "no no no", "wait", "hold on", "never mind", "forget it", "abort"… (lead-ins
+  like ollie/okay/no/hey/just and tails like please/now are dropped; the whole utterance must be a stop, so "stop the music"
+  and "never mind, open Safari" are still asks, and a bare "no" isn't a stop). It's checked before anything else in
+  `command` (Claude mode keeps its own stop words). Said while Ollie works or talks, it stops the moment Fn is let go, from
+  Apple's live words (`pttEnd`, log `stop heard live`), not after Whisper; Whisper's text still runs if it says more.
+  Stopping kills the brain's whole process tree (`killTree`: the running Bash command and whatever it started, SIGKILL after
+  1.5 s), and also shells the brain left running in the background after its turn (`AgentBridge.killBackground`, log
+  `stop: ended N background command(s)`), never the Cua MCP connection; `nohup … &` reminders belong to launchd and are
+  kept. Tested Dec 16 with `/ask`: "Ollie, stop." ended 2 background sleeps at once. Ollie Local kills its bash tree too.
   Ollie never speaks while Fn is held.
 - **Customizing (`Prefs`, in `Sources/Prefs.swift`):** how Ollie looks, moves and feels, saved in UserDefaults
   (`ollie.pref.<key>`). Menu → **Cursor**: speed (Zippy 0.3 s · Quick 0.55 s · Normal · Relaxed · Slow 1.4 s, = Cua's
