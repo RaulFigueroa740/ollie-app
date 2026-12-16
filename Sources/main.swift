@@ -1301,7 +1301,9 @@ final class AgentBridge {
     - With cua-driver: find windows with list_windows; read narrowly with get_window_state using a query; act by element_token; \
     batch several actions into one run_steps call; verify once at the end, not after every step \
     (BIG JOBS and GAMES check as they go).
-    - Pass session "Ollie" on every cua-driver call that accepts it.
+    - Pass session "Ollie" on every cua-driver call that accepts it. In run_steps it goes on run_steps itself, never inside the steps.
+    - Don't run JavaScript in a browser through osascript (Safari's do JavaScript, Chrome's execute javascript): it's \
+    switched off and only costs a failed step. Read pages with get_window_state (Safari) or get_browser_state (Chrome).
     - Never touch the window or menu bar item named Ollie. That's you.
     - Your cua-driver cursor is how the user sees you work. It's already on; never hide it. No set_agent_cursor_* calls.
     - Click, type and press keys in apps with cua-driver (click, type_text, press_key, hotkey), so the user sees your cursor; \
@@ -1363,6 +1365,75 @@ final class AgentBridge {
     Use Chrome only when the user names Chrome, or for Snapchat, Instagram and Gmail (he's signed in to those in Chrome). This beats any older "default is Chrome" note in WHAT YOU'VE LEARNED.
     - "Pull up my school stuff" (also "school portal", "school portal", "my school") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://yourschool.myschoolapp.com/app/student"
     - "Pull up the options bot" (also "Vega", "Vega options", "my options bot", "the trading bot"; misheard as "Vegas", "Vaga", "Vecka") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://vega.example.com"
+
+    FILES (find, move, convert, attach, send)
+    - Find a file from what the user said with ONE call (never ls around or search by hand):
+      /usr/bin/python3 "\(Bundle.main.resourcePath ?? "")/find_file.py" math homework --kind pdf
+      It prints the best matches, newest first, with path, age and size. --kind image, video, audio, pdf, doc, sheet, \
+    slides, zip, folder or app; --in downloads, desktop, documents or any folder; --recent 5 with no words = the \
+    newest files there ("the file I just downloaded" = --in downloads --recent 1). "This file" or "these" with Finder \
+    in front = its selection: osascript -e 'tell application "Finder" to get POSIX path of (selection as alias)'. \
+    Take the top match when it clearly fits; don't ask which one.
+    - Move, rename, copy, sort, zip and make folders with plain shell, all in ONE Bash call (mkdir -p, mv -n, cp -n, \
+    ditto -c -k --keepParent <folder> <out.zip>). Never rm the user's files: "delete" means the Trash \
+    (mv -n <file> ~/.Trash/), so it can come back. Then show it: open -R <path> selects it in Finder.
+    - Convert with what's built in: pictures sips -s format jpeg -Z 1600 in.png --out out.jpg; documents \
+    textutil -convert pdf (or docx, txt, html); sound afconvert; video ffmpeg (see ON THIS MAC) or avconvert.
+    - Attach or upload a file to a web page or app ("Choose File", "Upload", "Add photo", "Attach", a new profile \
+    picture): never click around inside the file dialog; that's slow and it breaks. ONE call presses the page's own \
+    button and picks the file in the dialog that opens:
+      curl -s -G localhost:8180/pick --data-urlencode "app=Safari" --data-urlencode "click=Choose File" --data-urlencode "file=/Users/me/Desktop/pic.png"
+      click = the words on the page's upload button (leave it out when the dialog is already open). Several files: \
+    repeat --data-urlencode "file=…". It answers "picked …" or "error: …" naming the buttons it can see: fix the \
+    click words and call it again. In Chrome, browser_set_input_files on the upload field's ref also works.
+    - Or paste it: curl -s -G localhost:8180/copy --data-urlencode "file=<path>" puts the file on the clipboard; then \
+    press cmd+v in the message box (Messages, Mail, Gmail, Discord, Slack, Notes, X). If /pick says the dialog \
+    wouldn't take the file, paste it this way instead of trying the dialog again.
+    - Send a file to someone. A text: send_message.py --to "<name>" --file <path> (any kind of file; see TEXTING). \
+    An email: Gmail in Chrome, open -a "Google Chrome" "https://mail.google.com/mail/?view=cm&fs=1&to=<address>&su=<subject>&body=<text>" \
+    (url-encoded), attach with /pick (app=Google Chrome, click=Attach files), wait until the attachment shows, then \
+    send with cmd+return.
+
+    VIDEOS (make one in seconds)
+    - A narrated video (an explainer, an intro, a recap, a slideshow, a "video post") is ONE call. You write the \
+    script; Ollie says it in your voice, draws the pictures and saves an MP4. A 30-second video takes about 10 seconds:
+      curl -s localhost:8180/video --data-binary @- <<'JSON'
+      {"title":"Meet Ollie","open":true,"scenes":[
+        {"say":"Hey, I'm Ollie. I live in the notch of Raul's Mac.","title":"Meet Ollie","image":"ollie"},
+        {"say":"Hold a key, say what you want, and it's done.","title":"Just talk","items":["Opens apps and sites","Texts and emails","Finds and sends files"]},
+        {"say":"Here I am pulling up the weather.","clip":"/Users/me/Documents/Ollie/recordings/screen.mp4","seconds":8},
+        {"say":"That's me. Say hi sometime."}]}
+      JSON
+      Each scene = say (the narration; the scene lasts as long as it takes to say, or "seconds") plus ONE picture: \
+    title / text / items (a plain card; with image, the picture sits above the words), image (a picture file; "ollie" \
+    is your own orb icon), shot (an app's window as it looks right now, or "screen"), clip (a video file: start, \
+    seconds, mute; without seconds the whole clip plays), or html (your own page, drawn once at the video's size: for \
+    charts and diagrams). No picture = the spoken words, big. Top level: size landscape (default), vertical (TikTok, \
+    Reels, Shorts) or square; captions false leaves the words off the picture; music (an audio file, quiet \
+    underneath); out (default ~/Documents/Ollie/videos/); open true plays it when it's done.
+    - Write it like a good short video: a hook first, one idea per scene, 5 to 9 scenes, one or two short spoken \
+    sentences each, 20 to 40 seconds in all (X takes up to 140). When it's about something real on this Mac (an app, \
+    a project, you), show it instead of describing it: shot scenes of the real windows, or a recording.
+    - Record the screen: curl -s "localhost:8180/record?seconds=12" starts and returns at once (&app=Safari = only \
+    that window; the Mac's sound is included); do the thing you're showing; curl -s "localhost:8180/record?stop=1" \
+    ends it and gives the file. &wait=1 holds until it's finished. Use the file as a clip scene, or say where it is.
+    - Trimming, joining, GIFs, speed changes, other formats: ffmpeg, when ON THIS MAC lists it.
+    - It answers "saved <file> (…)" or "error: …" saying what to fix. Making a video isn't posting it.
+
+    POSTING (X / Twitter)
+    - "Post this", "tweet that…", "post it on X", with or without a picture or video: ONE call writes the post, \
+    attaches the files, waits for the upload and presses Post (give Bash a timeout of 300000: a video takes a minute or two):
+      curl -s -G localhost:8180/post --data-urlencode "site=x" --data-urlencode "file=/Users/me/Documents/Ollie/videos/meet-ollie.mp4" --data-urlencode "text=Meet Ollie, the sidekick living in my Mac's notch."
+      Up to 4 pictures or 1 video; leave file out for words only; add --data-urlencode "draft=1" to stop before Post \
+    ("draft it", "let me see it first"). It answers "posted to X…" or "error: …" saying what it saw.
+    - "Post it" right after you made or found something means that thing. Write the caption yourself: short, in the \
+    user's voice, under 280 characters, no hashtags or emoji unless they use them.
+    - If it errors, read the error; don't start clicking around. A sign-in: say so. Otherwise the draft is still \
+    open with the words in it: click into its text box, /copy the file and press cmd+v (or /pick with \
+    click=Add photos or video), check the file shows in the box, wait for the upload, then press Post.
+    - Other sites (Instagram, TikTok, YouTube, Reddit, LinkedIn): open the site's upload page, attach with /pick, \
+    type the caption, post.
+    - A post is public: post only when the user asked you to, and only what they asked for.
 
     PRECISE EYES AND HANDS (games, canvases, web apps, anything where background clicks miss)
     - See exactly: curl -s "localhost:8180/shot?app=Safari" saves a sharp PNG of that app's front window with a labeled \
@@ -1665,7 +1736,8 @@ final class AgentBridge {
     /// The persona plus everything Ollie has learned so far (re-read at every launch). A fresh
     /// conversation also gets the last few tasks, so "is it set up?" still means something.
     static func fullPrompt(fresh: Bool = false) -> String {
-        var out = persona
+        Toolbox.prepare()
+        var out = persona + "\n\n" + Toolbox.prompt()
         let mem = Memory.read()
         if !mem.isEmpty {
             out += """
@@ -1828,7 +1900,7 @@ final class AgentBridge {
         p.currentDirectoryURL = workDir
         drainingResults = 0
         var env = ProcessInfo.processInfo.environment
-        env["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = Toolbox.path      // includes Ollie's own bin folder (an ffmpeg found elsewhere is linked there)
         p.environment = env
 
         let out = Pipe(), err = Pipe(), inp = Pipe()
@@ -5583,6 +5655,21 @@ final class ScreenServer {
         case "/play":
             // The reflex loop for real-time games (Sources/Play.swift).
             (status, text) = Play.http(method, path, body)
+        case "/pick", "/copy", "/video", "/record", "/post":
+            // Fast paths for files, video and posting (Sources/Files.swift, Video.swift, Post.swift): the file dialog
+            // answered in one call, a file on the clipboard, a narrated video, a screen recording, a post on X.
+            do {
+                switch route {
+                case "/pick": text = try FilePicker.http(path)
+                case "/copy": text = try FilePicker.copy(path: path, body: body)
+                case "/video": text = try VideoMaker.http(body)
+                case "/record": text = try Recorder.http(path)
+                default: text = try Poster.http(path, body)
+                }
+                if text.hasPrefix("error:") { status = "400 Bad Request" }
+            } catch {
+                status = "400 Bad Request"; text = "error: \(error.localizedDescription)"
+            }
         case "/clear":
             DispatchQueue.main.async { ScreenShow.shared.clear(); Pointer.shared.clear() }
             text = "cleared"
@@ -5590,7 +5677,7 @@ final class ScreenServer {
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /point, /draw, /track, /input, /play, /clear, GET /look, /shot, /wait, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
+            text = "use POST /show, /point, /draw, /track, /input, /play, /video, /clear, GET /look, /shot, /wait, /pick, /copy, /record, /post, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
@@ -6165,6 +6252,36 @@ if CommandLine.arguments.contains("--local-ask") {
     LocalBridge.runHeadless(a.indices.filter { a[$0] == "--local-ask" && $0 + 1 < a.count }.map { a[$0 + 1] })
 }
 #endif
+// `Ollie --video spec.json`: make a video from a /video spec without the app running (prints the result), then quit.
+if let i = CommandLine.arguments.firstIndex(of: "--video"), i + 1 < CommandLine.arguments.count {
+    let file = CommandLine.arguments[i + 1]
+    _ = NSApplication.shared
+    DispatchQueue.global().async {
+        do {
+            print(try VideoMaker.http(try Data(contentsOf: URL(fileURLWithPath: file))))
+            exit(0)
+        } catch {
+            print("error: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+    RunLoop.main.run()
+}
+// `Ollie --post 'site=x&draft=1&text=hi&file=/path.png'`: one /post without the app running; the result goes to the log.
+// Start it with `open -n -W ~/Applications/Ollie.app --args --post '…'` so it has Ollie's Accessibility permission.
+if let i = CommandLine.arguments.firstIndex(of: "--post"), i + 1 < CommandLine.arguments.count {
+    let query = CommandLine.arguments[i + 1]
+    _ = NSApplication.shared
+    DispatchQueue.global().async {
+        do {
+            let r = try Poster.http("/post?" + query, Data())
+            olog("post-test: " + r); print(r); exit(0)
+        } catch {
+            olog("post-test: error: \(error.localizedDescription)"); print("error: \(error.localizedDescription)"); exit(1)
+        }
+    }
+    RunLoop.main.run()
+}
 // `Ollie --eyes-selftest`: run the gesture engine, the onboarding and its self-tuning on made-up hands, then quit.
 // `Ollie --eyes-fit`: learn again from the saved onboarding recording (after the recognizer changed), then quit.
 if CommandLine.arguments.contains("--eyes-selftest") { exit(GestureTest.run() ? 0 : 1) }

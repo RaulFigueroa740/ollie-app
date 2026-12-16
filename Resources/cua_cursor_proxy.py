@@ -6,6 +6,10 @@ agent cursor on screen for session "Ollie" (shown, never hidden when idle). Cua 
 from the connection that owns the session, and the agent doesn't reliably make them itself.
 Their replies are swallowed so the brain never sees them.
 
+It also fixes one slip the agent keeps making: putting `session` inside a run_steps batch's steps instead
+of on run_steps itself. Cua rejects the whole batch for that ("session differs from the batch's session"),
+which cost a wasted step each time, so the label is moved to where Cua wants it.
+
 Usage: cua_cursor_proxy.py <cua-driver path> [args for cua-driver...]
 """
 import json
@@ -25,6 +29,33 @@ OWN_IDS = {f"ollie-cursor-{i}" for i in range(len(SETUP))}
 def log(msg):
     sys.stderr.write(f"cua_cursor_proxy: {msg}\n")
     sys.stderr.flush()
+
+
+def fix_batch(line: bytes) -> bytes:
+    """run_steps with `session` on the steps but not on the batch: hoist it. Anything else is left alone."""
+    if b"run_steps" not in line:
+        return line
+    try:
+        msg = json.loads(line)
+        params = msg.get("params") or {}
+        if msg.get("method") != "tools/call" or params.get("name") != "run_steps":
+            return line
+        args = params.get("arguments")
+        steps = args.get("steps") if isinstance(args, dict) else None
+        if not isinstance(steps, list):
+            return line
+        changed = False
+        if not args.get("session"):
+            args["session"] = SESSION
+            changed = True
+        for step in steps:
+            inner = step.get("args") if isinstance(step, dict) else None
+            if isinstance(inner, dict) and "session" in inner:
+                del inner["session"]
+                changed = True
+        return (json.dumps(msg) + "\n").encode() if changed else line
+    except (ValueError, AttributeError, TypeError):
+        return line
 
 
 def main():
@@ -56,6 +87,7 @@ def main():
 
     try:
         for line in sys.stdin.buffer:
+            line = fix_batch(line)
             send_child(line)
             if b"notifications/initialized" in line:
                 for i, (tool, args) in enumerate(SETUP):

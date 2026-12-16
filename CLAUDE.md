@@ -159,6 +159,53 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   `tasks/current.md`, verify each step, never repeat a failing action more than twice, Write/Edit for files, outputs in
   `~/Documents/Ollie/`). Ollie Local drops those three sections (no Read/Write tools). Test: `curl '127.0.0.1:8180/shot?app=screen'`,
   a watch-only policy on `app=screen` returning `{}` (sends no input). Roadmap: `ROADMAP.md`.
+- **Files, video and posting fast paths (`Sources/Files.swift`, `Sources/Video.swift`, `Sources/Post.swift`):** added after
+  "make a video and post it on X" took ~4 minutes and died in Safari's file dialog (and a profile-picture change took 24
+  steps for the same reason). Each is one call on 127.0.0.1:8180; persona sections FILES, VIDEOS, POSTING.
+  - `GET /pick?app=Safari&file=<path>[&file=…][&click=<button words>][&nth=N][&timeout=8]` (`FilePicker`): presses the
+    page's or app's own upload button over Accessibility (`click`; "A > B" presses two in turn; a web file field with no
+    label is found by its `AXFileUploadButton` subrole, `nth` picks among several; a button that opens a menu first, like
+    X's "Add photos or video" → "Upload", gets its upload item pressed), waits for the open dialog (`AXSheet`/window with
+    id `open-panel`), then ⌘⇧G, types the path, Return, and presses the dialog's own OK button once it's enabled. Keyboard
+    and AX only, no mouse. The typed path is read back and retyped if something else typed at the same time. Several
+    files: clones are staged in `pick/set-<time>/` in the working dir, the first is gone to, ⌘A takes the rest. If the
+    dialog won't take the file it's cancelled and the reply says so. ~3 s a pick. "Picked" is only said once the
+    dialog's own button was pressed and the dialog is seen gone three times in a row (`panelState`; a busy app that
+    doesn't answer isn't "gone"); each pick logs its steps (`pick: … [path field, pressed Upload]`), and
+    `OLLIE_PICK_DEBUG=<png>` keeps a screenshot of a failed one. Verified in Chrome. **Not working in Safari yet**
+    (Dec 16: the dialog stayed where it was after the path was typed, Upload stayed off; three tries).
+  - `GET /copy?file=<path>` puts a file on the clipboard (file URL, plus TIFF/PNG for pictures) for ⌘V; POST text copies text.
+  - `POST /video` (`VideoMaker`): JSON `{title, size, voice, captions, music, out, open, scenes:[…]}` → a narrated MP4
+    (H.264 + AAC, 30 fps), all native AVFoundation, no ffmpeg. Each scene has `say` (voiced by Kokoro on 8179 in the user's
+    Ollie voice, `say` as fallback) and one picture: `title`/`text`/`items` (plain dark card), `image` ("ollie" = the app
+    icon), `shot` (an app's window now, or "screen"), `clip` (a video file: `start`, `seconds`, `mute`), or `html` (drawn
+    once by an off-screen `WKWebView`, `HTMLShot`). Scene length = narration (+0.55 s) or `seconds`; pictures cross-fade;
+    the narration is burned in as captions a phrase at a time. Sizes: landscape 1920x1080, vertical, square, 720p, WxH.
+    Sound is an `AVMutableComposition` (narration, clip sound at 22% under narration, music at 14%) read through
+    `AVAssetReaderAudioMixOutput`. Default folder `~/Documents/Ollie/videos`. A 17 s video takes ~4 s to make.
+    Test without the app: `Ollie --video spec.json`.
+  - `GET /record?seconds=15[&app=Safari][&audio=0][&out=…][&wait=1]`, `?stop=1`, no query = status (`ScreenRecorder`,
+    `SCRecordingOutput`, macOS 15+): the screen (Ollie's notch and cards included) or one window to MP4 with the Mac's
+    sound, at most 1920x1200. Default folder `~/Documents/Ollie/recordings`; stops itself after `seconds` (default 120).
+  - `GET /post?site=x&text=…[&file=…][&draft=1]` (`Poster`): opens `x.com/intent/post?text=` in Safari, waits for the
+    compose box, attaches through `FilePicker`, waits until Post is enabled and nothing says "Uploading" (5 min at most),
+    presses Post and checks the box closed. `draft=1` stops before Post. A site is one `Site` entry (labels, compose URL).
+    If the dialog fails, the file is pasted into the box instead (`/copy` + ⌘V). Post is only pressed once the file
+    shows in the compose box (new "Remove/Edit media" labels, an "Uploading" line, or the box grew); otherwise it
+    errors after 20 s and leaves the draft open. Only the compose box's part of the page is read (the timeline behind
+    it has its own Post button and any words). Test without the app or a restart: `open -n -W ~/Applications/Ollie.app
+    --args --post 'site=x&draft=1&text=hi&file=/path.png'` (result in the log as `post-test:`). Attaching in Safari is
+    **not verified end to end** yet; text-only posts and drafts reach the compose box fine.
+  - `Resources/find_file.py` (copied into the bundle): spoken words → files, best name match then newest
+    (`--kind`, `--in`, `--recent`, `--content`); Spotlight plus a direct walk of Desktop/Downloads/Documents, since
+    Spotlight lags on files made a minute ago; near-miss spellings match.
+  - `Toolbox` (in Files.swift): at each brain launch `AgentBridge.fullPrompt` adds an ON THIS MAC section listing which
+    tools exist (ffmpeg, brew, node…), so the brain stops spending steps on `which` and `brew install` (there's no
+    Homebrew here). An ffmpeg found inside pip's `imageio_ffmpeg` is linked into `bin/` in the working dir, which is first
+    on the brain's PATH (`Toolbox.path`).
+  - `cua_cursor_proxy.py` also moves a `session` the agent put inside a `run_steps` batch's steps onto `run_steps` itself
+    (Cua rejected the whole batch for that, 5 times in the log). The persona also says not to run browser JavaScript
+    through osascript (it's off; 12 failed steps in the log).
 - **Answers on screen (`Pointer`, in `Sources/Pointer.swift`):** questions about what the user is looking at ("summarize
   this article", "what does this email want", "where do I click") are answered right next to it. `POST /point` JSON
   `{app, title, text, items, highlight:[…], circle:[…], underline:[…], box:[…], arrow:[…], marks:[{find, kind, label, color,
@@ -462,6 +509,10 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
 - `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
 - `Resources/avatar/`: the 3D head (`head.js`, three.js), `welcome.html`, the talking-head page, `make_head.py`.
+- `Sources/Files.swift`: the file dialog in one call (`/pick`), files on the clipboard (`/copy`), `AXQ` (Accessibility reader), `Toolbox`.
+- `Sources/Video.swift`: narrated videos (`/video`), HTML → picture, screen recording (`/record`).
+- `Sources/Post.swift`: posting to X in one call (`/post`).
+- `Resources/find_file.py`: finds files from spoken words.
 - `Sources/Play.swift`: precise eyes and real hands (`/shot`, `/wait`, `/input`) and the `/play` reflex loop for games.
 - `Sources/Pointer.swift`: answers on screen (`/point`: note beside the window, highlights/circles/arrows on found text).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.

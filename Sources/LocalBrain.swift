@@ -723,7 +723,7 @@ final class LocalBridge {
         p.currentDirectoryURL = URL(fileURLWithPath: Variant.dataDir)
         var env = ProcessInfo.processInfo.environment
         let home = NSHomeDirectory()
-        env["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PATH"] = Toolbox.path
         p.environment = env
         p.standardOutput = h
         p.standardError = h
