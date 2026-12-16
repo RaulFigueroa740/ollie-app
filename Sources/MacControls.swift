@@ -1,6 +1,7 @@
 import Foundation
 import CoreAudio
 import AudioToolbox
+import CoreGraphics
 
 /// The Mac's own volume and screen brightness, for the iPhone app (`GET/POST /phone/controls` in `PhoneLink`).
 /// Volume and mute: CoreAudio on the default output device (the main "virtual" volume, the one the menu bar slider

@@ -520,6 +520,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `Ollie.setBrain` / `Prefs.set` and returns the new state (+ `error`). The phone's Settings → "Ollie on <Mac>" → Model,
   theme and settings (`ios/OlliePhone/MacSettings.swift`) shows them as pickers and toggles, each change sent at once.
   Verified Dec 16 in the Simulator (loads the Mac's values; a toggle reached the Mac's /prefs and back);
+  `GET/POST /phone/controls` (`MacControls`, `Sources/MacControls.swift`): the Mac's volume and mute (CoreAudio, default
+  output's main volume) and the built-in screen's brightness (private DisplayServices via dlopen; external monitors report
+  `null`), as `{volume: 0…100, muted, brightness: 0…100}`. The phone's sliders button (header, and the sideways stage)
+  opens `MacControlsView` (`ios/OlliePhone/MacControls.swift`): brightness + volume sliders and mute, sent while dragging,
+  one request in flight (newest value waits). Verified Dec 16: a Simulator slider drag moved the Mac's brightness;
+  `/phone/controls` set volume (checked with osascript), brightness and mute and put them back;
   `GET /phone/screen?width=1200&fps=8` (`PhoneScreen`: one ScreenCaptureKit stream of the main display with the cursor,
   JPEG frames as 4-byte length + bytes on one long response, only when the screen changed, frames skipped for a viewer
   still sending; stops when the last viewer leaves). An IOPM assertion keeps the Mac from idle sleep (see Staying reachable).
