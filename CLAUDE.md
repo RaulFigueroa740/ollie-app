@@ -500,7 +500,10 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   still sending; stops when the last viewer leaves). While on AC power an IOPM assertion keeps the Mac from idle sleep.
   The phone: hold the orb (`Orb.swift`, a port of `OrbView`, colors from the Mac's theme) to talk, quick tap = hands-free;
   live text from the phone's recognizer while you talk; Ollie's lines spoken for 15 min after a phone ask; stop button;
-  type box; the live screen above the chat, tap for full screen (pinch zoom, the orb in the corner). Test:
+  type box; the live screen above the chat. **Landscape** (phone sideways, or tap the preview: `Orientation.go`, which
+  turns the app even with rotation lock on and holds until the phone is held that way, `ios/OlliePhone/Orientation.swift`) = the screen fills the phone with the orb, stop and keyboard on the right and a caption at the
+  bottom (live words / step / latest reply; `ContentView.stage`), pinch zoom; top-right button = back to portrait.
+  Verified Dec 16 in the Simulator: tap → sideways, turning the device, typed asks answered as captions, back to chat. Test:
   `Ollie --phone-test`, curl with the key from phone.json. Verified Dec 16 in the Simulator: spoken asks through the app
   (Whisper 0.2 s, reply shown and spoken, the Mac silent), live screen ~8 fps; then on the user's iPhone over Tailscale
   (screen + spoken asks). Gotchas: the App Store Tailscale's 100.x address isn't on any interface, so `tailscaleIP()` asks

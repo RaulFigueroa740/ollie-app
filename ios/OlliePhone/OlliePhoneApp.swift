@@ -5,6 +5,7 @@ import SwiftUI
 /// The Mac side is `Sources/PhoneLink.swift` in this repo.
 @main
 struct OlliePhoneApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var mac = MacLink()
     @Environment(\.scenePhase) private var phase
 

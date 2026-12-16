@@ -4,6 +4,11 @@ Talk to Ollie on your Mac from anywhere, and watch your Mac's screen live while 
 Hold the orb and talk, let go to send (a quick tap = hands-free, tap again to send). Ollie's answer shows in the
 chat and is spoken in Ollie's own voice. While you use the phone, Ollie stays quiet on the Mac until you're back at it.
 
+**Landscape:** turn the phone sideways (or tap the screen preview, which turns the app sideways even with rotation
+lock on) and the Mac's screen fills the phone. The orb stays in the corner, so you can keep talking: hold to talk, tap
+for hands-free. What you're saying, what Ollie's doing and its answer show as a caption at the bottom; the keyboard
+button types instead; pinch to zoom. The top-right button (or turning the phone upright) goes back to the chat.
+
 The Mac side is `Sources/PhoneLink.swift` (asking, chat, voice) and `Sources/PhoneScreen.swift` (the live screen).
 
 ## One-time setup

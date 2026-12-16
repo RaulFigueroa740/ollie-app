@@ -95,7 +95,7 @@ final class ScreenFeed: NSObject, ObservableObject, URLSessionDataDelegate {
     }
 }
 
-/// The live screen in the chat: tap it for full screen.
+/// The live screen in the chat: tap it to turn the app sideways (full screen, with the talk controls).
 struct ScreenPanel: View {
     @ObservedObject var feed: ScreenFeed
     var onTap: () -> Void
@@ -118,13 +118,20 @@ struct ScreenPanel: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(white: 0.25)))
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
-        .accessibilityLabel("Your Mac's screen. Tap for full screen.")
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "rectangle.landscape.rotate")
+                .font(.system(size: 13)).padding(6)
+                .background(Circle().fill(Color.black.opacity(0.6)))
+                .padding(6).allowsHitTesting(false)
+        }
+        .accessibilityLabel("Your Mac's screen. Tap to turn sideways, full screen.")
     }
 }
 
-/// Full screen: pinch to zoom, drag to look around, double-tap to fit again. Turn the phone sideways for a bigger view.
+/// The screen as big as it goes (the landscape view): pinch to zoom, drag to look around, double-tap to zoom/fit.
 struct ScreenFullView: View {
     @ObservedObject var feed: ScreenFeed
+    var closeIcon = "xmark"
     var close: () -> Void
     @State private var zoom: CGFloat = 1
     @State private var baseZoom: CGFloat = 1
@@ -161,12 +168,12 @@ struct ScreenFullView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Button(action: close) {
-                Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).frame(width: 40, height: 40)
-                    .background(Circle().fill(Color(white: 0.15)))
+                Image(systemName: closeIcon).font(.system(size: 16, weight: .semibold)).frame(width: 40, height: 40)
+                    .background(Circle().fill(Color.black.opacity(0.6)))
             }
             .foregroundStyle(.white)
-            .padding(16)
-            .accessibilityLabel("Close full screen")
+            .padding(10)
+            .accessibilityLabel("Back to the chat")
         }
         .statusBarHidden()
     }

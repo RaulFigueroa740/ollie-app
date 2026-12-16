@@ -16,22 +16,31 @@ struct ContentView: View {
     @FocusState private var draftFocused: Bool
     @StateObject private var feed = ScreenFeed()
     @AppStorage("showScreen") private var showScreen = true
-    @State private var fullScreen = false
+    @Environment(\.verticalSizeClass) private var vSize
+    @State private var captionShown = false
+    @State private var captionToken = 0
+
+    /// The phone is sideways: the Mac's screen fills it, with the talk controls on top.
+    private var landscape: Bool { vSize == .compact }
 
     var body: some View {
         Group {
-            if mac.paired { main } else { PairingView() }
+            if !mac.paired { PairingView() }
+            else if landscape && showScreen { stage }
+            else { main }
         }
         .background(Color.black.ignoresSafeArea())
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(mac) }
-        .fullScreenCover(isPresented: $fullScreen) {
-            ZStack(alignment: .bottomTrailing) {
-                ScreenFullView(feed: feed) { fullScreen = false }
-                talkButton(size: 58).padding(8)
-            }
-            .preferredColorScheme(.dark)
-        }
         .onAppear(perform: updateFeed)
+        .onChange(of: landscape) { _, _ in
+            // Turned mid-hold: the orb that was held is gone, so keep listening hands-free (tap the orb to send).
+            if downAt != nil {
+                downAt = nil
+                if rec.recording || wantStart { latched = true }
+            }
+            draftFocused = false
+        }
+        .onChange(of: mac.lines.count) { _, _ in showCaption() }
         .onChange(of: showScreen) { _, _ in updateFeed() }
         .onChange(of: mac.paired) { _, _ in updateFeed() }
         .onChange(of: mac.online) { _, on in if on, showScreen, !feed.live { updateFeed() } }
@@ -52,7 +61,7 @@ struct ContentView: View {
         VStack(spacing: 0) {
             header
             if showScreen {
-                ScreenPanel(feed: feed) { fullScreen = true }
+                ScreenPanel(feed: feed) { Orientation.go(landscape: true) }
                     .padding(.horizontal, 12).padding(.bottom, 6)
             }
             chat
@@ -83,6 +92,92 @@ struct ContentView: View {
             .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
+    // MARK: landscape
+
+    /// Sideways: the Mac's screen as big as it goes (pinch to zoom), the orb and stop on the right,
+    /// what you're saying / what Ollie's doing / Ollie's latest reply as a caption at the bottom.
+    private var stage: some View {
+        ZStack {
+            ScreenFullView(feed: feed, closeIcon: "rectangle.portrait.rotate") { Orientation.go(landscape: false) }
+            HStack(alignment: .bottom, spacing: 12) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Spacer()
+                    if let c = caption {
+                        Text(c.text)
+                            .font(.subheadline)
+                            .foregroundStyle(c.color)
+                            .lineLimit(3)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 10))
+                            .frame(maxWidth: 520, alignment: .leading)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                    }
+                    if typing {
+                        HStack(spacing: 8) {
+                            TextField("Type to Ollie", text: $draft)
+                                .focused($draftFocused)
+                                .submitLabel(.send)
+                                .onSubmit(sendDraft)
+                                .padding(10)
+                                .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 10))
+                            Button(action: sendDraft) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)) }
+                                .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                        .frame(maxWidth: 520)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(spacing: 6) {
+                    Spacer()
+                    Button {
+                        typing.toggle()
+                        draftFocused = typing
+                    } label: {
+                        Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard")
+                            .font(.system(size: 16)).frame(width: 40, height: 40)
+                            .background(Circle().fill(Color.black.opacity(0.6)))
+                            .overlay(Circle().stroke(Color(white: 0.4)))
+                    }
+                    .foregroundStyle(.white)
+                    .accessibilityLabel(typing ? "Hide keyboard" : "Type instead")
+                    if mac.busy || mac.speaker.speaking {
+                        Button { mac.stop() } label: {
+                            Image(systemName: "stop.fill").font(.system(size: 15)).frame(width: 40, height: 40)
+                                .background(Circle().fill(Color.black.opacity(0.6)))
+                                .overlay(Circle().stroke(Color(white: 0.4)))
+                        }
+                        .foregroundStyle(.white)
+                        .accessibilityLabel("Stop")
+                    }
+                    talkButton(size: 54)
+                }
+            }
+            .padding(.horizontal, 10).padding(.bottom, 6)
+            .animation(.easeOut(duration: 0.2), value: caption?.text)
+        }
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+    }
+
+    /// The caption under the screen: live words while you talk, the current step while Ollie works,
+    /// else what was last said for a little while.
+    private var caption: (text: String, color: Color)? {
+        if let s = status { return (s, rec.recording ? .white : (mac.problem != nil || micProblem != nil ? .orange : Color(white: 0.75))) }
+        guard captionShown, let l = mac.lines.last(where: { $0.kind == "ollie" || $0.kind == "you" }) else { return nil }
+        return (l.kind == "you" ? "You: \(l.text)" : l.text, l.kind == "you" ? Color(white: 0.75) : .white)
+    }
+
+    private func showCaption() {
+        captionShown = true
+        captionToken += 1
+        let t = captionToken
+        let words = mac.lines.last?.text.split(separator: " ").count ?? 0
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6 + Double(words) / 3) {
+            if t == captionToken { withAnimation { captionShown = false } }
+        }
     }
 
     // MARK: chat
@@ -254,6 +349,7 @@ struct ContentView: View {
     private func sendDraft() {
         let t = draft
         draft = ""
+        if landscape { typing = false; draftFocused = false }   // the keyboard would cover the screen and the answer
         Task { await mac.ask(typed: t) }
     }
 }
