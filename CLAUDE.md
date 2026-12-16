@@ -38,7 +38,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
     voice (`Ollie.spokenBrain`, short asks only): "switch to Opus", "effort high", "Opus max effort", "turbo mode".
     A change relaunches the brain with `--resume` (one relaunch for model + effort); mid-task it waits for the task to end.
   - `--system-prompt` (`AgentBridge.persona`): replaces Claude Code's large default prompt.
-  - `--tools Bash,ToolSearch`, with `--allowedTools mcp__cua-driver,ToolSearch,Bash`: any shell command
+  - `--tools Bash,ToolSearch,Read,Write,Edit`, with the same in `--allowedTools` plus `mcp__cua-driver`: any shell command
     runs without a permission prompt (there's no way to answer one by voice). The persona's ask-first
     rule is the only gate: by the user's choice it covers payments only (buying, paying, sending money,
     payment details). Everything else, including sending texts/email and deleting, runs without asking.
@@ -137,6 +137,23 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
     added around it. The user wants these plain and exactly as described: no glass, gradients, glows or sparkles.
   - Effects (confetti, fireworks, sparkles, hearts, snow, glow, ripple) via `/show {"effect": …}` only when the user
     names one. `POST /clear` hides everything (also `/point` notes and marks). Bad input returns `error: …`.
+- **Precise eyes and real hands (`Shot`, `InputRunner`, `Play`, in `Sources/Play.swift`):** what lets the brain play games
+  and do fiddly work, since a model step takes seconds and only sees screenshots. `GET /shot?app=…[&crop=x,y,w,h][&grid=0]`
+  saves a PNG (`shots/` in the working dir, newest 40) with a labeled grid in global screen points; the brain views it with
+  the **Read** tool (now in `--tools` with Write and Edit). `GET /wait?app=…&timeout≤110[&region=][&min=0.01][&settle=0.4]
+  [&stable=1]` blocks until the window changes and holds still (opponent moved, page loaded). `POST /input {app, actions}`:
+  real HID-level CGEvents (click, drag with ms, key with hold ms, down/up, keys "cmd+r", type, move, wait), app activated
+  first, held keys let go at the end; for games/canvases where cua-driver's background clicks don't land. `POST /play?app=…
+  &seconds=60&fps=30&width=320` (JS body defining `tick(f)`): a reflex loop in JavaScriptCore on every ScreenCaptureKit frame
+  (RGBA `frame.data`, helpers `px`, `find`, `blobs`, `avg`, `bright`, `log`, `ollie.status`); returns `{keys:{up:true},
+  tap:[…], click:[x,y], mouse, mouseDown, log, done:"…"}` (frame px). Keys only go out while the target app is frontmost
+  (else paused, all keys up); 0.5 s JS time limit per call (`JSContextGroupSetExecutionTimeLimit` via dlsym); `done` speaks
+  via `sayWhenFree`. `GET /play` status, `?shot=1` the policy's view with a pixel grid, `?stop=1`; Ollie's stop also stops it.
+  Persona: PRECISE EYES AND HANDS, GAMES (never refuse; turn-based = read → compute with code/engine → /input → /wait;
+  real-time = write a policy, run, inspect, fix, repeat; save to `~/Documents/Ollie/games/`), BIG JOBS (plan checklist in
+  `tasks/current.md`, verify each step, never repeat a failing action more than twice, Write/Edit for files, outputs in
+  `~/Documents/Ollie/`). Ollie Local drops those three sections (no Read/Write tools). Test: `curl '127.0.0.1:8180/shot?app=screen'`,
+  a watch-only policy on `app=screen` returning `{}` (sends no input). Roadmap: `ROADMAP.md`.
 - **Answers on screen (`Pointer`, in `Sources/Pointer.swift`):** questions about what the user is looking at ("summarize
   this article", "what does this email want", "where do I click") are answered right next to it. `POST /point` JSON
   `{app, title, text, items, highlight:[…], circle:[…], underline:[…], box:[…], arrow:[…], marks:[{find, kind, label, color,
@@ -440,6 +457,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
 - `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
 - `Resources/avatar/`: the 3D head (`head.js`, three.js), `welcome.html`, the talking-head page, `make_head.py`.
+- `Sources/Play.swift`: precise eyes and real hands (`/shot`, `/wait`, `/input`) and the `/play` reflex loop for games.
 - `Sources/Pointer.swift`: answers on screen (`/point`: note beside the window, highlights/circles/arrows on found text).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/IdleBuddy.swift`: the idle orb with a face that plays in the line under the notch.

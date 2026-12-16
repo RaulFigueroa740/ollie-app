@@ -249,16 +249,17 @@ enum Shot {
     }
 
     /// Draws `img` with a labeled grid. `units` is what the image spans in the coordinates the labels show.
-    static func gridded(_ img: CGImage, units: CGRect, upscale: CGFloat = 1) -> CGImage? {
+    static func gridded(_ img: CGImage, units: CGRect, upscale: CGFloat = 1, smooth: Bool = false) -> CGImage? {
         let w = Int(CGFloat(img.width) * upscale), h = Int(CGFloat(img.height) * upscale)
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        ctx.interpolationQuality = upscale > 1 ? .none : .high
+        ctx.interpolationQuality = upscale > 1 && !smooth ? .none : .high
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
         // Flip so y grows downward, like screen coordinates.
         ctx.translateBy(x: 0, y: CGFloat(h))
         ctx.scaleBy(x: 1, y: -1)
+        if units.isEmpty { return ctx.makeImage() }   // just enlarged, no grid
         let kx = CGFloat(w) / units.width, ky = CGFloat(h) / units.height
         let s = step(for: max(units.width, units.height))
         let ns = NSGraphicsContext(cgContext: ctx, flipped: true)
@@ -324,9 +325,12 @@ enum Shot {
         let t = try Tracker.resolve(q["app"] ?? "", wait: 3)
         let crop = parseRect(q["crop"])
         let maxPx = CGFloat(Double(q["max"] ?? "") ?? 1400)
-        let (img, r) = try capture(t, rect: crop, maxPixels: max(200, min(2400, maxPx)), maxScale: crop == nil ? 2 : 4)
+        // ScreenCaptureKit won't go past the display's own pixels, so a small crop is enlarged here instead.
+        let (img, r) = try capture(t, rect: crop, maxPixels: max(200, min(2400, maxPx)), maxScale: 2)
+        let up = crop == nil ? 1 : max(1, min(3, 1000 / CGFloat(max(img.width, img.height))))
         let grid = q["grid"] != "0"
-        let out = grid ? (gridded(img, units: r) ?? img) : img
+        let out = grid || up > 1 ? (grid ? gridded(img, units: r, upscale: up, smooth: true)
+                                         : gridded(img, units: .zero, upscale: up, smooth: true)) ?? img : img
         let path = try save(out)
         return "saved \(path) (\(out.width)x\(out.height) px) of \(t.name), screen area \(desc(r))" +
             (grid ? "; grid labels are screen points (every \(Int(step(for: max(r.width, r.height)))))" : "") +
@@ -379,7 +383,7 @@ enum Shot {
             let (now, nw, nh, _) = try grab()
             if nw != w || nh != h { base = now; last = now; w = nw; h = nh; lastMove = Date(); continue }   // resized
             let (moving, _) = diff(last, now, w)
-            if moving > 0.0005 { lastMove = Date() }
+            if moving > 0.0015 { lastMove = Date() }   // a blinking cursor or tiny spinner isn't movement
             last = now
             if !stableOnly && changedAt == nil {
                 let (f, box) = diff(base, now, w)
@@ -616,7 +620,7 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
             c.exceptionHandler = { [weak self] _, e in self?.noteError("\(e?.toString() ?? "error")" + Self.line(e)) }
             ctx = c; tickFn = tick; frameObj = frame; fw = w; fh = h
             started = Date(); endAt = seconds > 0 ? Date().addingTimeInterval(seconds) : .distantFuture
-            lastT = 0; frames = 0; recentFrames = 0; recentStart = Date(); fps = 0
+            lastT = 0; frames = 0; recentFrames = 0; recentStart = Date(); self.fps = 0
             logs = []; lastError = nil; errorsInRow = 0; errorsTotal = 0; statusJSON = "{}"
             held = []; mouseDown = false; paused = false; running = true; finishing = false; appName = t.name
             return nil
