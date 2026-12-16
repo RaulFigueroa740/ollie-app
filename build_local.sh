@@ -40,7 +40,10 @@ codesign --force --sign - --identifier "$BUNDLE_ID" -r="designated => identifier
 
 echo "==> installing to ~/Applications"
 mkdir -p "$HOME/Applications"
+# Reopen it right after installing if it was running, so the iPhone app only loses it for a moment.
+WAS_RUNNING=0; pgrep -x OllieLocal >/dev/null 2>&1 && WAS_RUNNING=1
 pkill -x "$EXE" 2>/dev/null || true
 rm -rf "$HOME/Applications/$NAME.app"
 cp -R "$APP" "$HOME/Applications/$NAME.app"
+if [ "$WAS_RUNNING" = 1 ]; then open "$HOME/Applications/Ollie Local.app"; echo "reopened Ollie Local"; fi
 echo "done: $HOME/Applications/$NAME.app"

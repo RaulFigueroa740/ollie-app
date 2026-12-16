@@ -715,7 +715,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Resources/make_icon.swift`: draws the orb icon.
 - `Resources/kokoro_server.py`, `Resources/install_kokoro.sh`: the Kokoro voice server and its installer.
 - `Resources/cua_cursor_proxy.py`: relay in front of `cua-driver mcp` that keeps Cua's agent cursor on screen.
-- `build.sh`: compiles, builds the icon, signs, installs to `~/Applications/Ollie.app`.
+- `build.sh`: compiles, builds the icon, signs, installs to `~/Applications/Ollie.app`. If Ollie was running, it reopens it right after
+  installing (so the iPhone app only drops for a few seconds); no need to `open` it again. `build_local.sh` does the same for Ollie Local.
 - `build_local.sh`: the same for Ollie Local (`-D OLLIE_LOCAL`, `~/Applications/Ollie Local.app`). Setup notes: `LOCAL.md`.
 - `Sources/PhoneLink.swift`: the iPhone app's link (Tailscale-only listener, pairing key + QR, ask/events/stop/voice). `Sources/PhoneScreen.swift`: the live screen for it.
 - `ios/`: the iPhone app (Xcode project, SwiftUI). Setup: `ios/README.md`.

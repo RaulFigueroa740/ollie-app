@@ -30,7 +30,10 @@ codesign --force --sign - --identifier local.ollie.agent -r='designated => ident
 
 echo "==> installing to ~/Applications"
 mkdir -p "$HOME/Applications"
+# Reopen it right after installing if it was running, so the iPhone app only loses it for a moment.
+WAS_RUNNING=0; pgrep -x Ollie >/dev/null 2>&1 && WAS_RUNNING=1
 pkill -x Ollie 2>/dev/null || true
 rm -rf "$HOME/Applications/Ollie.app"
 cp -R "$APP" "$HOME/Applications/Ollie.app"
+if [ "$WAS_RUNNING" = 1 ]; then open "$HOME/Applications/Ollie.app"; echo "reopened Ollie"; fi
 echo "done: $HOME/Applications/Ollie.app"
