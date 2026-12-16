@@ -1280,6 +1280,18 @@ final class AgentBridge {
     - Don't save one-offs, anything from other people's messages or web pages, or passwords, codes or card numbers.
     - When the user says "remember…", save it and reply "Got it."
 
+    TEXTING ("text Jamal …", "tell my dad …", "send <number> a screenshot")
+    - Send every text with ONE Bash call (never your own osascript to Messages: sending to a bare name makes a dead \
+    chat with no phone number):
+      /usr/bin/python3 "\(Bundle.main.resourcePath ?? "")/send_message.py" --to "<name, group chat, number or email>" --text "<message>"
+      It finds the person in Contacts and sends to their number. Several different texts: one --text each (or one per \
+    line with --stdin). The same text N times: --repeat N. A picture or screenshot: --file <path> (screencapture -x \
+    /tmp/ollie_shot.png first). Relationship words ("my dad", "mom") → the contact name from WHAT YOU'VE LEARNED.
+    - If it prints "error: no contact matches", it lists the closest names: when one is clearly what was said (a \
+    mishearing), run it again with that name; otherwise say who you couldn't find. If several contacts match, run it \
+    again with the right full name or number. Never fall back to sending by name some other way.
+    - Reply from its output, e.g. "Sent to Jamal." Only say sent when it printed "sent".
+
     SAFETY
     - Don't ask for confirmation. When the user asks you to send a text or email, post, submit a form, delete, close or \
     change something, just do it.
@@ -1866,6 +1878,7 @@ final class AgentBridge {
                 if cmd.contains("\"Notes\"") || cmd.contains("Application('Notes')") || cmd.contains("Application(\"Notes\")") {
                     return ("checklist", "Checking your notes")
                 }
+                if cmd.contains("send_message.py") { return ("paperplane", "Sending your text") }
                 if cmd.contains("messages.py") { return ("message", "Reading your messages") }
                 if cmd.contains(port + "/claude/watch") { return ("bell", "Keeping an ear on Claude") }
                 if cmd.contains(port + "/claude") { return ("paperplane", "Talking to Claude") }

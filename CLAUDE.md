@@ -270,6 +270,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   archived `attributedBody`, tapbacks skipped, names from the Contacts databases): `--hours 24`, `--chat "Mama"`, `--unread`.
   Needs **Full Disk Access** for Ollie; without it it prints `error: Full Disk Access…` and the persona reads the Messages
   window instead. `OLLIE_MESSAGES_DB=<file>` points it at a test database.
+- **Sending texts (`Resources/send_message.py`, copied into the bundle):** the persona's TEXTING section sends every text
+  through it: `--to "Jamal" --text "…"` (several `--text`, `--stdin` one per line, `--repeat N`, `--file <png>`, `--dry-run`).
+  It resolves the name to a phone number/email (Contacts databases, else the Contacts app over JXA, which only needs
+  Automation; group chats by name via chat.db or Messages) and sends to that handle (iMessage, SMS fallback). Sending to a
+  bare name made Messages open a dead chat with no number, so with no good match (score < 60) nothing is sent and it prints
+  the closest names; ties go to the most recently texted when chat.db is readable, else it lists them.
 - **Speak later (`POST /say` on 127.0.0.1:8180):** body = a line Ollie says once it's free (`Ollie.sayWhenFree`, plus the
   done ring). For reminders and "let me know when the download finishes" watchers the agent leaves running with `nohup`.
 - **Claude mode (`ClaudeMode`, `ClaudeApp`, `ClaudeWatcher` in their own files):** talk to the Claude desktop app's

@@ -1,0 +1,332 @@
+#!/usr/bin/python3
+"""Send a text (iMessage, else SMS) to a contact, always to their phone number or email.
+
+Sending to a bare name ("participant \"Jamal\"") makes Messages start a dead chat with no number,
+so this script finds the person first: in the Contacts databases when they can be read, else by
+asking the Contacts app. A group chat can be named too ("Family Chat"). A phone number or email
+is sent to as is. Nothing is sent when no contact matches: it prints the closest names instead.
+
+  send_message.py --to "Jamal" --text "hey"                  # one text
+  send_message.py --to "Papa" --text "hi" --text "it's Ollie" # several texts, in order
+  send_message.py --to "Jamal" --text "hi" --repeat 5          # the same text 5 times
+  send_message.py --to "305-555-0144" --file /tmp/shot.png     # a picture / file
+  send_message.py --to "Jamal" --stdin                         # one text per line on stdin
+  send_message.py --to "Jamal" --dry-run                       # only say who it would go to
+"""
+import argparse
+import difflib
+import glob
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import unicodedata
+
+AB_DIR = os.path.expanduser("~/Library/Application Support/AddressBook")
+CHAT_DB = os.environ.get("OLLIE_MESSAGES_DB") or os.path.expanduser("~/Library/Messages/chat.db")
+
+
+def norm(s):
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode()
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", s.lower()).split())
+
+
+def handle_of(s):
+    """A phone number or email typed as the recipient, normalized; else None."""
+    s = s.strip()
+    if re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-zA-Z]{2,}", s):
+        return s.lower()
+    if re.fullmatch(r"\+?[\d\s().\-]{7,}", s):
+        d = re.sub(r"\D", "", s)
+        if s.startswith("+"):
+            return "+" + d
+        if len(d) == 10:
+            return "+1" + d
+        if len(d) == 11 and d.startswith("1"):
+            return "+" + d
+        return d
+    return None
+
+
+def phone(num):
+    return handle_of(num) or num
+
+
+# ---------- contacts ----------
+
+def contacts_sqlite():
+    """[{name, nick, phones:[(label, number)], emails:[…]}] from the AddressBook databases, or None if unreadable."""
+    paths = glob.glob(AB_DIR + "/Sources/*/AddressBook-v22.abcddb") + [AB_DIR + "/AddressBook-v22.abcddb"]
+    people, readable = {}, False
+    for p in paths:
+        if not os.path.exists(p):
+            continue
+        try:
+            c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=2)
+            rows = c.execute("SELECT Z_PK, ZFIRSTNAME, ZLASTNAME, ZNICKNAME, ZORGANIZATION FROM ZABCDRECORD").fetchall()
+            readable = True
+            local = {}
+            for pk, first, last, nick, org in rows:
+                name = " ".join(x.strip() for x in (first, last) if x and x.strip()) or (org or "").strip()
+                if name or nick:
+                    local[pk] = {"name": name or nick, "nick": (nick or "").strip(), "phones": [], "emails": []}
+            for owner, num, label in c.execute("SELECT ZOWNER, ZFULLNUMBER, ZLABEL FROM ZABCDPHONENUMBER"):
+                if owner in local and num:
+                    local[owner]["phones"].append((label or "", num))
+            for owner, addr in c.execute("SELECT ZOWNER, ZADDRESS FROM ZABCDEMAILADDRESS"):
+                if owner in local and addr:
+                    local[owner]["emails"].append(addr)
+            c.close()
+            for pk, v in local.items():
+                people[(p, pk)] = v
+        except sqlite3.Error:
+            continue
+    return list(people.values()) if readable else None
+
+
+def osa(script, *args, lang="JavaScript", timeout=30):
+    cmd = ["osascript"] + (["-l", "JavaScript"] if lang == "JavaScript" else []) + ["-e", script] + list(args)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).strip())
+    return r.stdout.strip()
+
+
+def app_running(name):
+    return subprocess.run(["pgrep", "-xq", name]).returncode == 0
+
+
+def contacts_app():
+    """Same shape, read through the Contacts app (needs only Automation permission). Quits it again if it was closed."""
+    was_open = app_running("Contacts")
+    js = """
+    const C = Application("Contacts");
+    const ps = C.people;
+    const names = ps.name(), nicks = ps.nickname(), phones = ps.phones.value(),
+          labels = ps.phones.label(), emails = ps.emails.value();
+    JSON.stringify(names.map((n, i) => ({name: n || "", nick: nicks[i] || "",
+        phones: (phones[i] || []).map((v, j) => [(labels[i] || [])[j] || "", v]),
+        emails: emails[i] || []})));
+    """
+    try:
+        return json.loads(osa(js, timeout=60))
+    finally:
+        if not was_open:
+            subprocess.run(["osascript", "-e", 'tell application "Contacts" to quit'], capture_output=True)
+
+
+def score(query, *names):
+    """How well `query` names this contact: 100 exact … ~40 a likely mishearing, 0 no match."""
+    q = norm(query)
+    best = 0.0
+    for n in names:
+        n = norm(n)
+        if not n or not q:
+            continue
+        words = n.split()
+        if q == n:
+            s = 100
+        elif q in words or q == words[0]:
+            s = 92
+        elif " ".join(q.split()) in n and all(w in words for w in q.split()):
+            s = 88
+        elif any(w.startswith(q) for w in words) and len(q) >= 3:
+            s = 75
+        elif q in n and len(q) >= 3:
+            s = 65
+        else:
+            r = max([difflib.SequenceMatcher(None, q, n).ratio()] +
+                    [difflib.SequenceMatcher(None, q, w).ratio() for w in words])
+            s = 55 * r if r >= 0.7 else 0
+        best = max(best, s)
+    return best
+
+
+def best_number(person):
+    phones = person["phones"]
+    for want in ("iphone", "mobile", "cell"):
+        for label, num in phones:
+            if want in (label or "").lower():
+                return phone(num)
+    if phones:
+        return phone(phones[0][1])
+    if person["emails"]:
+        return person["emails"][0].lower()
+    return None
+
+
+# ---------- group chats ----------
+
+def group_chats():
+    """[(name, chat id)] of named chats, from chat.db or the Messages app."""
+    try:
+        db = sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True, timeout=2)
+        rows = db.execute("SELECT display_name, guid FROM chat WHERE display_name IS NOT NULL AND display_name != ''").fetchall()
+        db.close()
+        return rows
+    except sqlite3.Error:
+        pass
+    try:
+        out = osa('const M = Application("Messages"); JSON.stringify(M.chats().map(c => [c.name() || "", c.id()]))')
+        return [(n, i) for n, i in json.loads(out) if n]
+    except Exception:
+        return []
+
+
+def last_texted(handles):
+    """handle → how recently it was texted (bigger = more recent), when chat.db can be read."""
+    try:
+        db = sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True, timeout=2)
+        out = {}
+        for h in handles:
+            d = re.sub(r"\D", "", h)[-10:] if "@" not in h else h
+            row = db.execute("SELECT MAX(m.date) FROM message m JOIN handle h ON h.ROWID = m.handle_id "
+                             "WHERE h.id LIKE ?", (f"%{d}",)).fetchone()
+            out[h] = row[0] or 0
+        db.close()
+        return out
+    except sqlite3.Error:
+        return {}
+
+
+# ---------- resolve ----------
+
+def resolve(to):
+    """('person'|'chat', handle or chat id, shown name). Raises LookupError with a helpful message."""
+    h = handle_of(to)
+    if h:
+        return "person", h, h
+
+    people = contacts_sqlite()
+    if people is None:
+        try:
+            people = contacts_app()
+        except Exception as e:
+            raise LookupError(f"error: can't read Contacts ({e}). Let Ollie control Contacts in System Settings → "
+                              "Privacy & Security → Automation, or text by number.")
+
+    scored = []
+    for p in people:
+        s = score(to, p["name"], p["nick"])
+        if s and best_number(p):
+            scored.append((s, p))
+    scored.sort(key=lambda x: -x[0])
+
+    chats = [(score(to, n), n, cid) for n, cid in group_chats()]
+    chats = sorted([c for c in chats if c[0] >= 88], key=lambda c: -c[0])
+    if chats and (not scored or chats[0][0] > scored[0][0]):
+        return "chat", chats[0][2], chats[0][1]
+
+    if not scored or scored[0][0] < 60:
+        close = ", ".join(p["name"] for _, p in scored[:5]) or "none"
+        raise LookupError(f"error: no contact matches \"{to}\". Closest: {close}. Nothing was sent. "
+                          "Run again with --to set to one of these names if one is clearly what was said, "
+                          "or with a phone number.")
+
+    top = scored[0][0]
+    tied = [p for s, p in scored if s >= top - 2]
+    # Same person saved twice with the same number isn't a real tie.
+    uniq = {}
+    for p in tied:
+        uniq.setdefault(best_number(p), p)
+    tied = list(uniq.values())
+    if len(tied) > 1:
+        recent = last_texted([best_number(p) for p in tied])
+        if recent and any(recent.values()):
+            tied.sort(key=lambda p: -recent.get(best_number(p), 0))
+            return "person", best_number(tied[0]), tied[0]["name"]
+        listing = "; ".join(f"{p['name']} ({best_number(p)})" for p in tied[:6])
+        raise LookupError(f"error: several contacts match \"{to}\": {listing}. Nothing was sent. "
+                          "Run again with --to set to the full name or the number of the right one.")
+    p = tied[0]
+    return "person", best_number(p), p["name"]
+
+
+# ---------- send ----------
+
+SEND = """
+on run argv
+    set kind to item 1 of argv
+    set target to item 2 of argv
+    set filePath to item 3 of argv
+    set msgs to {}
+    if (count of argv) > 3 then set msgs to items 4 thru -1 of argv
+    tell application "Messages"
+        if kind is "chat" then
+            set dest to chat id target
+            repeat with m in msgs
+                send (m as text) to dest
+            end repeat
+            if filePath is not "" then send (POSIX file filePath) to dest
+            return "sent"
+        end if
+        try
+            set dest to participant target of (1st account whose service type = iMessage)
+            repeat with m in msgs
+                send (m as text) to dest
+            end repeat
+            if filePath is not "" then send (POSIX file filePath) to dest
+            return "sent"
+        on error e1
+            set dest to participant target of (1st account whose service type = SMS)
+            repeat with m in msgs
+                send (m as text) to dest
+            end repeat
+            if filePath is not "" then send (POSIX file filePath) to dest
+            return "sent by SMS"
+        end try
+    end tell
+end run
+"""
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--to", required=True, help="contact name, group chat name, phone number or email")
+    ap.add_argument("--text", action="append", default=[], help="a text to send (repeat for several)")
+    ap.add_argument("--stdin", action="store_true", help="also send each non-empty stdin line as its own text")
+    ap.add_argument("--repeat", type=int, default=1, help="send the texts this many times")
+    ap.add_argument("--file", default="", help="a picture or file to send after the texts")
+    ap.add_argument("--dry-run", action="store_true", help="only print who it would go to")
+    a = ap.parse_args()
+
+    texts = [t for t in a.text if t.strip()]
+    if a.stdin:
+        texts += [l.rstrip("\n") for l in sys.stdin if l.strip()]
+    texts = texts * max(1, a.repeat)
+    if a.file:
+        a.file = os.path.abspath(os.path.expanduser(a.file))
+        if not os.path.exists(a.file):
+            print(f"error: no file at {a.file}. Nothing was sent.")
+            return 1
+    if not texts and not a.file and not a.dry_run:
+        print("error: nothing to send (give --text, --stdin or --file).")
+        return 1
+
+    try:
+        kind, target, shown = resolve(a.to)
+    except LookupError as e:
+        print(e)
+        return 1
+
+    where = f"{shown} ({target})" if shown != target else target
+    if kind == "chat":
+        where = f"group chat \"{shown}\""
+    if a.dry_run:
+        print(f"would send to {where}")
+        return 0
+
+    try:
+        how = osa(SEND, kind, target, a.file, *texts, lang="AppleScript", timeout=max(30, 2 * len(texts) + 10))
+    except Exception as e:
+        print(f"error: Messages couldn't send to {where}: {e}")
+        return 1
+    n = len(texts) + (1 if a.file else 0)
+    print(f"{how} to {where}: {n} message{'s' if n != 1 else ''}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
