@@ -272,8 +272,9 @@ final class GestureEngine {
     private var fistHold: FistHold?
     private var fistSmall = false
     private var pinchRun: (since: Double, frames: Int)?
-    private var pinch: (since: Double, start: CGPoint, anchor: CGPoint, dragged: Bool, open: Int, vol: Int)?
+    private var pinch: (since: Double, start: CGPoint, anchor: CGPoint, dragged: Bool, open: Int, vol: Int, off: Int)?
     private var snapReady = 0
+    private var snapReach: CGFloat = 0
     private var snapArmed: (t: Double, reach: CGFloat)?
 
     init(model: HandModel) { self.model = model }
@@ -285,7 +286,7 @@ final class GestureEngine {
 
     private func clearHand() {
         raw = []; pose = .none; poseFrames = 0; poseSure = 0; firedPose = .none; trail = []; rest = nil; stroke = nil
-        fistHold = nil; fistSmall = false; pinchRun = nil; pinch = nil; snapReady = 0; snapArmed = nil
+        fistHold = nil; fistSmall = false; pinchRun = nil; pinch = nil; snapReady = 0; snapReach = 0; snapArmed = nil
     }
 
     /// Every camera frame goes in, with or without a hand. Out comes whatever was just gestured (usually nothing).
@@ -355,10 +356,11 @@ final class GestureEngine {
         let tu = model.tuning, k = tu.k("snap")
         if h.thumbMiddle < tu.snapTouch, h.thumbIndex > max(0.45, tu.snapTouch + 0.1), h.thumbIndex < 8 {
             snapReady += 1
-            if snapReady >= Int((2 * k).rounded(.up)) { snapArmed = (t, h.midReach) }
+            snapReach = max(snapReach, h.midReach)
+            if snapReady >= Int((2 * k).rounded(.up)) { snapArmed = (t, snapReach) }
             return false
         }
-        snapReady = 0
+        snapReady = 0; snapReach = 0
         guard let a = snapArmed, t - a.t <= 0.3 else { snapArmed = nil; return false }
         if h.thumbMiddle > max(0.6, tu.snapTouch + 0.3), h.thumbMiddle < 8, h.midReach < a.reach - tu.snapDrop * k {
             snapArmed = nil
@@ -403,7 +405,10 @@ final class GestureEngine {
     private func pinching(_ h: Hand, _ c: (pose: HandPose, votes: Int, d: Float), _ t: Double, presented: Bool, out: inout [Event]) {
         let tu = model.tuning, k = tu.k("pinch")
         if var p = pinch {
-            if h.thumbIndex <= tu.pinchTouch * 1.7, let at = h.pinchAt {
+            // Let go: the fingertips came apart, or the hand has clearly become some other shape.
+            p.off = c.pose == .pinch ? 0 : p.off + 1
+            let at = h.palm     // the whole hand has to move, not just the fingers letting go
+            if h.thumbIndex <= tu.pinchTouch * 1.7, p.off < 5 {
                 p.open = 0
                 let first = 0.07 * k, step: CGFloat = 0.04
                 if !p.dragged {
@@ -425,8 +430,8 @@ final class GestureEngine {
                 pinch = p
             } else {
                 p.open += 1
-                if p.open >= 2 {
-                    if !p.dragged, t - p.since <= 1.0, let at = h.pinchAt, gdist(at, p.start) < 0.08, t >= quietUntil {
+                if p.open >= 2 || p.off >= 5 {
+                    if !p.dragged, t - p.since <= 1.0, gdist(at, p.start) < 0.08, t >= quietUntil {
                         out.append(Event(kind: .pinchTap, t: t))
                     }
                     pinch = nil; pinchRun = nil
@@ -439,8 +444,8 @@ final class GestureEngine {
         guard like, presented, t >= quietUntil, bud == nil else { if !like { pinchRun = nil }; return }
         if pinchRun == nil { pinchRun = (t, 0) }
         pinchRun!.frames += 1
-        if pinchRun!.frames >= 3, t - pinchRun!.since >= 0.12 * Double(k * k), let at = h.pinchAt {
-            pinch = (t, at, at, false, 0, 0)
+        if pinchRun!.frames >= 3, t - pinchRun!.since >= 0.12 * Double(k * k) {
+            pinch = (t, h.palm, h.palm, false, 0, 0, 0)
             pinchRun = nil; rest = nil; stroke = nil
         }
     }
@@ -518,7 +523,7 @@ final class GestureEngine {
             var fh = fistHold ?? FistHold(start: t, at: h.palm, last: t)
             if gdist(h.palm, fh.at) > Self.fistMaxDrift { fh = FistHold(start: t, at: h.palm, last: t) }   // moving: start over
             fh.frames += 1; fh.last = t
-            if c.pose == .fist, c.votes >= 6 { fh.sure += 1 }
+            if c.pose == .fist, c.votes >= 5 { fh.sure += 1 }
             fistHold = fh
             if t - fh.start >= Self.fistHoldSecs * k {
                 let share = Double(fh.sure) / Double(fh.frames)
@@ -680,24 +685,25 @@ enum GestureFit {
         return out
     }
 
-    /// Snaps: thumb + middle together (2+ frames), then within 0.35 s apart. `touch` is how close they were,
-    /// `drop` how far the middle tip came back toward the wrist (palm lengths).
+    /// Snaps: thumb + middle together (2+ frames), then within 0.35 s apart. `touch` is how close they were held,
+    /// `drop` how far the middle tip came back toward the wrist from where it was held (palm lengths).
     static func snaps(_ h: [Hand]) -> [(touch: CGFloat, drop: CGFloat)] {
         var out: [(touch: CGFloat, drop: CGFloat)] = []
-        var run = 0, i = 0
+        var run: [Int] = []
+        var i = 0
         while i < h.count {
             let e = h[i]
-            if e.thumbMiddle < 0.5, e.thumbIndex > 0.35 { run += 1; i += 1; continue }
-            if run >= 2 {
-                let arm = h[i - 1]
+            if e.thumbMiddle < 0.5, e.thumbIndex > 0.35, e.thumbIndex < 8 { run.append(i); i += 1; continue }
+            if run.count >= 2, let last = run.last {
+                let top = run.map { h[$0].midReach }.max() ?? 0
                 var best: CGFloat = 0, k = i
-                while k < h.count, h[k].t - arm.t <= 0.35 {
-                    if h[k].thumbMiddle > 0.6, h[k].thumbMiddle < 8 { best = max(best, arm.midReach - h[k].midReach) }
+                while k < h.count, h[k].t - h[last].t <= 0.35 {
+                    if h[k].thumbMiddle > 0.6, h[k].thumbMiddle < 8 { best = max(best, top - h[k].midReach) }
                     k += 1
                 }
-                if best > 0.05 { out.append((arm.thumbMiddle, best)); i = k; run = 0; continue }
+                if best > 0.05 { out.append((pct(run.map { h[$0].thumbMiddle }, 0.5), best)); i = k; run = []; continue }
             }
-            run = 0
+            run = []
             i += 1
         }
         return out
@@ -739,8 +745,13 @@ enum GestureFit {
         let throwHands = hands(rec, "throw")
         let reps = bursts(throwHands, low: low, high: high)
         if !reps.isEmpty {
-            add("bud", every(reps.flatMap { $0.pre.map { throwHands[$0] } }, 1, cap: 45), step: stepIndex["throw"] ?? 0)
-            add("open", every(reps.flatMap { $0.post.map { throwHands[$0] } }, 1, cap: 30), step: stepIndex["throw"] ?? 0)
+            // …unless a frame is plainly one of the other shapes (a fist made between throws must not become "ready to throw").
+            var known = HandModel(samples: samples)
+            rejects(&known)
+            let pre = reps.flatMap { $0.pre.map { throwHands[$0] } }.filter { [.bud, .other].contains(known.classify($0).pose) }
+            let post = reps.flatMap { $0.post.map { throwHands[$0] } }.filter { [.open, .other].contains(known.classify($0).pose) }
+            add("bud", every(pre, 1, cap: 45), step: stepIndex["throw"] ?? 0)
+            add("open", every(post, 1, cap: 30), step: stepIndex["throw"] ?? 0)
             tu.budSpread = min(low, max(tu.budSpread, pct(reps.map(\.bud), 0.8) * 1.4))
             let peak = pct(reps.map(\.peak), 0.5)
             tu.burstSpread = min(max(high, 0.7 * peak), 0.9 * peak)
@@ -781,8 +792,13 @@ enum GestureFit {
         var m = HandModel(samples: samples)
         m.tuning = tu
         prune(&m)
-        // A frame farther than this from a shape's samples isn't that shape: 3× the typical gap between a sample and
-        // its nearest same-shape neighbour (not counting the frames right next to it).
+        rejects(&m)
+        return m
+    }
+
+    /// A frame farther than this from a shape's samples isn't that shape: 3× the typical gap between a sample and
+    /// its nearest same-shape neighbour (not counting the frames right next to it).
+    private static func rejects(_ m: inout HandModel) {
         for label in Set(m.samples.map(\.label)) {
             let mine = m.samples.filter { $0.label == label }
             var gaps: [CGFloat] = []
@@ -795,7 +811,6 @@ enum GestureFit {
             }
             m.reject[label] = Float(clamp(3 * (gaps.isEmpty ? 0.12 : pct(gaps, 0.5)), 0.25, 0.55))
         }
-        return m
     }
 
     /// Drops the frames that don't look like the rest of their own shape (the hand was still getting into it).
@@ -831,11 +846,15 @@ enum GestureFit {
         return out
     }
 
-    private static func accidents(_ res: [String: [GestureEngine.Kind: Int]]) -> [String: Int] {
-        var bad: [String: Int] = [:]
-        for (step, n) in res {
+    /// Per gesture group: what fired in a step that didn't ask for it ("relaxed: pinchTap ×1").
+    private static func accidents(_ res: [String: [GestureEngine.Kind: Int]]) -> [String: (n: Int, what: [String])] {
+        var bad: [String: (n: Int, what: [String])] = [:]
+        for (step, n) in res.sorted(by: { $0.key < $1.key }) {
             let fine = (wanted[step] ?? []).union(harmless[step] ?? [])
-            for (k, c) in n where !fine.contains(k) { bad[k.group, default: 0] += c }
+            for (k, c) in n.sorted(by: { $0.key.rawValue < $1.key.rawValue }) where !fine.contains(k) {
+                bad[k.group, default: (0, [])].n += c
+                bad[k.group]!.what.append("\(k.rawValue) ×\(c) in \"\(step)\"")
+            }
         }
         return bad
     }
@@ -854,7 +873,7 @@ enum GestureFit {
         let base = Dictionary(uniqueKeysWithValues: ["swipe", "throw", "snap"].map { ($0, hits(res, group: $0)) })
         var stuck = Set<String>()
         for _ in 0..<8 {
-            let bad = accidents(res).filter { $0.value > 0 && !stuck.contains($0.key) }
+            let bad = accidents(res).filter { !stuck.contains($0.key) }
             if bad.isEmpty { break }
             for g in bad.keys.sorted() {
                 let now = m.tuning.k(g)
@@ -865,10 +884,10 @@ enum GestureFit {
                 let need = base[g].map { max(1, $0 * 6 / 10) } ?? 0
                 if hits(r, group: g) >= need {
                     m = trial; res = r
-                    log("\(g) fired by accident \(bad[g] ?? 0)×: stricter ×\(fmt(now * 1.15))")
+                    log("by accident: \(bad[g]!.what.joined(separator: ", ")) → \(g) stricter ×\(fmt(now * 1.15))")
                 } else {
                     stuck.insert(g)
-                    log("\(g) fired by accident \(bad[g] ?? 0)×, but stricter would miss the real ones: left at ×\(fmt(now))")
+                    log("by accident: \(bad[g]!.what.joined(separator: ", ")), but stricter would miss the real ones: \(g) left at ×\(fmt(now))")
                 }
             }
         }
@@ -879,7 +898,7 @@ enum GestureFit {
             let want = reps[id] ?? 3
             rep.caught.append((names[id] ?? id, min(got, want), want))
         }
-        rep.falseAlarms = accidents(res).values.reduce(0, +)
+        rep.falseAlarms = accidents(res).values.reduce(0) { $0 + $1.n }
         // Shapes: each sample judged by the others (not its own neighbours in time).
         var right: [String: Int] = [:], of: [String: Int] = [:], mixed: [String: Int] = [:]
         for (i, s) in m.samples.enumerated() where i % 2 == 0 && s.label != "other" {

@@ -143,3 +143,36 @@ struct CoachView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+
+extension EyesCoach {
+    /// `Ollie --eyes-coach-sheet out.png`: the onboarding window in a few of its states, as one image, for checking.
+    @MainActor static func sheet(to path: String) {
+        var rng = GestureTest.RNG(s: 5)
+        func hand(_ shape: String) -> [CGPoint?] {
+            var c = GestureTest.Clip(seed: 3, shape: shape)
+            c.hold(0.04)
+            _ = rng.next()
+            let f = c.frames[0]
+            return (0..<HJ.count).map { CGPoint(x: CGFloat(f.j[2 * $0]), y: CGFloat(f.j[2 * $0 + 1])) }
+        }
+        let steps = GestureTrainer.steps
+        let shots: [(GestureTrainer.View, [CGPoint?])] = [
+            (.init(index: 0, show: steps[0].show, phase: .ready), []),
+            (.init(index: 0, show: steps[0].show, phase: .recording, progress: 0.6, handSeen: true), hand("open")),
+            (.init(index: 10, show: steps[10].show, phase: .recording, progress: 0.4, reps: 2, want: 5, handSeen: true), hand("bud")),
+            (.init(index: 12, show: "Studying your hands…", phase: .studying, progress: 1), []),
+        ]
+        let row = HStack(spacing: 12) {
+            ForEach(0..<shots.count, id: \.self) { i in
+                CoachView(st: { let s = CoachState(); s.view = shots[i].0; s.joints = shots[i].1; return s }())
+                    .frame(width: CoachView.width + 40, height: 470)
+            }
+        }
+        .padding(12).background(Color(white: 0.35))
+        let r = ImageRenderer(content: row)
+        r.scale = 1
+        guard let cg = r.cgImage else { print("render failed"); return }
+        try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        print("wrote \(path)")
+    }
+}

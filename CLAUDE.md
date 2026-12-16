@@ -156,38 +156,56 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   `labels`, `pid`, `window_id`) for questions like "how many fingers"; for "what am I holding" the persona has the agent
   view the window's image itself with cua-driver `get_window_state` (`include_accessibility_tree:false`). Tracking runs ~25–30 fps. Left/right on faces are as seen on screen (Photo Booth mirrors).
   Needs **Screen Recording** for Ollie; without it both endpoints return an error and macOS is asked.
-- **Eyes (`Eyes`, in `Sources/Eyes.swift`):** camera hand gestures. Triple-tap the talk key (3 taps < 0.3 s each, within
-  1.2 s; `AppDelegate.fnUp`), say "eyes on"/"eyes off", menu → Eyes, or `GET /eyes?on=1|0` on 127.0.0.1:8180. Opens the
-  built-in camera (AVCaptureSession, 640x480, not mirrored; x is flipped in code so +x is the user's right) and runs Vision
-  hand pose (1 hand) on every frame (~30 fps; measured: Vision ~6 ms, camera ~60 ms behind). Everything is learned from
-  the user, not rule-based: with no current `gestures.json` in the working dir (`HandModel.currentVersion`, now 2; an older
-  file is ignored), turning eyes on starts a ~1 min onboarding (card + voice, 2.6 s to get ready, then "● Recording"):
-  open hand, close-up fist, thumbs up, point, pinch, thumb+middle "ready to snap" (3 s each), then real motion: swipe
-  left/right and up/down (5 s each; their open-hand frames are also kept as "open" samples), snap three times (5 s), and
-  "move your hand around" as the no-gesture class (4 s). A step with too little seen is retried once, else defaults.
-  The motion steps set `HandModel.Tuning`: swipe travel = 0.55 × the median recorded stroke (largest move within 0.3 s,
-  clamped 0.07–0.22; flick = 0.9 × vertical), close-all fist size = 0.75 × the recorded fist's wrist→knuckle length,
-  snap touch = 1.5 × and drop = 0.6 × the recorded snaps' medians. Each frame's 21 joints, relative to the wrist in palm
-  lengths and turned so wrist→middle knuckle points up (tilt-free), go to a 7-nearest-neighbour vote (`HandModel`; ≥4
-  votes, and nearer than 3× the typical sample gap, else "other"). The log has the measured values ("eyes: calibrated …").
-  Re-learn: say "calibrate eyes" / "redo gestures" or `GET /eyes?calibrate=1`. "Sight on/off" also toggles eyes. Each gesture is its own shape, so none passes through another
-  (the old fist→spread / spread→fist pair did, and fired each other):
-  👍 thumbs up (0.15 s) → open Chrome (`open -a`). ✊ close everything has to be deliberate: a fist close to the camera
-  (wrist→knuckle ≥ the learned `fistSize`, default 0.15 frame heights), held still (palm drifts < 0.1) for 1 s, with ≥ 85% of those frames a clear fist
-  (≥ 6 of 7 votes), not within 0.8 s of a swipe → quit every regular app with an on-screen window (`terminate`, so unsaved
-  work still prompts; Finder hidden). The notch shows "Keep holding…" during the hold, or "Closer to the camera" if the
-  fist is too small. ✋ open hand swiped sideways ≥ learned `side` (default 0.16 frame-heights) (mostly open-hand frames) → next/previous window,
-  ordered left to right (AX raise + frontmost), or ⌃→/⌃← (next desktop) when the front window is full screen or it's the
-  only window. A swipe back within 0.7 s is the return stroke. Swipe up/down (open hand ≥ `vert` within 0.3 s, or a
-  pointing fingertip flick ≥ `flick` within 0.25 s) → ↓/↑ on YouTube Shorts / TikTok / Reels (URL from AppleScript, so macOS
-  asks once to let Ollie control the browser), else a page-ish scroll wheel. No swipe in the first 0.25 s a hand is seen.
-  🤏 pinch (learned pinch + thumb–index tips < 0.4 palm, 0.2 s) → `toggleComments`: runs `commentsJS` in the front YouTube
-  tab (Chrome `execute javascript` / Safari `do JavaScript`): Shorts = press the active video's comments button or the open
-  panel's close button; watch page = scroll to the comments or back to the top. Needs the browser's "Allow JavaScript
-  from Apple Events" (Chrome: View → Developer); without it Ollie says so in the chat. 🫰 snap (thumb + middle tips within `snapTouch`
-  for 2+ frames, index apart, then within 0.3 s apart with the middle tip ≥ `snapDrop` palm nearer the wrist) → eyes off. There is no
-  air pointer: the hand never moves the mouse. Pose = two matching frames; actions run on a background queue. The notch line shows "👁" + what it
-  sees. Turns itself off after 3 min with no hand. Needs **Camera** and Accessibility (to post mouse/key events).
+- **Eyes (`Eyes` in `Sources/Eyes.swift`, recognizer in `Sources/Gestures.swift`):** camera hand gestures. Triple-tap the
+  talk key (3 taps < 0.3 s each, within 1.2 s; `AppDelegate.fnUp`), say "eyes on"/"eyes off" ("sight on/off"), menu → Eyes, or
+  `GET /eyes?on=1|0` on 127.0.0.1:8180. `Eyes` is the camera (AVCaptureSession, 640x480, not mirrored; x is flipped in code so
+  +x is the user's right), Vision hand pose on every frame (up to 2 hands: it stays with the one it was following, else the
+  bigger; ~30 fps, Vision ~6 ms, camera ~60 ms behind) and what each gesture does. Each frame becomes a `HandFrame` (21 joints
+  in frame heights) and goes to `GestureEngine`, which has no camera in it, so the same code runs live, over the onboarding's
+  recording and in the self-test. The user's rule: precision first, it must never "go crazy and open stuff". So every
+  gesture needs a deliberate start, nothing counts in a hand's first 0.4 s in view or at the picture's edge, and after any
+  gesture there's a short quiet time:
+  - 🤌→🖐 **throw** (the user asked for this one): all five fingertips together ("bud" shape, held ≥ 0.12 s), then the hand
+    bursts open (fingertip spread ≥ learned `burstSpread` within `burstSecs`, an open-hand frame among them, and bigger in
+    view if the recorded throws all came toward the camera) → opens Google Chrome (`open -a`). A fist opening or fingertips
+    drifting apart slowly isn't it.
+  - ✋ **swipe**: open hand standing still (`rest`), one fast stroke along an axis (travel and top speed learned), then a
+    real stop (slow for ≥ 0.06 s, still out there, still open, still in view). So a hand coming into view, dropping away,
+    pulled off to the side, drifting or waving fires nothing (those were the old misfires). Sideways → next/previous window,
+    ordered left to right (AX raise + frontmost), or ⌃→/⌃← (next desktop) when the front window is full screen or the only
+    one. Up/down (or a pointing fingertip flick) → ↓/↑ on YouTube Shorts / TikTok / Reels (URL from AppleScript, so macOS
+    asks once to let Ollie control the browser), else a page-ish scroll. A stroke back within 1 s is the hand returning.
+  - 🤏 **pinch** (learned pinch shape + thumb–index within `pinchTouch`, 0.12 s): let go without moving = `toggleComments`
+    (runs `commentsJS` in the front YouTube tab via Chrome `execute javascript` / Safari `do JavaScript`; needs the browser's
+    "Allow JavaScript from Apple Events", else Ollie says so in the chat); hold and move the hand up/down = volume, one
+    media-key press per 0.04 frame heights (0.07 before the first).
+  - 🤘 **rock on** held 0.35 s → play/pause (media key). 👍 is learned but does nothing (it used to open Chrome).
+  - ✊ **close everything**: a fist close to the camera (wrist→knuckle ≥ learned `fistSize`), held still (drift < 0.1) for
+    1 s with ≥ 80% clear-fist frames → quit every regular app with an on-screen window (`terminate`, so unsaved work still
+    prompts; Finder hidden). The notch shows "Keep holding… ●●○○○", or "Closer to the camera".
+  - 🫰 **snap** (thumb + middle together for 2+ frames, index apart, then within 0.3 s apart with the middle tip dropped
+    toward the wrist) → eyes off. There is no air pointer: the hand never moves the mouse.
+  Shapes are learned, not rule-based: `HandModel` (gestures.json in the working dir, `currentVersion` 3; an older file is
+  ignored) holds the user's own samples; a frame's 21 joints, relative to the wrist in palm lengths and turned palm-up
+  (using the knuckle row when the hand points at the camera), go to a 7-nearest-neighbour vote (≥ 4 votes and nearer than
+  that shape's own reject distance, else "other"), tried mirrored too so the other hand works. Steady shape = 3 of the last
+  4 frames. With no current model, turning eyes on starts the onboarding (`GestureTrainer`, ~2 min, window `EyesCoach`
+  showing the tracked hand skeleton, a bar or a dot per rep, plus voice): eight held shapes (open, close-up fist, point,
+  pinch, fingertips together, rock, thumbs up, snap-ready; counted in seconds the hand was actually seen), then real moves
+  counted live (4 sideways swipes, 4 up/down, 5 throws, 3 snaps), then 10 s of "just be normal". Every frame is kept
+  (gestures-recording.json). `GestureFit.fit` then studies it: samples (minus frames that don't look like their own shape;
+  plus mid-swipe open hands, the frames right before/after each throw, and the "normal" frames as "other"), thresholds from
+  the user's own swipes/throws/snaps/fist/pinch, then it replays the whole recording through the engine and makes any
+  gesture that fired where it wasn't asked for stricter (`Tuning.strict`, ×1.15 a round) as long as the real ones are still
+  caught. The log has all of it ("eyes: throws 5: …", "by accident: … → pinch stricter"), a card + one spoken line report it.
+  Re-learn: "calibrate eyes" / "redo gestures", menu, or `GET /eyes?calibrate=1`. "Practice gestures" (`?practice=1`,
+  menu): for 30 s gestures are only named in the notch line, nothing runs. A soft "Pop" plays when a gesture lands.
+  The notch line shows "👁" + what it sees ("✋ Ready to swipe", "🤌 Now throw it"). Turns itself off after 3 min with no
+  hand. Needs **Camera** and Accessibility (to post key events).
+  Test without a camera: `Ollie --eyes-selftest` (`Sources/GestureTest.swift`; add `-v` for a trace): a made-up hand does the
+  onboarding at 30/18/24 fps and with shaky joints, then clips check each gesture fires once and ordinary movement fires
+  nothing. Run it after any change to Gestures.swift. `Ollie --eyes-fit` re-learns from the saved recording (after the
+  recognizer changed); `Ollie --eyes-coach-sheet out.png` renders the onboarding window.
 - **Become Ollie (`BecomeOllie`, in `Sources/BecomeOllie.swift`):** double-tap the talk key (2 taps < 0.3 s each, the second
   within 0.45 s of the first; it waits 0.45 s so a third tap still means Eyes; `AppDelegate.fnUp`), say "become Ollie" (also
   "box mode", "Ollie cursor"), menu → Become Ollie, or `GET /become?on=1|0` on 127.0.0.1:8180, and the user's own cursor turns into Ollie's orb (`OrbCursorHead` +
@@ -390,7 +408,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   chat rows · FullView · CompactView · open/close animation (IrisReveal, OrbPop, Shockwave) ·
   FnKeyWatcher · OrbCursor (unused) · ScreenShow/ScreenServer · AppDelegate (panel, menu bar, hotkey).
 - `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
-- `Sources/Eyes.swift`: camera hand gestures (calibration, learned shapes, window switching, YouTube comments, snap off).
+- `Sources/Eyes.swift`: camera hand gestures: the camera, the onboarding's plumbing, what each gesture does.
+- `Sources/Gestures.swift`: recognizing them (`GestureEngine`), the learned `HandModel`, `GestureFit`, `GestureTrainer`. No camera in it.
+- `Sources/EyesCoach.swift`: the onboarding window (hand skeleton, progress). `Sources/GestureTest.swift`: `--eyes-selftest`.
 - `Sources/BecomeOllie.swift`: "become Ollie" (your cursor is the orb; drag a box to ask about it).
 - `Sources/SideChat.swift`: the "sidechat" window (plain floating chat with Ollie, type box).
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).

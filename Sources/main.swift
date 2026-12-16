@@ -5874,6 +5874,10 @@ if CommandLine.arguments.contains("--local-ask") {
 // `Ollie --eyes-fit`: learn again from the saved onboarding recording (after the recognizer changed), then quit.
 if CommandLine.arguments.contains("--eyes-selftest") { exit(GestureTest.run() ? 0 : 1) }
 if CommandLine.arguments.contains("--eyes-fit") { exit(GestureTest.refit() ? 0 : 1) }
+if let i = CommandLine.arguments.firstIndex(of: "--eyes-coach-sheet"), i + 1 < CommandLine.arguments.count {
+    MainActor.assumeIsolated { EyesCoach.sheet(to: CommandLine.arguments[i + 1]) }
+    exit(0)
+}
 if let i = CommandLine.arguments.firstIndex(of: "--theme-sheet"), i + 1 < CommandLine.arguments.count {
     let saved = ThemeStore.shared.theme
     MainActor.assumeIsolated { ThemeSheet.render(to: CommandLine.arguments[i + 1]) }
