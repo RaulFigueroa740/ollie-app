@@ -7,6 +7,7 @@ struct ContentView: View {
     @EnvironmentObject var mac: MacLink
     @StateObject private var rec = Recorder()
     @State private var showSettings = false
+    @State private var showControls = false
     @State private var typing = false
     @State private var draft = ""
     @State private var downAt: Date?
@@ -34,6 +35,11 @@ struct ContentView: View {
         .background(ThemedBackground(theme: th, particles: !(landscape && showScreen)))
         .tint(th.accentColor)
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(mac).tint(th.accentColor) }
+        .sheet(isPresented: $showControls) {
+            MacControlsView().environmentObject(mac)
+                .presentationDetents([.height(220)])
+                .presentationDragIndicator(.visible)
+        }
         .onAppear(perform: updateFeed)
         .onChange(of: landscape) { _, _ in
             // Turned mid-hold: the orb that was held is gone, so keep listening hands-free (tap the orb to send).
@@ -92,6 +98,13 @@ struct ContentView: View {
                     .themedSurface(th, in: Circle(), fill: .clear)
             }
             .accessibilityLabel("Look: \(th.name)")
+            Button { showControls = true } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 17)).foregroundStyle(.secondary)
+                    .frame(width: 38, height: 38)
+                    .themedSurface(th, in: Circle(), fill: .clear)
+            }
+            .accessibilityLabel("Mac volume and brightness")
             Button { showScreen.toggle() } label: {
                 Image(systemName: "display")
                     .font(.system(size: 17)).foregroundStyle(showScreen ? Color.primary : Color.secondary)
@@ -158,6 +171,14 @@ struct ContentView: View {
                     }
                     .foregroundStyle(.white)
                     .accessibilityLabel(typing ? "Hide keyboard" : "Type instead")
+                    Button { showControls = true } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 16)).frame(width: 40, height: 40)
+                            .themedSurface(th, in: Circle(), fill: Color.black.opacity(0.6))
+                            .overlay(Circle().stroke(Color(white: 0.4)).opacity(th.glass ? 0 : 1))
+                    }
+                    .foregroundStyle(.white)
+                    .accessibilityLabel("Mac volume and brightness")
                     if mac.busy || mac.speaker.speaking {
                         Button { mac.stop() } label: {
                             Image(systemName: "stop.fill").font(.system(size: 15)).frame(width: 40, height: 40)

@@ -213,6 +213,19 @@ final class MacLink: ObservableObject {
         return o
     }
 
+    /// The Mac's volume, mute and screen brightness (`/phone/controls`): read them (nil) or set some
+    /// (`["volume": 40]`, 0…100), and get them back. Throws with a plain-words message.
+    func macControls(_ change: [String: Any]? = nil) async throws -> [String: Any] {
+        let body = try change.map { try JSONSerialization.data(withJSONObject: $0) }
+        let (d, code) = try await request("/phone/controls", method: change == nil ? "GET" : "POST", body: body,
+                                          headers: change == nil ? [:] : ["Content-Type": "application/json"], timeout: 8)
+        guard code == 200, let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
+            throw LinkError.http(code, code == 404 ? "Update Ollie on your Mac to change its volume and brightness from here."
+                                                    : Self.message(d))
+        }
+        return o
+    }
+
     /// Plain words for a failed call.
     static func describe(_ e: Error) -> String { explain(e) }
 
