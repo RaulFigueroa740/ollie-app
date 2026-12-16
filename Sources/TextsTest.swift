@@ -81,7 +81,10 @@ enum TextsTest {
             check("hours-old text is skipped", try s.scan(now: now).isEmpty)
 
             // Newer macOS: text only in the archived attributedBody.
-            var blob = Data("streamtyped\u{81}\u{e8}\u{03}\u{84}\u{01}@\u{84}\u{84}\u{84}\u{12}NSAttributedString\u{00}\u{84}\u{84}\u{08}NSObject\u{00}\u{85}\u{92}\u{84}\u{84}\u{84}\u{08}NSString\u{01}\u{94}\u{84}\u{01}+".utf8)
+            // Raw bytes (not a Swift string: "\u{94}" would be two UTF-8 bytes): header, "NSString", 5 bytes, length, text.
+            var blob = Data([0x04, 0x0B] + Array("streamtyped".utf8) + [0x81, 0xE8, 0x03, 0x84, 0x01, 0x40, 0x84, 0x84, 0x84, 0x12]
+                            + Array("NSAttributedString".utf8) + [0x00, 0x84, 0x84, 0x08] + Array("NSObject".utf8)
+                            + [0x00, 0x85, 0x92, 0x84, 0x84, 0x84, 0x08] + Array("NSString".utf8) + [0x01, 0x94, 0x84, 0x01, 0x2B])
             let long = String(repeating: "play some music ", count: 10).trimmed   // > 127 bytes: two-byte length
             blob.append(0x81); blob.append(UInt8(long.utf8.count & 0xff)); blob.append(UInt8(long.utf8.count >> 8))
             blob.append(contentsOf: Array(long.utf8))
