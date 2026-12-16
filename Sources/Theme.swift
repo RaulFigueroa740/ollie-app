@@ -100,6 +100,11 @@ struct Theme: Identifiable, Equatable {
               thinking: [0xF59E0B, 0xB45309, 0xFCD34D], working: [0xFB923C, 0xFACC15, 0xD97706],
               speaking: [0xFDE68A, 0xFFFFFF, 0xFBBF24], accent: 0xFBBF24, panel: 0x241803,
               particles: .stars, particleColors: [0xFDE68A, 0xFBBF24], title: [0xFDE68A, 0xFBBF24, 0xFFFBEB]),
+        Theme(id: "yellow", name: "Yellow", symbol: "sun.max.fill",
+              idle: [0xFDE047, 0xFACC15, 0xFEF08A], listening: [0xFEF08A, 0xFDE047, 0xFEFCE8],
+              thinking: [0xFACC15, 0xEAB308, 0xFDE047], working: [0xFDE047, 0xFACC15, 0xEAB308],
+              speaking: [0xFEF9C3, 0xFDE047, 0xFACC15], accent: 0xFDE047, panel: 0x262100,
+              title: [0xFEF08A, 0xFDE047, 0xFACC15]),
     ]
 
     /// "christmas theme", "theme ocean", "switch to the liquid glass theme" → that theme.

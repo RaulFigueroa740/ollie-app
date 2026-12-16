@@ -366,7 +366,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   (black at the notch fading to the theme's color, plus ambient particles), the orb's state palettes (`OllieState.palette`
   reads `Theme.current`), the orb cursor (trail, glow, particles, label edge), the shockwave and the checklist cards.
   Themes: Aurora (default, the original colors), Christmas (red/green/gold, snow, a Santa hat on every orb), Liquid Glass
-  (real `glassEffect` on macOS 26+, blur fallback), Sunset, Ocean, Forest, Neon, Halloween, Midnight, Candy, Gold.
+  (real `glassEffect` on macOS 26+, blur fallback), Sunset, Ocean, Forest, Neon, Halloween, Midnight, Candy, Gold, Yellow (all yellow, no particles).
   Pick one with the theme row's → arrow in the open notch panel (tap the row to step, right-click for the list), menu → Theme,
   or by voice ("Christmas theme", "next theme"). Stored as `ollie.theme`. `Ollie --theme-sheet out.png` renders every
   theme's open panel and orbs into one image and quits (NSView parts like the text field show as placeholders there).
