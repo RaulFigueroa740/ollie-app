@@ -848,7 +848,7 @@ struct HandModel: Codable {
 
     static var url: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Ollie/gestures.json")
+            .appendingPathComponent(Variant.name + "/gestures.json")
     }
     private static let nanSafe = JSONEncoder.NonConformingFloatEncodingStrategy.convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
 

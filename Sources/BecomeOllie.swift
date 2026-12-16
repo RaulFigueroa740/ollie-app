@@ -44,7 +44,7 @@ final class BecomeOllie {
         CGRect(x: s.frame.minX, y: mainHeight - s.frame.maxY, width: s.frame.width, height: s.frame.height)
     }
 
-    static let boxDir = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Application Support/Ollie/boxes", isDirectory: true)
+    static let boxDir = URL(fileURLWithPath: Variant.dataDir + "/boxes", isDirectory: true)
 
     func toggle() { isOn ? stop() : start() }
 

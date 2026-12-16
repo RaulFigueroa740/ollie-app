@@ -316,6 +316,24 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   as is (`awaitingAnswer`). Otherwise Ollie says "Done. <first two sentences>" (plus the done ring) for a change, or the
   answer for a question, and listens again. A leading "Ollie," still goes to the project here. "Let's work on <another
   project>" switches; "done with the project" / "stop working on…" / "that's all" leaves (a chat still working becomes a job).
+- **Ollie Local (`Sources/LocalBrain.swift`, `Sources/Variant.swift`, `build_local.sh`, `LOCAL.md`):** a second app from the
+  same sources with a local model (Ollama, 127.0.0.1:11434) as the brain. `build_local.sh` compiles with `-D OLLIE_LOCAL`
+  into `~/Applications/Ollie Local.app` (bundle id `local.ollie.local`, executable `OllieLocal`, green-tinted icon via
+  `Resources/tint_icon.swift`). `Variant` holds everything that differs: name, data folder (`Application Support/Ollie Local`),
+  log (`Logs/Ollie Local.log`), screen-server port **8190**, Cua session "Ollie Local"; whisper/kokoro/avatar are reused from
+  Ollie's folder (`Variant.engineDir`). The main build is unchanged (`Brain` = `AgentBridge`; LocalBrain.swift is all inside
+  `#if OLLIE_LOCAL`). `LocalBridge` has AgentBridge's surface (send/stop/reset/events) and runs its own agent loop: streams
+  `/api/chat` with tools, runs the calls, feeds results back (max 24 rounds), ends when the model answers without tools.
+  Tools: `bash` (output to a temp file so `nohup … &` can't hang it) and six slim wrappers over Cua Driver's MCP
+  (`CuaClient`, behind cua_cursor_proxy.py): list_windows, read_window (= get_window_state), click, type_text,
+  press_keys (press_key/hotkey), scroll. Cua's real schemas (~200 KB) are too big for small models. The persona is
+  `AgentBridge.fullPrompt` adapted by `LocalBridge.systemPrompt` (CLAUDE / CLAUDE CHATS sections dropped, Cua advice
+  rewritten, port 8190, date + TOOLS section). Thinking is switched off where possible (`Ollama.think`); always-thinking
+  models (template opens <think> with no switch, e.g. qwen3:4b) get think on so the reasoning stays out of the reply.
+  Emoji are stripped. Model: menu → Model (installed tool models, `ollie.localModel`), notch chip cycles; default
+  `qwen3:8b`. Missing Ollama/model → `LocalSetup` card with steps (and starts Ollama if installed). The Learner uses
+  `LocalBridge.complete`. Test headless: `OllieLocal --local-ask "…"` (prints steps + per-round timings);
+  `--persona-local` prints the prompt. Both apps listen to Fn: run one at a time or change one's Talk Key.
 - **Push-to-talk (`FnKeyWatcher` → `AppDelegate.fnDown/fnUp/fnCancel` → `Ollie.pttBegin/pttEnd`):**
   On this Mac, Fn never arrives as a key event (not even to a session event tap), so Fn is read
   straight from the keyboard over IOKit HID (`installHID`: Apple vendor page 0xFF / 0xFF01,
@@ -381,12 +399,17 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
 - `Resources/kokoro_server.py`, `Resources/install_kokoro.sh`: the Kokoro voice server and its installer.
 - `Resources/cua_cursor_proxy.py`: relay in front of `cua-driver mcp` that keeps Cua's agent cursor on screen.
 - `build.sh`: compiles, builds the icon, signs, installs to `~/Applications/Ollie.app`.
+- `build_local.sh`: the same for Ollie Local (`-D OLLIE_LOCAL`, `~/Applications/Ollie Local.app`). Setup notes: `LOCAL.md`.
+- `Sources/Variant.swift`: what differs between Ollie and Ollie Local (name, data folder, port, log). `Sources/LocalBrain.swift`:
+  the Ollama brain (local build only).
 
 ## Build & debug
 
 ```bash
 ./build.sh && open ~/Applications/Ollie.app
+./build_local.sh && open ~/Applications/Ollie\ Local.app   # the Ollama variant (see LOCAL.md)
 ```
+- When you change shared code, make sure both build: `./build_local.sh` doesn't touch Ollie.app.
 
 - Log: `~/Library/Logs/Ollie.log`: launch with Accessibility and Input Monitoring status, key tap and HID status,
   each talk-key down/up, and what was heard (chars, mic buffers, peak level).

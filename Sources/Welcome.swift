@@ -13,7 +13,7 @@ final class Welcome: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     static let shared = Welcome()
 
     static var dataDir: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Ollie/avatar")
+        URL(fileURLWithPath: Variant.engineDir("avatar"), isDirectory: true)
     }
     static var hasAvatar: Bool {
         let fm = FileManager.default

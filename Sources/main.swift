@@ -713,7 +713,7 @@ enum VoiceChoice {
 
 /// Tiny debug log: ~/Library/Logs/Ollie.log
 func olog(_ s: String) {
-    let url = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Ollie.log")
+    let url = URL(fileURLWithPath: Variant.logFile)
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     let line = "\(f.string(from: Date())) \(s)\n"
@@ -732,7 +732,7 @@ func olog(_ s: String) {
 final class Whisper {
     static let shared = Whisper()
 
-    static let dir = NSHomeDirectory() + "/Library/Application Support/Ollie/whisper"
+    static let dir = Variant.engineDir("whisper")
     private let server = Whisper.dir + "/bin/whisper-server"
     private let model = Whisper.dir + "/models/ggml-large-v3-turbo-q5_0.bin"
     private let base = URL(string: "http://127.0.0.1:8178")!
@@ -779,7 +779,7 @@ final class Whisper {
             p.executableURL = URL(fileURLWithPath: self.server)
             p.arguments = ["-m", self.model, "--host", "127.0.0.1", "--port", "8178",
                            "-t", "8", "-l", "en", "-nt", "-sns"]
-            let logURL = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Ollie-whisper.log")
+            let logURL = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/\(Variant.name)-whisper.log")
             FileManager.default.createFile(atPath: logURL.path, contents: nil)
             if let h = try? FileHandle(forWritingTo: logURL) { p.standardOutput = h; p.standardError = h }
             p.terminationHandler = { [weak self] t in
@@ -928,7 +928,7 @@ final class Whisper {
 final class Kokoro {
     static let shared = Kokoro()
 
-    static let dir = NSHomeDirectory() + "/Library/Application Support/Ollie/kokoro"
+    static let dir = Variant.engineDir("kokoro")
     private let python = Kokoro.dir + "/venv/bin/python"
     private let models = Kokoro.dir + "/models"
     private var script: String { (Bundle.main.resourcePath ?? "") + "/kokoro_server.py" }
@@ -974,7 +974,7 @@ final class Kokoro {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: self.python)
             p.arguments = [self.script, self.models, "8179"]
-            let logURL = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Ollie-kokoro.log")
+            let logURL = URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/\(Variant.name)-kokoro.log")
             FileManager.default.createFile(atPath: logURL.path, contents: nil)
             if let h = try? FileHandle(forWritingTo: logURL) { p.standardOutput = h; p.standardError = h }
             p.terminationHandler = { [weak self] t in
@@ -1639,7 +1639,7 @@ final class AgentBridge {
     private func launch() {
         guard let claude = Self.claudePath() else { return }
         let home = NSHomeDirectory()
-        let workDir = URL(fileURLWithPath: "\(home)/Library/Application Support/Ollie", isDirectory: true)
+        let workDir = URL(fileURLWithPath: Variant.dataDir, isDirectory: true)
         try? FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
 
         // Cua Driver runs behind cua_cursor_proxy.py, which keeps its agent cursor on screen (see that file).
@@ -1853,22 +1853,23 @@ final class AgentBridge {
 
     static func describe(_ full: String, _ input: [String: Any]) -> (String, String) {
         let prefix = "mcp__cua-driver__"
+        let port = "\(Variant.port)"
         guard full.hasPrefix(prefix) else {
             if ["ToolSearch", "Skill"].contains(full) { return ("", "") }
             if full == "Bash", let cmd = input["command"] as? String {
-                if cmd.contains("8180/clear") { return ("eye.slash", "Clearing the screen") }
-                if cmd.contains("8180/point") { return ("hand.point.up.left", "Pointing it out") }
-                if cmd.contains("8180/show") { return ("checklist", "Showing it on screen") }
-                if cmd.contains("8180/draw") { return ("scribble.variable", "Drawing on screen") }
-                if cmd.contains("8180/track") { return ("hand.raised", "Tracking you live") }
-                if cmd.contains("8180/look") { return ("eye", "Looking") }
+                if cmd.contains(port + "/clear") { return ("eye.slash", "Clearing the screen") }
+                if cmd.contains(port + "/point") { return ("hand.point.up.left", "Pointing it out") }
+                if cmd.contains(port + "/show") { return ("checklist", "Showing it on screen") }
+                if cmd.contains(port + "/draw") { return ("scribble.variable", "Drawing on screen") }
+                if cmd.contains(port + "/track") { return ("hand.raised", "Tracking you live") }
+                if cmd.contains(port + "/look") { return ("eye", "Looking") }
                 if cmd.contains("\"Notes\"") || cmd.contains("Application('Notes')") || cmd.contains("Application(\"Notes\")") {
                     return ("checklist", "Checking your notes")
                 }
                 if cmd.contains("messages.py") { return ("message", "Reading your messages") }
-                if cmd.contains("8180/claude/watch") { return ("bell", "Keeping an ear on Claude") }
-                if cmd.contains("8180/claude") { return ("paperplane", "Talking to Claude") }
-                if cmd.contains("8180/say") { return ("bell", "Setting a reminder") }
+                if cmd.contains(port + "/claude/watch") { return ("bell", "Keeping an ear on Claude") }
+                if cmd.contains(port + "/claude") { return ("paperplane", "Talking to Claude") }
+                if cmd.contains(port + "/say") { return ("bell", "Setting a reminder") }
                 let first = cmd.trimmed
                 if first.hasPrefix("open ") {
                     let target = first.replacingOccurrences(of: "open -a ", with: "").replacingOccurrences(of: "open ", with: "")
@@ -1951,7 +1952,7 @@ final class AgentBridge {
 /// itself mid-task (`echo '- …' >> memory.md`), and the Learner rewrites the whole file every few
 /// tasks from the task log (`history.jsonl`): what you asked, how it went, what you corrected.
 enum Memory {
-    static let dir = NSHomeDirectory() + "/Library/Application Support/Ollie"
+    static let dir = Variant.dataDir
     static let file = dir + "/memory.md"
     static let log = dir + "/history.jsonl"
     /// Past this, the Learner is asked to condense; the persona only ever gets this much.
@@ -2126,7 +2127,11 @@ final class Learner {
         let all = Memory.episodes()
         if learnedUpTo > all.count { learnedUpTo = 0 }  // log was cleared
         let fresh = all.count - learnedUpTo
+        #if OLLIE_LOCAL
+        guard fresh >= (force ? 1 : Self.every) else { return }
+        #else
         guard fresh >= (force ? 1 : Self.every), let claude = AgentBridge.claudePath() else { return }
+        #endif
         running = true
         let upTo = all.count
         // The new tasks, plus a few before them for context.
@@ -2139,6 +2144,11 @@ final class Learner {
         }
         let input = "CURRENT MEMORY FILE:\n\(Memory.read())\n\nRECENT TASKS (oldest first, JSON lines):\n\(log)"
         olog("learner: learning from \(fresh) new tasks")
+        #if OLLIE_LOCAL
+        LocalBridge.complete(system: Self.prompt, user: input) { [weak self] text in
+            DispatchQueue.main.async { self?.apply(text ?? "", upTo: upTo) }
+        }
+        #else
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let p = Process()
             p.executableURL = URL(fileURLWithPath: claude)
@@ -2164,24 +2174,26 @@ final class Learner {
                 p.waitUntilExit()
                 if p.terminationStatus == 0 { result = String(data: d, encoding: .utf8)?.trimmed ?? "" }
             } catch {}
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.running = false
-                // Sanity check: a real memory file, not an error or a refusal.
-                var mem = result
-                if mem.hasPrefix("```") {
-                    mem = mem.components(separatedBy: "\n").dropFirst().filter { !$0.hasPrefix("```") }.joined(separator: "\n")
-                }
-                guard mem.hasPrefix("#"), mem.contains("## Vocabulary"), mem.count > 200, mem.count < 9000 else {
-                    olog("learner: no usable result (\(result.prefix(120)))")
-                    return
-                }
-                Memory.write(mem)
-                self.learnedUpTo = upTo
-                olog("learner: memory updated (\(mem.count) chars)")
-                self.onLearned?()
-            }
+            DispatchQueue.main.async { self?.apply(result, upTo: upTo) }
         }
+        #endif
+    }
+
+    private func apply(_ result: String, upTo: Int) {
+        self.running = false
+        // Sanity check: a real memory file, not an error or a refusal.
+        var mem = result
+        if mem.hasPrefix("```") {
+            mem = mem.components(separatedBy: "\n").dropFirst().filter { !$0.hasPrefix("```") }.joined(separator: "\n")
+        }
+        guard mem.hasPrefix("#"), mem.contains("## Vocabulary"), mem.count > 200, mem.count < 9000 else {
+            olog("learner: no usable result (\(result.prefix(120)))")
+            return
+        }
+        Memory.write(mem)
+        self.learnedUpTo = upTo
+        olog("learner: memory updated (\(mem.count) chars)")
+        self.onLearned?()
     }
 }
 
@@ -2235,6 +2247,26 @@ final class Ollie: ObservableObject {
     @Published var speed: AgentBridge.Speed = .fast {
         didSet { if speed != agent.speed { agent.speed = speed } }
     }
+    #if OLLIE_LOCAL
+    /// Ollie Local: the Ollama model in use (shown on the notch chip; the menu bar's Model menu picks it).
+    @Published var localModel = ""
+    func pickLocalModel(_ name: String) {
+        UserDefaults.standard.set(name, forKey: "ollie.localModel")
+        agent.reset()   // a new model starts a new conversation
+        localModel = Ollama.model ?? ""
+        note("Model: \(localModel)", icon: "cpu")
+    }
+    /// Tap the notch chip: the next installed tool-calling model.
+    func nextLocalModel() {
+        Ollama.refresh { [weak self] _ in
+            guard let self else { return }
+            let all = Ollama.toolModels.map(\.name)
+            guard !all.isEmpty else { self.localModel = ""; LocalSetup.showCard(Ollama.reachable ? .noModel : .notRunning); return }
+            let i = all.firstIndex(of: self.localModel).map { ($0 + 1) % all.count } ?? 0
+            self.pickLocalModel(all[i])
+        }
+    }
+    #endif
 
     /// What the orb shows: hearing you beats everything; resting + mic on looks like listening.
     var display: OllieState {
@@ -2247,7 +2279,7 @@ final class Ollie: ObservableObject {
     var onHide: (() -> Void)?
 
     let io = VoiceIO()
-    let agent = AgentBridge()
+    let agent = Brain()
     private(set) var panelOpen = false
     private var lastReply = ""
     private var gotText = false
@@ -3492,10 +3524,14 @@ struct NotchView: View {
         VStack(spacing: 8) {
             HStack(spacing: 6) {
                 chip(o.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", o.muted ? "Sound off" : "Sound on", on: o.muted) { o.muted.toggle() }
+                #if OLLIE_LOCAL
+                chip("cpu", o.localModel.isEmpty ? "No model" : String(o.localModel.prefix(12))) { o.nextLocalModel() }
+                #else
                 chip("bolt.fill", o.speed.rawValue.capitalized) {
                     let all = AgentBridge.Speed.allCases
                     o.speed = all[(all.firstIndex(of: o.speed)! + 1) % all.count]
                 }
+                #endif
                 chip("square.and.pencil", "New chat") { o.newChat() }
                 chip("chevron.up", "Hide") { o.hide() }
             }
@@ -5021,7 +5057,7 @@ final class ScreenShow {
 /// POST /show {title, subtitle, items, effect, position, seconds} (list cards), POST /draw?seconds=N (raw HTML), POST /clear.
 final class ScreenServer {
     static let shared = ScreenServer()
-    static let port: UInt16 = 8180
+    static let port: UInt16 = Variant.port
     private var listener: NWListener?
 
     func start() {
@@ -5647,11 +5683,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         keyItem.submenu = keyMenu
         menu.addItem(keyItem)
 
+        #if OLLIE_LOCAL
+        // Local model picker (installed Ollama models that can call tools). Refreshed each time the menu opens.
+        Ollama.refresh { _ in Ollie.shared.localModel = Ollama.model ?? "" }
+        let speedMenu = NSMenu()
+        let cur = Ollama.model
+        if !Ollama.reachable {
+            item("Ollama isn't running", nil, in: speedMenu)
+        } else if Ollama.toolModels.isEmpty {
+            item("No tool-calling model pulled yet", nil, in: speedMenu)
+        }
+        for m in Ollama.toolModels {
+            let tags = m.caps.contains("vision") ? " · sees images" : ""
+            item("\(m.name)  (\(Ollama.sizeText(m.bytes))\(tags))", #selector(pickLocalModel(_:)), on: m.name == cur, in: speedMenu, rep: m.name)
+        }
+        let others = Ollama.models.filter { !$0.caps.contains("tools") }
+        if !others.isEmpty {
+            item("Can't use tools: " + others.map(\.name).joined(separator: ", "), nil, in: speedMenu)
+        }
+        speedMenu.addItem(.separator())
+        if !Ollama.models.contains(where: { $0.name == Ollama.recommended || $0.name == Ollama.recommended + ":latest" }) {
+            item("Download \(Ollama.recommended) (recommended, ~5 GB)…", #selector(pullRecommended), in: speedMenu)
+        }
+        item("Find More Models (ollama.com)…", #selector(browseModels), in: speedMenu)
+        item("Setup Steps…", #selector(showSetup), in: speedMenu)
+        let speedItem = NSMenuItem(title: "Model" + (cur.map { ": \($0)" } ?? ""), action: nil, keyEquivalent: "")
+        #else
         let speedMenu = NSMenu()
         for (i, s) in AgentBridge.Speed.allCases.enumerated() {
             item(s.label, #selector(pickSpeed(_:)), on: o.speed == s, in: speedMenu, tag: i)
         }
         let speedItem = NSMenuItem(title: "Speed", action: nil, keyEquivalent: "")
+        #endif
         speedItem.submenu = speedMenu
         menu.addItem(speedItem)
 
@@ -5696,14 +5759,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             item("Fn key: turn on Accessibility for Ollie…", #selector(fixFn))
         }
         menu.addItem(.separator())
-        item("Quit Ollie", #selector(quit), key: "q", mods: [.command])
+        item("Quit \(Variant.name)", #selector(quit), key: "q", mods: [.command])
     }
 
     func updateStatus(_ s: OllieState) {
         guard let button = statusItem?.button else { return }
         let dotColor: NSColor = s.live ? NSColor(red: 0.2, green: 0.85, blue: 0.55, alpha: 1) : NSColor(red: 0.66, green: 0.55, blue: 0.98, alpha: 1)
         let title = NSMutableAttributedString(string: "● ", attributes: [.foregroundColor: dotColor, .font: NSFont.systemFont(ofSize: 10)])
-        title.append(NSAttributedString(string: s.live ? "Ollie · active" : "Ollie",
+        title.append(NSAttributedString(string: s.live ? "\(Variant.name) · active" : Variant.name,
                                         attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold)]))
         button.attributedTitle = title
     }
@@ -5730,6 +5793,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func toggleMute() { Ollie.shared.muted.toggle() }
     @objc func pickTheme(_ sender: NSMenuItem) { withAnimation { ThemeStore.shared.theme = Theme.all[sender.tag] } }
     @objc func pickSpeed(_ sender: NSMenuItem) { Ollie.shared.speed = AgentBridge.Speed.allCases[sender.tag] }
+    #if OLLIE_LOCAL
+    @objc func pickLocalModel(_ sender: NSMenuItem) {
+        if let name = sender.representedObject as? String { Ollie.shared.pickLocalModel(name) }
+    }
+    @objc func pullRecommended() { LocalSetup.pullInTerminal(Ollama.recommended) }
+    @objc func browseModels() { NSWorkspace.shared.open(URL(string: "https://ollama.com/search?c=tools")!) }
+    @objc func showSetup() {
+        LocalSetup.check { problem in
+            if let problem { LocalSetup.showCard(problem); return }
+            if let spec = try? ScreenSpec(json: ["title": "Ollie Local is ready", "seconds": 0,
+                                                 "items": ["Ollama is running", "Model: \(Ollama.model ?? "")",
+                                                           "Hold Fn and talk, let go to send"]]) {
+                ScreenShow.shared.show(spec)
+            }
+        }
+    }
+    #endif
     @objc func pickVoice(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         UserDefaults.standard.set(id, forKey: "ollie.voice")
@@ -5751,6 +5831,14 @@ if CommandLine.arguments.contains("--claude-probe") { ClaudeMode.probe(); exit(0
 if CommandLine.arguments.contains("--persona-others") {
     print(AgentBridge.forOthers(AgentBridge.ownerPersona)); print("-----"); print(Memory.othersSeed); exit(0)
 }
+#if OLLIE_LOCAL
+// `Ollie\ Local --persona-local`: print the system prompt the local model gets, then quit.
+if CommandLine.arguments.contains("--persona-local") { print(LocalBridge.systemPrompt(fresh: true)); exit(0) }
+if CommandLine.arguments.contains("--local-ask") {
+    let a = CommandLine.arguments
+    LocalBridge.runHeadless(a.indices.filter { a[$0] == "--local-ask" && $0 + 1 < a.count }.map { a[$0 + 1] })
+}
+#endif
 if let i = CommandLine.arguments.firstIndex(of: "--theme-sheet"), i + 1 < CommandLine.arguments.count {
     let saved = ThemeStore.shared.theme
     MainActor.assumeIsolated { ThemeSheet.render(to: CommandLine.arguments[i + 1]) }
