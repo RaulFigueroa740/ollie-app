@@ -82,6 +82,8 @@ enum RealInput {
         }
         let flags = heldFlags
         lock.unlock()
+        if down, PowerGuard.refusesKeys(name, command: flags.contains(.maskCommand), control: flags.contains(.maskControl),
+                                        shift: flags.contains(.maskShift)) { return false }
         guard let e = CGEvent(keyboardEventSource: src, virtualKey: c, keyDown: down) else { return false }
         if modifierFlag(name) != nil { e.type = .flagsChanged }
         e.flags = flags
@@ -99,6 +101,9 @@ enum RealInput {
             flags.insert(f)
         }
         lock.lock(); flags.formUnion(heldFlags); lock.unlock()
+        // ⌃⌘Q (lock) and ⇧⌘Q (log out) are never sent: Ollie doesn't lock or log out the Mac (PowerGuard).
+        if PowerGuard.refusesKeys(last, command: flags.contains(.maskCommand), control: flags.contains(.maskControl),
+                                  shift: flags.contains(.maskShift)) { return false }
         guard let d = CGEvent(keyboardEventSource: src, virtualKey: c, keyDown: true),
               let u = CGEvent(keyboardEventSource: src, virtualKey: c, keyDown: false) else { return false }
         d.flags = flags; u.flags = flags

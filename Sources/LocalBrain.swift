@@ -698,6 +698,13 @@ final class LocalBridge {
             if ((args["window_id"] as? NSNumber)?.intValue ?? 1) <= 0 { args["window_id"] = nil }
             CuaClient.shared.call(tool, args) { t, e, i in done(Self.clip(t, 7000), e, i) }
         }
+        // The power guard (PowerGuard): same check the Claude brain gets as a hook.
+        let (gTool, gInput) = Self.asClaudeTool(name, a)
+        if gTool == "Bash" || gTool.hasSuffix("__hotkey") || gTool.hasSuffix("__press_key"),
+           let why = PowerGuard.check(tool: gTool, input: gInput) {
+            olog("local: guard blocked \(name)")
+            return done(why, true, [])
+        }
         switch name {
         case "bash":
             guard let cmd = a["command"] as? String, !cmd.trimmed.isEmpty else { return done("error: give a command", true, []) }
