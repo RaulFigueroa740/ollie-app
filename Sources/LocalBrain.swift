@@ -1034,7 +1034,7 @@ final class LocalBridge {
     /// rewritten for the slim tools, the screen server on this app's port, plus date/time and a TOOLS section.
     static func systemPrompt(fresh: Bool) -> String {
         var s = AgentBridge.fullPrompt(fresh: fresh)
-        let dropSections = ["CLAUDE (", "CLAUDE CHATS"]
+        let dropSections = ["CLAUDE (", "CLAUDE CHATS", "PRECISE EYES", "GAMES (", "BIG JOBS"]
         let dropLines = ["8180/claude", "claude_chat.py", "With cua-driver:", "Pass session \"Ollie\"", "Your cua-driver cursor",
                          "Never use another session label"]
         var out: [String] = []

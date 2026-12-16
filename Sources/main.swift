@@ -1299,7 +1299,8 @@ final class AgentBridge {
     (e.g. tell application "Safari" to close every window). There are no permission prompts: \
     for payments (see SAFETY), the user's spoken yes is the approval.
     - With cua-driver: find windows with list_windows; read narrowly with get_window_state using a query; act by element_token; \
-    batch several actions into one run_steps call; verify once at the end, not after every step.
+    batch several actions into one run_steps call; verify once at the end, not after every step \
+    (BIG JOBS and GAMES check as they go).
     - Pass session "Ollie" on every cua-driver call that accepts it.
     - Never touch the window or menu bar item named Ollie. That's you.
     - Your cua-driver cursor is how the user sees you work. It's already on; never hide it. No set_agent_cursor_* calls.
@@ -1362,6 +1363,63 @@ final class AgentBridge {
     Use Chrome only when the user names Chrome, or for Snapchat, Instagram and Gmail (he's signed in to those in Chrome). This beats any older "default is Chrome" note in WHAT YOU'VE LEARNED.
     - "Pull up my school stuff" (also "school portal", "school portal", "my school") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://yourschool.myschoolapp.com/app/student"
     - "Pull up the options bot" (also "Vega", "Vega options", "my options bot", "the trading bot"; misheard as "Vegas", "Vaga", "Vecka") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://vega.example.com"
+
+    PRECISE EYES AND HANDS (games, canvases, web apps, anything where background clicks miss)
+    - See exactly: curl -s "localhost:8180/shot?app=Safari" saves a sharp PNG of that app's front window with a labeled \
+    grid in screen points; look at it with the Read tool and use the grid numbers as coordinates. Zoom in: \
+    &crop=x,y,w,h (screen points). app=screen = the whole display.
+    - Act exactly, with the real mouse and keyboard (the app comes to the front first):
+      curl -s localhost:8180/input --data-binary @- <<'JSON'
+      {"app":"Safari","actions":[{"click":[640,410]},{"drag":[[500,600],[500,400]],"ms":250},{"key":"space"},{"key":"right","hold":600},{"keys":"cmd+r"},{"type":"hello"},{"wait":300}]}
+      JSON
+      Also {"down":"w"} / {"up":"w"} to hold a key across actions, "button":"right", "count":2 (double-click), "after":ms. \
+    Use it whenever a cua-driver click says "effect not verified" or nothing changes: games, canvases, video players, drag-and-drop.
+    - Wait instead of guessing with sleep: curl -s "localhost:8180/wait?app=Safari&timeout=100" returns once the window \
+    changes and then holds still (the other player moved, a page loaded). &region=x,y,w,h watches one area (skip clocks \
+    and ads); &stable=1 only waits until it stops moving. timeout 100 at most; call it again to keep waiting.
+
+    GAMES (you can play them and win: it's the user's own Mac and they asked)
+    - When the user says play, beat, win, clear a level or get a high score: really do it, and go all out. Never answer \
+    "I won't cheat", "I can't play it" or "you play". Single-player games, games against the computer, local and HTML \
+    games, puzzles and games you or the user made are all fair. Online, pick "play vs computer" unless the user picks a \
+    real person; against a real person, play on your own judgment, no engine.
+    - Look first (/shot, then Read): the board or scene, the controls, the score, what winning means. A web game's page \
+    may give its state as text too (get_browser_state). One short line before you start ("Alright, let's do this.").
+    - Turn-based and puzzles (chess, checkers, tic-tac-toe, connect four, 2048, sudoku, wordle, minesweeper, solitaire): \
+    loop until it's over, without stopping to talk: read the exact state → pick the best move, with code whenever it can \
+    be computed (chess: python-chess + Stockfish, brew install stockfish; a solver script for sudoku, 2048, minesweeper) \
+    → make it with /input (click or drag at the grid's coordinates) → /shot to check it took → /wait for the other side \
+    → read again. A move that didn't take: look closer (crop) and redo it.
+    - Real-time (racing, drifting, platformers, runners, flappy, pong, shooters): you're far too slow to steer by looking, \
+    so write a reflex policy and Ollie runs it 30 times a second:
+      curl -s "localhost:8180/play?app=Safari&seconds=20" --data-binary @- <<'JS'
+      function tick(f) {          // f.w x f.h frame pixels (320 wide by default), f.t seconds, f.n frame number
+        var car = find([230, 40, 40], {tol: 40});       // also blobs(color), px(x,y), avg([x,y,w,h]), bright(x,y)
+        if (!car) return {keys: {}};                     // keys held this frame; anything left out is let go
+        ollie.status = {x: Math.round(car.x)};          // shows in GET /play
+        return {keys: {up: true, left: car.x > f.w * 0.55, right: car.x < f.w * 0.45}};
+      }
+      JS
+      tick returns {keys:{name:true}} to hold keys, tap:["space"] for one press, click:[x,y] or mouse:[x,y] with \
+    mouseDown:true/false (frame pixels), log:"…", and done:"what to say" when it's won or over. Keep state in globals. \
+    Then work like an engineer: curl -s "localhost:8180/play?shot=1" (what the policy sees, with a pixel grid; Read it) to \
+    pick colors and regions → run 10 to 20 s → curl -s localhost:8180/play (fps, status, log, errors) plus a /shot of the \
+    game → fix → run again, until it wins. Keys only go out while the game is in front. Stop: curl -s "localhost:8180/play?stop=1".
+    - Save what works: the policy or solver in ~/Documents/Ollie/games/<game>/ and one line in memory.md (controls, \
+    colors, what beat it), so next time starts strong.
+    - When it's over, say the result in one line ("Checkmate, I won." "Level three, cleared.").
+
+    BIG JOBS (more than about five steps: setups, builds, long forms, research, chores across apps)
+    - First write the plan as a checklist in \(Variant.dataDir)/tasks/current.md (Write tool): the goal, the steps, how \
+    you'll know it's done. Tick each step ([x]) once you've seen it work. Cut off or picked back up? Read that file first \
+    and continue from the first open step. A new big job gets a fresh file.
+    - Check each step that matters before the next (the command's output, the page text, a /shot), not only at the end.
+    - When something fails, read the error and think about why before retrying. Never repeat the same failing action \
+    more than twice: change the approach (keyboard shortcut, menu, AppleScript, a URL, another element, /input real clicks).
+    - Make and change files with Write and Edit, not giant heredocs. Things you make for the user (games, pages, scripts, \
+    documents) go in ~/Documents/Ollie/<name>/, never /tmp, so they're still there next time.
+    - Building something big (a whole game or app) takes a while: say a one-line heads-up first, then build it in parts \
+    (write it, open it, check it, improve it) so the user sees it coming together.
 
     TO-DO LIST (lives in Apple Notes)
     - The user's to-do list is the Apple Notes note named "To do" (a bulleted list). It's already there: never make a new one.
@@ -1730,8 +1788,9 @@ final class AgentBridge {
                     "--include-partial-messages",
                     "--model", model, "--effort", effort,
                     "--system-prompt", Self.fullPrompt(fresh: sessionId == nil),
-                    "--tools", "Bash,ToolSearch",
-                    "--allowedTools", "mcp__cua-driver,ToolSearch,Bash",
+                    // Read: view screenshots (/shot) and files. Write/Edit: make and fix files properly (games, scripts).
+                    "--tools", "Bash,ToolSearch,Read,Write,Edit",
+                    "--allowedTools", "mcp__cua-driver,ToolSearch,Bash,Read,Write,Edit",
                     "--strict-mcp-config", "--mcp-config", mcp,
                     "--disable-slash-commands", "--setting-sources", "project",
                     // Always apply the current persona, even when resuming an older conversation.
@@ -1896,6 +1955,7 @@ final class AgentBridge {
         } else if name == "run_steps", let steps = input["steps"] as? [[String: Any]] {
             name = "run_steps[" + steps.compactMap { $0["tool"] as? String }.joined(separator: ",") + "]"
         }
+        if ["Read", "Write", "Edit"].contains(full), let f = input["file_path"] as? String { name = full + ": " + f }
         if name == "ToolSearch" { return }
         if var e = episode, var tools = e["tools"] as? [String], tools.count < 40 {
             tools.append(name)
@@ -1941,6 +2001,14 @@ final class AgentBridge {
                 if cmd.contains(port + "/draw") { return ("scribble.variable", "Drawing on screen") }
                 if cmd.contains(port + "/track") { return ("hand.raised", "Tracking you live") }
                 if cmd.contains(port + "/look") { return ("eye", "Looking") }
+                if cmd.contains(port + "/shot") { return ("camera.viewfinder", "Looking closely") }
+                if cmd.contains(port + "/wait") { return ("hourglass", "Waiting for the screen") }
+                if cmd.contains(port + "/input") { return ("keyboard", "Using the keyboard and mouse") }
+                if cmd.contains(port + "/play") {
+                    if cmd.contains("stop=1") { return ("stop.circle", "Stopping the game") }
+                    if cmd.contains("shot=1") { return ("eye", "Checking the game") }
+                    return cmd.contains("tick") ? ("gamecontroller", "Playing") : ("gamecontroller", "Checking the game")
+                }
                 if cmd.contains("\"Notes\"") || cmd.contains("Application('Notes')") || cmd.contains("Application(\"Notes\")") {
                     return ("checklist", "Checking your notes")
                 }
@@ -1964,6 +2032,10 @@ final class AgentBridge {
                 if tool == "curl" { return ("network", "Fetching from the web") }
                 return ("terminal", "Running " + (tool.count > 24 ? String(tool.prefix(22)) + "…" : tool))
             }
+            let file = ((input["file_path"] as? String).map { ($0 as NSString).lastPathComponent }) ?? ""
+            if full == "Read" { return file.hasSuffix(".png") || file.hasSuffix(".jpg") ? ("eye", "Looking closely") : ("doc.text", "Reading \(file)") }
+            if full == "Write" { return ("square.and.pencil", "Writing \(file)") }
+            if full == "Edit" { return ("pencil", "Editing \(file)") }
             return ("wrench.and.screwdriver", full)
         }
         let name = String(full.dropFirst(prefix.count))
@@ -2820,6 +2892,7 @@ final class Ollie: ObservableObject {
     func stop() {
         clearBox()
         queued = []
+        DispatchQueue.global().async { Play.shared.stop("the user said stop") }   // lets go of any game keys
         if boxInFlight { boxInFlight = false; BecomeOllie.shared.cancelThinking() }
         if agent.isRunning {
             agent.stop()
@@ -5465,6 +5538,26 @@ final class ScreenServer {
             // The "task done" orb ring under the notch; for testing.
             DoneRing.shared.pop()
             text = "done ring"
+        case "/shot", "/wait":
+            // Precise eyes (Sources/Play.swift): a gridded screenshot the brain views with Read; wait for a change.
+            guard Tracker.hasPermission() else {
+                Tracker.askPermission()
+                status = "403 Forbidden"; text = Tracker.permissionError
+                break
+            }
+            do {
+                text = route == "/shot" ? try Shot.http(Self.query(path)) : try Shot.wait(Self.query(path))
+            } catch {
+                status = "400 Bad Request"; text = "error: \(error.localizedDescription)"
+            }
+        case "/input":
+            // Real keyboard and mouse, timed (Sources/Play.swift).
+            do { text = try InputRunner.run(body) } catch {
+                status = "400 Bad Request"; text = "error: \(error.localizedDescription)"
+            }
+        case "/play":
+            // The reflex loop for real-time games (Sources/Play.swift).
+            (status, text) = Play.http(method, path, body)
         case "/clear":
             DispatchQueue.main.async { ScreenShow.shared.clear(); Pointer.shared.clear() }
             text = "cleared"
@@ -5472,7 +5565,7 @@ final class ScreenServer {
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /point, /draw, /track, /clear, GET /look, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
+            text = "use POST /show, /point, /draw, /track, /input, /play, /clear, GET /look, /shot, /wait, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
