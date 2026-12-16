@@ -175,7 +175,7 @@ final class Pointer {
         let me = ProcessInfo.processInfo.processIdentifier
         let norm = { (s: String) in s.lowercased().filter { $0.isLetter || $0.isNumber } }
         let want = norm(app)
-        let front = DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication }
+        let front = onMain { NSWorkspace.shared.frontmostApplication }
         let frontPID = front?.processIdentifier ?? 0
         let infos = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         var wins: [Win] = []
@@ -217,7 +217,7 @@ final class Pointer {
         let filter = SCContentFilter(display: d, excludingApplications: content.applications.filter { $0.processID == me },
                                      exceptingWindows: [])
         let screen = Tracker.screen(for: area)   // hops to the main queue itself
-        let scale = DispatchQueue.main.sync { screen?.backingScaleFactor ?? 2 }
+        let scale = onMain { screen?.backingScaleFactor ?? 2 }
         let k = min(scale, 3200 / max(area.width, area.height, 1))
         let cfg = SCStreamConfiguration()
         cfg.sourceRect = area.offsetBy(dx: -d.frame.minX, dy: -d.frame.minY)

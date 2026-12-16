@@ -111,7 +111,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   left running by an earlier Ollie is reused). VoiceIO keeps the whole hold's audio (`captureAudio`, with
   preroll); on release it's posted as a 16 kHz WAV to `/inference`. Whisper's text wins and is sent as soon as
   it's back; Apple's recognizer still shows live text while holding and is the fallback if Whisper is off,
-  loading, fails or takes over 5 s. Silent clips skip Whisper, and if Apple heard nothing while Whisper returned only prompt words ("Ollie."),
+  loading, fails or takes over 5 s. Silent clips and taps (a hold under 0.25 s) skip Whisper, and if Apple heard nothing while Whisper returned only prompt words ("Ollie."),
   it's treated as silence (`isPromptEcho`). Menu → Whisper Transcription toggles it
   (`ollie.noWhisper`). Server log: `~/Library/Logs/Ollie-whisper.log`. `Info.plist` allows local networking.
   That `bin/whisper-server` is built for this Mac only (GGML_NATIVE, macOS 26); `dist/build_whisper.sh` makes a portable one
@@ -121,7 +121,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   `models/kokoro-v1.0.onnx` + `voices-v1.0.bin`). `Resources/kokoro_server.py` (copied into the app bundle) is
   launched at app start on 127.0.0.1:8179 and kept warm; `POST /tts {text, voice, speed}` returns a 24 kHz WAV.
   `VoiceIO.speak` plays it through the engine's player node when echo cancellation is on, else via `AVAudioPlayer`.
-  Last 40 renders are cached. If Kokoro isn't ready, fails or takes over 3 s, the system voice speaks instead.
+  Last 40 renders are cached. If Kokoro isn't ready, fails or takes over 3 s, the system voice speaks instead (3 s counted
+  from when the line's turn comes; `speakNext` pre-renders with a 15 s timeout, so a reply's later sentences don't time out
+  waiting behind the earlier ones and switch voices).
   `ollie.voice` holds `kokoro:<id>` (default `af_heart`) or an Apple voice id; Menu → Voice lists both.
   Server log: `~/Library/Logs/Ollie-kokoro.log`.
   The installer keeps its own Python in `kokoro/python` (`UV_PYTHON_PREFERENCE=only-managed`) and skips files already
@@ -462,7 +464,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   On this Mac, Fn never arrives as a key event (not even to a session event tap), so Fn is read
   straight from the keyboard over IOKit HID (`installHID`: Apple vendor page 0xFF / 0xFF01,
   usage 0x03). A listen-only CGEvent tap handles the other talk keys (menu → Talk Key: Fn,
-  Right ⌥, Right ⌘; `ollie.talkKey`) and detects Fn+key shortcuts. Needs **Input Monitoring**
+  Right ⌥, Right ⌘; `ollie.talkKey`) and detects Fn+key shortcuts. When Fn came over HID, only real keys from the
+  keyboard (HID) count as a shortcut (`downViaHID`): key events other apps post (Ollie's own agent typing via cua-driver)
+  reach the tap too and used to cancel every hold made while Ollie typed. Needs **Input Monitoring**
   and **Accessibility**; if Accessibility arrives after launch, Ollie restarts itself once.
   Fn down cuts Ollie's speech and starts the mic; the panel appears after 0.18 s if hidden.
   Fn up sends the transcript. Pressing again before the last hold was sent (Whisper still working, ~0.2–1.3 s)
@@ -562,6 +566,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
 - macOS's own Fn action still fires unless System Settings → Keyboard → "Press 🌐 key to" is set to **Do Nothing**.
 - If replies fail with an auth error, the Claude Code CLI login has expired: run `claude`, then `/login`.
 - Keep the payment ask-first rule in the persona when editing it.
+- Use `onMain { }` (main.swift), never `DispatchQueue.main.sync`: called from the main thread, main.sync crashes the app.
 - `signal(SIGPIPE, SIG_IGN)` is set at launch. Writing to a dead Claude process must not crash Ollie.
 - Notch panel: Ollie has no free-floating window. `AppDelegate.positionAtNotch` hangs a short strip (`NotchView.size`, about
   notch width + 160 by notch height + 34) from the top edge of the notch screen (`Notch.screen`), above the menu bar

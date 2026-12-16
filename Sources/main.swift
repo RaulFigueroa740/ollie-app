@@ -260,6 +260,8 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     private var lastHoldAudio: [Float] = []
     /// This hold continues the previous one (you pressed again before it was sent).
     private(set) var continuedHold = false
+    /// When this hold began, so a tap (show/hide, double tap, triple tap) isn't sent to Whisper.
+    private var holdStartedAt = Date.distantPast
 
     /// Panel open: get the mic running so a press starts recognizing instantly.
     func warm() {
@@ -300,6 +302,7 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
                 deliver()
             }
             holdGen += 1
+            holdStartedAt = Date()
             whisperText = nil
             appleFinished = false
             reqLock.lock()
@@ -353,7 +356,9 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         let audio = captureAudio; captureAudio = []
         reqLock.unlock()
         lastHoldAudio = audio
-        startWhisper(audio)
+        // A quick tap is no speech: Whisper only invents "Ollie." for it (90 times in one day's log) and is
+        // then busy when the real ask comes.
+        if continuedHold || Date().timeIntervalSince(holdStartedAt) >= 0.25 { startWhisper(audio) } else { whisperPending = false }
         guard listening, let req else { deliver(); return }
         finishingReq = req
         req.endAudio()
@@ -511,7 +516,9 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     func speakNext(_ text: String, voice: VoiceChoice) {
         guard speaking else { speak(text, voice: voice); return }
         lineQueue.append((text, voice))
-        if case .kokoro(let id) = voice { Kokoro.shared.synth(text, voice: id) { _ in } }
+        // Rendered ahead, behind the lines before it (the server does one at a time), so give it time:
+        // with the usual 3 s, the third sentence of a reply timed out and came out in the system voice.
+        if case .kokoro(let id) = voice { Kokoro.shared.synth(text, voice: id, timeout: 15) { _ in } }
     }
 
     private func sayLine(_ text: String, voice: VoiceChoice, gen: Int) {
@@ -522,8 +529,20 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
             if case .apple(let v) = voice { systemSpeak(text, voice: v, gen: gen) } else { systemSpeak(text, voice: VoiceIO.choices.first, gen: gen) }
             return
         }
-        Kokoro.shared.synth(text, voice: id) { [weak self] wav in
-            guard let self, gen == self.speakGen else { return }
+        // Wait at most 3 s from now for Kokoro (the render may already be under way from speakNext, with a
+        // longer timeout of its own); after that the system voice says it.
+        var settled = false
+        let slow = DispatchWorkItem { [weak self] in
+            guard let self, !settled, gen == self.speakGen else { return }
+            settled = true
+            olog("kokoro: slow, system voice for \"\(text.prefix(40))\"")
+            self.systemSpeak(text, voice: VoiceIO.choices.first, gen: gen)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: slow)
+        Kokoro.shared.synth(text, voice: id, timeout: 15) { [weak self] wav in
+            slow.cancel()
+            guard let self, !settled, gen == self.speakGen else { return }
+            settled = true
             if let wav, self.playClip(wav, gen: gen) { olog("voice: \"\(text.prefix(40))\""); return }
             self.systemSpeak(text, voice: VoiceIO.choices.first, gen: gen)
         }
@@ -590,7 +609,7 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         }
         synth.write(u) { [weak self] buffer in
             DispatchQueue.main.async {
-                guard let self, gen == self.speakGen, self.player.engine != nil else { return }
+                guard let self, gen == self.speakGen, self.player.engine != nil, self.engine.isRunning else { return }   // scheduling on a stopped engine throws
                 guard let pcm = buffer as? AVAudioPCMBuffer else { return }
                 if pcm.frameLength == 0 { ended = true; checkDone(); return }
                 guard let out = self.convert(pcm) else { return }
@@ -712,6 +731,13 @@ enum VoiceChoice {
 }
 
 /// Tiny debug log: ~/Library/Logs/Ollie.log
+/// Run `f` on the main thread and return its result. Already on the main thread, it just runs:
+/// DispatchQueue.main.sync from there is a deadlock that libdispatch kills the app for (it crashed /point once).
+func onMain<T>(_ f: () throws -> T) rethrows -> T {
+    if Thread.isMainThread { return try f() }
+    return try DispatchQueue.main.sync(execute: f)
+}
+
 func olog(_ s: String) {
     let url = URL(fileURLWithPath: Variant.logFile)
     let f = ISO8601DateFormatter()
@@ -4256,6 +4282,10 @@ final class FnKeyWatcher {
     private var monitors: [Any] = []
     private var fnDownAt: TimeInterval?
     private var otherKey = false
+    /// This hold's talk key came straight from the keyboard (HID). Then only real keys on the keyboard count
+    /// as a shortcut: key events other apps post (Ollie's own agent typing through cua-driver, /input) show
+    /// up in the event tap too, and used to cancel every hold made while Ollie was typing somewhere.
+    private var downViaHID = false
     private var pollTimer: Timer?
 
     static var trusted: Bool { AXIsProcessTrusted() }
@@ -4318,7 +4348,7 @@ final class FnKeyWatcher {
             case .tapDisabledByTimeout, .tapDisabledByUserInput:
                 if let t = me.tap { CGEvent.tapEnable(tap: t, enable: true) }
             case .keyDown:
-                me.usedAsModifier()
+                me.usedAsModifier(fromHID: false)
             case .flagsChanged:
                 if let e = NSEvent(cgEvent: event) { me.flags(e) }
             default: break
@@ -4339,9 +4369,9 @@ final class FnKeyWatcher {
     private func installMonitors() {
         guard monitors.isEmpty else { return }
         if let m = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] e in self?.flags(e) }) { monitors.append(m) }
-        if let m = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] _ in self?.usedAsModifier() }) { monitors.append(m) }
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: { [weak self] _ in self?.usedAsModifier(fromHID: false) }) { monitors.append(m) }
         if let m = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged, handler: { [weak self] e in self?.flags(e); return e }) { monitors.append(m) }
-        if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in self?.usedAsModifier(); return e }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] e in self?.usedAsModifier(fromHID: false); return e }) { monitors.append(m) }
     }
 
     fileprivate func flags(_ e: NSEvent) {
@@ -4349,7 +4379,7 @@ final class FnKeyWatcher {
         if e.keyCode == key.keyCode {
             keyChanged(down: key.isDown(e), at: e.timestamp, via: "event")
         } else {
-            usedAsModifier() // e.g. Fn+Shift: a shortcut, not talking
+            usedAsModifier(fromHID: false) // e.g. Fn+Shift: a shortcut, not talking
         }
     }
 
@@ -4361,6 +4391,7 @@ final class FnKeyWatcher {
             olog("\(key.name) down (\(source))")
             fnDownAt = t
             otherKey = false
+            downViaHID = source == "keyboard"
             DispatchQueue.main.async { self.onDown?() }
         } else if let downAt = fnDownAt {
             fnDownAt = nil
@@ -4399,13 +4430,15 @@ final class FnKeyWatcher {
         if isFn {
             guard TalkKey.current == .fn else { return }
             keyChanged(down: pressed, at: ProcessInfo.processInfo.systemUptime, via: "keyboard")
-        } else if page == kHIDPage_KeyboardOrKeypad, pressed, usage >= 4, usage < 0xE0 {
-            usedAsModifier() // a normal key while Fn is held: Fn+key shortcut
+        } else if page == kHIDPage_KeyboardOrKeypad, pressed, usage >= 4,
+                  usage < 0xE0 || (TalkKey.current == .fn && usage <= 0xE7) {   // modifiers too (Fn+Shift), unless one is the talk key
+            usedAsModifier(fromHID: true) // a normal key while Fn is held: Fn+key shortcut
         }
     }
 
-    fileprivate func usedAsModifier() {
+    fileprivate func usedAsModifier(fromHID: Bool) {
         guard fnDownAt != nil, !otherKey else { return }
+        if downViaHID && !fromHID { return }   // posted by some app (often Ollie's own agent), not a key you pressed
         otherKey = true
         DispatchQueue.main.async { self.onCancel?() }
     }
@@ -5518,7 +5551,7 @@ final class ScreenServer {
                     if p.count == 2, p[0] == "seconds", let v = Double(p[1]) { secs = max(0, v) }
                 }
             }
-            let size = DispatchQueue.main.sync { ScreenShow.targetScreen()?.frame.size ?? .zero }
+            let size = onMain { ScreenShow.targetScreen()?.frame.size ?? .zero }
             DispatchQueue.main.async { ScreenShow.shared.draw(html, seconds: secs) }
             text = "drawn on a \(Int(size.width))x\(Int(size.height)) screen, \(secs > 0 ? "for \(Int(secs))s" : "until cleared")"
         case "/track":
@@ -5564,7 +5597,7 @@ final class ScreenServer {
             let on = Self.query(path)["on"]
             let cal = Self.query(path)["calibrate"] != nil
             let practice = Self.query(path)["practice"] != nil
-            let now: Bool = DispatchQueue.main.sync {
+            let now: Bool = onMain {
                 if cal { Eyes.shared.calibrate() }
                 else if practice { Eyes.shared.practice() }
                 else if let on { Ollie.shared.setEyes(on == "1" || on == "true") }
@@ -5574,7 +5607,7 @@ final class ScreenServer {
         case "/become":
             // ?on=1 / ?on=0 turns "become Ollie" on or off (the user's cursor is Ollie; boxes ask Ollie); no query = status.
             let on = Self.query(path)["on"]
-            let now: Bool = DispatchQueue.main.sync {
+            let now: Bool = onMain {
                 if let on { Ollie.shared.setBecome(on == "1" || on == "true") }
                 return BecomeOllie.shared.isOn
             }
@@ -5583,7 +5616,7 @@ final class ScreenServer {
             // ?on=1 / ?on=0 turns reporter mode on or off (camera window, live captions, labels, graphics of what's said);
             // ?say=<words> acts as if they were said on camera (to test graphics); no query = status.
             let q = Self.query(path)
-            let now: Bool = DispatchQueue.main.sync {
+            let now: Bool = onMain {
                 if let on = q["on"] { Reporter.shared.set(on == "1" || on == "true") }
                 if let say = q["say"], !say.isEmpty { Reporter.shared.pretend(say) }
                 return Reporter.shared.isOn
@@ -5592,7 +5625,7 @@ final class ScreenServer {
         case "/sidechat":
             // ?on=1 / ?on=0 shows or hides the side chat window; no query = status.
             let on = Self.query(path)["on"]
-            let now: Bool = DispatchQueue.main.sync {
+            let now: Bool = onMain {
                 if let on { SideChat.shared.set(on == "1" || on == "true") }
                 return SideChat.shared.isOn
             }
@@ -5604,7 +5637,7 @@ final class ScreenServer {
             if q["close"] != nil { DispatchQueue.main.async { Stocks.shared.hide() }; text = "stock windows closed"; break }
             let names = (Self.queryAll(path, "q") + Self.queryAll(path, "symbol"))
                 .flatMap { $0.split(separator: ",").map { String($0).trimmed } }.filter { !$0.isEmpty }
-            guard !names.isEmpty else { text = DispatchQueue.main.sync { Stocks.shared.summary }; break }
+            guard !names.isEmpty else { text = onMain { Stocks.shared.summary }; break }
             do {
                 let add = ["1", "true", "yes"].contains(q["add"] ?? "")
                 text = try Stocks.shared.open(names, range: q["range"] ?? "1d", add: add).map(\.summary).joined(separator: "\n")

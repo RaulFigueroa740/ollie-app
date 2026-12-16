@@ -73,7 +73,7 @@ enum Poster {
         let started = Date()
 
         // 1. The compose box, in the browser, in front.
-        guard let appURL = DispatchQueue.main.sync(execute: { browserURL(browser) }) else { throw PlayError.msg("\(browser) isn't installed") }
+        guard let appURL = onMain({ browserURL(browser) }) else { throw PlayError.msg("\(browser) isn't installed") }
         let sem = DispatchSemaphore(value: 0)
         DispatchQueue.main.async {
             let cfg = NSWorkspace.OpenConfiguration()
@@ -156,7 +156,7 @@ enum Poster {
                     _ = try FilePicker.copy(path: "/copy?file=" + (f.addingPercentEncoding(withAllowedCharacters: ok) ?? f), body: Data())
                     AXUIElementSetAttributeValue(box.el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
                     usleep(250_000)
-                    let front = DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+                    let front = onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier }
                     guard front == run.processIdentifier else { throw PlayError.msg("\(appName) lost focus while I was attaching the file; the draft is open") }
                     _ = RealInput.combo("cmd+v")
                     usleep(1_200_000)

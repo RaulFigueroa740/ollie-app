@@ -156,7 +156,7 @@ enum AXQ {
     static func running(_ name: String) throws -> NSRunningApplication {
         let me = ProcessInfo.processInfo.processIdentifier
         let want = name.lowercased().filter { $0.isLetter || $0.isNumber }
-        let apps: [NSRunningApplication] = DispatchQueue.main.sync {
+        let apps: [NSRunningApplication] = onMain {
             if want.isEmpty {
                 if let f = NSWorkspace.shared.frontmostApplication, f.processIdentifier != me { return [f] }
                 return []
@@ -256,7 +256,7 @@ enum FilePicker {
     }
 
     private static func isFront(_ pid: pid_t) -> Bool {
-        DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.processIdentifier } == pid
+        onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier } == pid
     }
 
     /// Presses the app's own control labelled `words` (in its front window).
@@ -290,7 +290,7 @@ enum FilePicker {
 
     /// Pastes `text` where the keyboard is, then puts the clipboard back as it was.
     private static func paste(_ text: String) {
-        let saved: [[NSPasteboard.PasteboardType: Data]] = DispatchQueue.main.sync {
+        let saved: [[NSPasteboard.PasteboardType: Data]] = onMain {
             let pb = NSPasteboard.general
             let items = (pb.pasteboardItems ?? []).map { item -> [NSPasteboard.PasteboardType: Data] in
                 var d: [NSPasteboard.PasteboardType: Data] = [:]
@@ -304,7 +304,7 @@ enum FilePicker {
         usleep(80_000)
         _ = RealInput.combo("cmd+v")
         usleep(350_000)
-        DispatchQueue.main.sync {
+        onMain {
             let pb = NSPasteboard.general
             pb.clearContents()
             let items = saved.filter { !$0.isEmpty }.map { d -> NSPasteboardItem in
@@ -541,7 +541,7 @@ enum FilePicker {
                 item.setData(tiff, forType: .tiff)
                 if let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) { item.setData(png, forType: .png) }
             }
-            DispatchQueue.main.sync {
+            onMain {
                 let pb = NSPasteboard.general
                 pb.clearContents()
                 pb.writeObjects([item])
@@ -551,7 +551,7 @@ enum FilePicker {
         let text = String(decoding: body, as: UTF8.self)
         let t = text.trimmed.isEmpty ? (q["text"] ?? "") : text
         guard !t.trimmed.isEmpty else { throw PlayError.msg("add file=<path>, or send text as the body") }
-        DispatchQueue.main.sync {
+        onMain {
             let pb = NSPasteboard.general
             pb.clearContents()
             pb.setString(t, forType: .string)

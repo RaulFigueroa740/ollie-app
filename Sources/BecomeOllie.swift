@@ -48,9 +48,12 @@ final class BecomeOllie {
 
     func toggle() { isOn ? stop() : start() }
 
+    private var startedAt = Date.distantPast
+
     func start() {
         guard !isOn else { return }
         isOn = true
+        startedAt = Date()
         let front = NSWorkspace.shared.frontmostApplication
         prevApp = front?.processIdentifier == getpid() ? nil : front
         model.phase = .none
@@ -68,8 +71,17 @@ final class BecomeOllie {
         let nc = NotificationCenter.default
         observers = [
             nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.isOn else { return }
+                // Right after starting, this is an activation that was already on its way (the app we just
+                // handed back to on a quick off/on, or the one in front catching up), not you switching apps:
+                // it used to end Become Ollie 0.02 s after it began. Take the focus back instead.
+                if Date().timeIntervalSince(self.startedAt) < 0.8 {
+                    NSApp.activate(ignoringOtherApps: true)
+                    self.focusWindowUnderMouse()
+                    return
+                }
                 olog("become ollie: another app came forward, leaving")
-                self?.stop(reactivate: false)
+                self.stop(reactivate: false)
             },
             nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
                 guard let self, self.isOn else { return }

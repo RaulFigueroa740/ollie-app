@@ -214,7 +214,7 @@ final class Reporter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AV
         s.commitConfiguration()
         session = s
         // Attach the preview before starting: adding its connection while startRunning walks them crashes.
-        let on: Bool = DispatchQueue.main.sync { self.previewView?.attach(s); return self.isOn }
+        let on: Bool = onMain { self.previewView?.attach(s); return self.isOn }
         guard on else { session = nil; return }   // turned off meanwhile
         s.startRunning()
         olog("reporter: camera \(dev.localizedName) running")

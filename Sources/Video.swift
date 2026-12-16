@@ -297,7 +297,7 @@ enum VideoMaker {
 
     static func loadImage(_ path: String) -> CGImage? {
         if path.lowercased() == "ollie" {
-            let icon: NSImage = DispatchQueue.main.sync { NSApp?.applicationIconImage ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath) }
+            let icon: NSImage = onMain { NSApp?.applicationIconImage ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath) }
             var r = CGRect(x: 0, y: 0, width: 1024, height: 1024)
             return icon.cgImage(forProposedRect: &r, context: nil, hints: nil)
         }
@@ -858,7 +858,7 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
         var what = "the screen"
         let a = app.lowercased().trimmed
         if a.isEmpty || a == "screen" || a == "display" {
-            let ns = DispatchQueue.main.sync { ScreenShow.targetScreen() }
+            let ns = onMain { ScreenShow.targetScreen() }
             let id = ns?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
             guard let d = content.displays.first(where: { $0.displayID == id }) ?? content.displays.first else { throw PlayError.msg("no display found") }
             filter = SCContentFilter(display: d, excludingWindows: [])      // Ollie's notch and cards are part of the picture

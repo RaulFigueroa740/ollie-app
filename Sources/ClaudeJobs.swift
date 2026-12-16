@@ -141,7 +141,7 @@ final class ClaudeJobs {
         guard sem.wait(timeout: .now() + 25) == .success, sent else {
             return (false, "error: couldn't type into Claude's prompt box")
         }
-        let id: Int = DispatchQueue.main.sync {
+        let id: Int = onMain {
             let j = self.track(project: projectName, title: title, prompt: text)
             self.o.note("Sent to Claude: \(whereTo)", icon: "paperplane")
             return j.id
@@ -218,7 +218,7 @@ final class ClaudeJobs {
                 lines.append("“\(t.title)” already replied: \(ClaudeDigest.spoken(reply))")
                 continue
             }
-            DispatchQueue.main.sync { self.adopt(file: file, title: t.title, project: t.project) }
+            onMain { self.adopt(file: file, title: t.title, project: t.project) }
             lines.append("watching “\(t.title)”\(t.status.isEmpty ? "" : " (\(t.status))")")
         }
         olog("claude jobs: watch \(want.isEmpty ? "busy chats" : want) → \(lines.joined(separator: "; "))")
@@ -325,7 +325,7 @@ final class ClaudeJobs {
     func status(full: Bool) -> String {
         let chats = ClaudeApp.projects().flatMap { p in p.sessions.map { (p.name, $0.title, $0.status) } }
         let current = ClaudeApp.currentChat()
-        let list: [Job] = DispatchQueue.main.sync {
+        let list: [Job] = onMain {
             for j in jobs where j.file == nil && !j.finished && Date().timeIntervalSince(j.started) > 200 { j.state = .lost }
             return jobs
         }

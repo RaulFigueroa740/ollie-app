@@ -93,12 +93,12 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private static func primaryHeight() -> CGFloat {
-        DispatchQueue.main.sync { NSScreen.screens.first?.frame.height ?? 0 }
+        onMain { NSScreen.screens.first?.frame.height ?? 0 }
     }
 
     /// The NSScreen holding a global top-left rect's center.
     static func screen(for r: CGRect) -> NSScreen? {
-        DispatchQueue.main.sync {
+        onMain {
             let ph = NSScreen.screens.first?.frame.height ?? 0
             let c = CGPoint(x: r.midX, y: r.midY)
             return NSScreen.screens.first { s in
@@ -117,7 +117,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
         let me = ProcessInfo.processInfo.processIdentifier
         if want == "screen" || want == "wholescreen" || want == "display" {
             let c = try content()
-            let mouseScreen = DispatchQueue.main.sync { ScreenShow.targetScreen() }
+            let mouseScreen = onMain { ScreenShow.targetScreen() }
             guard let ns = mouseScreen,
                   let id = ns.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
                   let d = c.displays.first(where: { $0.displayID == id }) ?? c.displays.first else {
@@ -133,7 +133,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
             // Front-to-back list of normal windows: the first match is the app's front window.
             var frontApp = want
             if want.isEmpty {
-                let front = DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication }
+                let front = onMain { NSWorkspace.shared.frontmostApplication }
                 if let front, front.processIdentifier != me { frontApp = norm(front.localizedName ?? "") }
             }
             let infos = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
@@ -187,7 +187,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
     func start(_ t: Target) throws {
         stop()
         let ph = Self.primaryHeight()
-        let sf = DispatchQueue.main.sync { t.screen.frame }
+        let sf = onMain { t.screen.frame }
         let s = SCStream(filter: t.filter, configuration: captureConfig(for: t.frame.size), delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: capQ)
         lock.lock()
@@ -301,7 +301,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
     func look(_ app: String) throws -> String {
         let t = try Self.resolve(app, wait: 4)
         let ph = Self.primaryHeight()
-        let sf = DispatchQueue.main.sync { t.screen.frame }
+        let sf = onMain { t.screen.frame }
         let o = CGPoint(x: sf.minX, y: ph - sf.maxY)
         let sem = DispatchSemaphore(value: 0)
         var img: CGImage?, err: Error?

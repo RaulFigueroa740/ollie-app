@@ -251,7 +251,7 @@ enum ClaudeApp {
             Thread.sleep(forTimeInterval: 0.15)
             // Paste, like a person would: works for plain text areas and rich editors alike.
             var saved: String?
-            DispatchQueue.main.sync {
+            onMain {
                 let pb = NSPasteboard.general
                 saved = pb.string(forType: .string)
                 pb.clearContents()

@@ -195,11 +195,11 @@ enum RealInput {
     @discardableResult
     static func front(pid: pid_t, title: String? = nil) -> Bool {
         guard pid > 0 else { return true }
-        DispatchQueue.main.sync { _ = NSRunningApplication(processIdentifier: pid)?.activate() }
+        onMain { _ = NSRunningApplication(processIdentifier: pid)?.activate() }
         if let title, !title.isEmpty { raise(pid: pid, title: title) }
         let deadline = Date().addingTimeInterval(1.5)
         while Date() < deadline {
-            if DispatchQueue.main.sync(execute: { NSWorkspace.shared.frontmostApplication?.processIdentifier }) == pid {
+            if onMain({ NSWorkspace.shared.frontmostApplication?.processIdentifier }) == pid {
                 usleep(120_000)   // let the window take key status
                 return true
             }
@@ -685,9 +685,9 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.lock()
         gen += 1
         stream = s; target = t
-        frontPid = DispatchQueue.main.sync { NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 }
+        frontPid = onMain { NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 }
         lock.unlock()
-        observer = DispatchQueue.main.sync {
+        observer = onMain {
             NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                               object: nil, queue: .main) { [weak self] n in
                 let pid = (n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier ?? 0
