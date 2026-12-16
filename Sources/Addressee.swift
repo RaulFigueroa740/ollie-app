@@ -94,6 +94,12 @@ enum Addressee {
         let s = " " + w.joined(separator: " ") + " "
         let has = { (x: String) in s.contains(" \(x) ") }
 
+        // "pull up Claude", "open Claude", "go to Claude": the app itself, which Ollie opens.
+        if w.count <= 4, w.contains(where: claudeNames.contains),
+           ["open", "show", "launch"].contains(first) || (w.count > 2 && ["pull", "bring"].contains(first) && w[1] == "up")
+            || (w.count > 2 && ["go", "switch"].contains(first) && w[1] == "to"),
+           w.filter({ !["open", "show", "launch", "pull", "bring", "up", "go", "switch", "to", "the", "app", "me", "my"].contains($0) })
+            .allSatisfy(claudeNames.contains) { return .ollie }
         if w.contains(where: claudeNames.contains) { return .claudeSure }   // "tell Claude…", "ask Claude…"
 
         // "open Spotify", "launch Xcode", "quit Safari", "pull up YouTube", "go to netflix.com", "switch to Messages".
@@ -471,6 +477,8 @@ extension Addressee {
             ("Use blue. Also, what time is it?", asked, "Use blue.", "what time is it?", false),
             ("Ollie, make it blue.", proj, "Ollie, make it blue.", "", false),
             ("Hold on, pull up my calendar first.", asked, "", "Hold on, pull up my calendar first.", true),
+            ("Pull up Claude.", asked, "", "Pull up Claude.", true),
+            ("Tell Claude to pull up the logs.", Context(), "Tell Claude to pull up the logs.", "", true),
             ("Hold on, look at the screen first.", asked, "Hold on, look at the screen first.", "", false),
         ]
         var ok = true

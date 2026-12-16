@@ -468,6 +468,8 @@ final class LocalBridge {
     private var shell: Process?
     private var episode: [String: Any]?
     private var episodeStart = Date()
+    /// How the next ask came in, for history.jsonl ("text" = texted from the iPhone).
+    var via: String?
     private var problemShown = false
     /// This request ran a tool / already got the "you only promised" nudge.
     private var usedTool = false
@@ -537,6 +539,7 @@ final class LocalBridge {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         episode = ["t": f.string(from: Date()), "ask": text, "tools": [String](), "errors": [String]()]
+        if let via { episode?["via"] = via; self.via = nil }
         episodeStart = Date()
         LocalSetup.check { [weak self] problem in
             guard let self, self.turn == my, self.busy else { return }

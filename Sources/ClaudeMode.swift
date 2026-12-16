@@ -24,7 +24,10 @@ final class ClaudeMode {
     private var pendingWhileLoading = ""  // what was said meanwhile
     private var project: ClaudeProject?
     private var chatTitle = ""            // the chat on screen we're talking to ("" until known)
-    private var fromJob = false           // switched on by a job that needed you: leave when it's done
+    private var fromJob = false           // switched on by a job that needed you: one answer, then back to Ollie
+    private var jobAskedAt: Date?         // when that job's question was put to you
+    /// A job's question is answered by what you say within this long; after that you're talking to Ollie again.
+    private static let answerWindow: TimeInterval = 40
     private var question: (text: String, options: [String])?
     private var lastReply = ""
     private var claudeWorking = false
@@ -65,6 +68,11 @@ final class ClaudeMode {
             return true
         }
         if Self.isExit(w) { exit(); return true }
+        // A job pulled you into its chat to answer one question. Said long after it, this isn't the answer.
+        if fromJob, step == .chat, let t = jobAskedAt, Date().timeIntervalSince(t) > Self.answerWindow {
+            leaveQuietly("Claude can wait: say “Claude mode, this chat” to answer")
+            return false
+        }
         // "Let's work on fern" while in it: another project (only if it names one; else it's a request).
         if let name = Self.workTrigger(w), !projects.isEmpty,
            let p = ClaudeMatch.best(Self.alias(name), projects, floor: 0.72, name: { [$0.name, $0.folder] }) {
@@ -255,6 +263,7 @@ final class ClaudeMode {
         RouterBrain.shared.stop()
         loading = false
         fromJob = false
+        jobAskedAt = nil
         watcher.forget()
         question = nil
         claudeWorking = false
@@ -271,9 +280,11 @@ final class ClaudeMode {
         guard fromJob else { return }
         let still = claudeWorking ? watcher.file : nil
         let title = chatTitle, pname = project?.name ?? ""
+        let waiting = routeQueue   // said while the last one was being sorted: those are Ollie's now
         leave()
         if let still { ClaudeJobs.shared.adopt(file: still, title: title, project: pname) }
         o.note(why, icon: "arrow.uturn.left")
+        for t in waiting { o.typed(t) }
     }
 
     // MARK: a job needs you
@@ -287,6 +298,7 @@ final class ClaudeMode {
         projectMode = false
         awaitingAnswer = false
         fromJob = true
+        jobAskedAt = Date()
         loading = false
         misses = 0
         question = nil
@@ -307,6 +319,7 @@ final class ClaudeMode {
                 self.project = ps.first { p in p.sessions.contains { $0.title == title } }
                     ?? ClaudeMatch.best(j.project, ps, floor: 0.8, name: { [$0.name] })
                 self.o.note("Claude needs you: \(j.name)", icon: "hand.raised")
+                self.jobAskedAt = Date()
                 if let ask {
                     self.ask(ask.0, ask.1, intro: intro)
                 } else {
@@ -530,6 +543,8 @@ final class ClaudeMode {
         }
         if !r.ollie.isEmpty {
             if r.claude.isEmpty { olog("claude mode: \"\(r.ollie.prefix(60))\" is for me → Ollie") }
+            // A job's question, and you went on with something else: Claude can wait, you're back with Ollie.
+            if r.claude.isEmpty, fromJob { leaveQuietly("Claude can wait: say “Claude mode, this chat” to answer") }
             passThrough = r.ollie.trimmed
             o.typed(r.ollie.trimmed)
         }
@@ -553,6 +568,7 @@ final class ClaudeMode {
                             self.o.note("Answered: \(pick)", icon: "checkmark.circle")
                             self.claudeWorking = true
                             self.o.state = .working
+                            self.answeredJob()
                         } else {
                             self.send(text)   // couldn't find the choice on screen: type it instead
                         }
@@ -600,6 +616,7 @@ final class ClaudeMode {
                         self.o.note(allow ? (always ? "Always allowed" : "Allowed") : "Denied", icon: allow ? "checkmark.shield" : "xmark.shield")
                         self.claudeWorking = true
                         self.o.state = .working
+                        self.answeredJob()
                     } else {
                         self.say("Nothing to \(allow ? "allow" : "deny").", listen: false)
                     }
@@ -746,7 +763,15 @@ final class ClaudeMode {
             self.claudeWorking = true
             self.o.state = .working
             if self.watcher.file == nil { self.watcher.follow(prompt: text) }
+            self.answeredJob()
         }
+    }
+
+    /// A job's question got its answer: back to Ollie. The chat goes on as a job, so a new question pulls you back in.
+    private func answeredJob() {
+        guard fromJob else { return }
+        olog("claude mode: job answered, back to Ollie")
+        leaveQuietly("Answer sent to Claude")
     }
 
     private func interruptClaude() {

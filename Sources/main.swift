@@ -1226,6 +1226,8 @@ final class AgentBridge {
     /// The task in flight, for the task log the Learner reads.
     private var episode: [String: Any]?
     private var episodeStart = Date()
+    /// How the next ask came in, for history.jsonl ("text" = texted from the iPhone).
+    var via: String?
     private var toolNames: [String: String] = [:]
     /// Where Cua Driver says its (hidden) cursor went, for Ollie's orb cursor.
     var onCursor: ((CGPoint) -> Void)?
@@ -2051,6 +2053,7 @@ final class AgentBridge {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
         episode = ["t": f.string(from: Date()), "ask": text, "tools": [String](), "errors": [String]()]
+        if let via { episode?["via"] = via; self.via = nil }
         episodeStart = Date()
         do {
             try input.write(contentsOf: data)
@@ -2975,6 +2978,7 @@ final class Ollie: ObservableObject {
     func pttBegin() {
         guard !holding else { ClaudeMode.shared.fnTookOver(); Welcome.shared.fnTookOver(); return }
         holding = true
+        Texts.shared.endAway()   // you're at the Mac: answer out loud again
         Reporter.shared.pttActive = true
         interruptedOnDown = io.speaking || agent.isRunning
         if io.speaking { io.stopSpeaking() }
@@ -3040,7 +3044,7 @@ final class Ollie: ObservableObject {
             if pendingBox != nil, boxVoice { send("") }
             return
         }
-        if WhisperMode.shared.handle(text, norm: norm) { return }   // whisper mode: just type what was said
+        if !textedNow, WhisperMode.shared.handle(text, norm: norm) { return }   // whisper mode: just type what was said (not a text)
         if Welcome.shared.handle(text, words: words) { return }   // the morning welcome: "ready" closes it
         if Self.becomeOffPhrases.contains(norm) { setBecome(false); return }
         if Self.becomeOnPhrases.contains(norm) || (words.count == 2 && words[0] == "become" && !BecomeOllie.shared.isOn) {
@@ -3111,6 +3115,7 @@ final class Ollie: ObservableObject {
 
     private func quick(_ text: String, _ a: Quick.Action) {
         let t0 = Date()
+        let texted = textedNow
         io.stopSpeaking()
         errorReset?.cancel()
         partial = ""
@@ -3134,8 +3139,10 @@ final class Ollie: ObservableObject {
             if self.quickDone.count > 8 { self.quickDone.removeFirst() }
             let iso = ISO8601DateFormatter()
             iso.formatOptions = [.withInternetDateTime]
-            Memory.record(["t": iso.string(from: t0), "ask": text, "tools": ["quick: " + a.log], "errors": [String](),
-                           "reply": reply, "secs": (secs * 10).rounded() / 10, "quick": true])
+            var e: [String: Any] = ["t": iso.string(from: t0), "ask": text, "tools": ["quick: " + a.log], "errors": [String](),
+                                    "reply": reply, "secs": (secs * 10).rounded() / 10, "quick": true]
+            if texted { e["via"] = "text" }
+            Memory.record(e)
         }
     }
 
@@ -3216,7 +3223,7 @@ final class Ollie: ObservableObject {
     /// Say something without touching the task in flight or the orb's state.
     private func sayAside(_ line: String) {
         add(ChatItem(kind: .ollie, text: line))
-        guard !muted, !holding else { return }
+        guard !quiet, !holding else { return }
         io.speak(line, voice: VoiceIO.selected)
     }
 
@@ -3241,10 +3248,28 @@ final class Ollie: ObservableObject {
     /// Typed in the side chat: handled just like speaking it.
     func typed(_ text: String) { command(text) }
 
+    /// A text you sent yourself from your iPhone (`Texts`): handled just like speaking it, answered by text.
+    /// `files` are pictures/files sent with it; `replyTo` is the self-chat's address.
+    func texted(_ text: String, files: [String], replyTo: String) {
+        Texts.shared.textArrived(replyTo: replyTo)
+        textedFiles = files
+        textedNow = true
+        defer { textedNow = false; textedFiles = [] }
+        command(text.isEmpty ? "What's this?" : text)
+    }
+
+    /// True while `command` handles a text from your iPhone (it runs synchronously up to the brain or a quick action).
+    private(set) var textedNow = false
+    private var textedFiles: [String] = []
+
+    /// Don't talk out loud: sound off, or you texted and aren't at the Mac (answers go by text).
+    var quiet: Bool { muted || Texts.shared.quiet }
+
     func submitDraft() {
         let t = draft.trimmed
         guard !t.isEmpty else { return }
         draft = ""
+        Texts.shared.endAway()
         if pendingBox == nil, ClaudeMode.shared.handle(t) { return }
         send(t)
     }
@@ -3259,11 +3284,12 @@ final class Ollie: ObservableObject {
         if steer, pendingBox == nil, agent.isRunning || agent.steerPending, !text.trimmed.isEmpty {
             // Said mid-task: hand it to the running task (the model gets it at its next step) instead of
             // killing the task and starting over, which lost the thread.
-            let sent = "[Said mid-task, while you work on: \(missionLine). See STAY ON TRACK.] " + text
+            let how = textedNow ? "Texted from your iPhone mid-task (see TEXTED)" : "Said mid-task"
+            let sent = "[\(how), while you work on: \(missionLine). See STAY ON TRACK.] " + text + textedFilesNote
             if agent.steer(sent, words: text) {
                 missionSaid.append(text)
-                if let shownText { add(ChatItem(kind: .user, text: shownText)) }
-                if Prefs.shared.heardTick { Self.heardSound?.stop(); Self.heardSound?.play() }
+                if let shownText { add(ChatItem(kind: .user, text: (textedNow ? "📱 " : "") + shownText)) }
+                if Prefs.shared.heardTick, !quiet { Self.heardSound?.stop(); Self.heardSound?.play() }
                 olog("steer: \(text)")
                 watchSteer()
                 return
@@ -3300,11 +3326,11 @@ final class Ollie: ObservableObject {
         lastReply = ""
         gotText = false
         didWork = false
-        if shownText != nil { add(ChatItem(kind: .user, text: shown)) }
+        if shownText != nil { add(ChatItem(kind: .user, text: (textedNow ? "📱 " : "") + shown)) }
         state = .thinking
         resetStream()
         // A soft tick says "heard you" the instant the ask goes out (no spoken "On it!", by the user's choice).
-        if Prefs.shared.heardTick {
+        if Prefs.shared.heardTick, !quiet {
             Self.heardSound?.stop()
             Self.heardSound?.play()
         }
@@ -3314,8 +3340,18 @@ final class Ollie: ObservableObject {
             note = note.map { $0 + "\n" + q } ?? q
             quickDone = []
         }
+        if textedNow {
+            let t = "[Texted from your iPhone, not said at the Mac: see TEXTED.]" + textedFilesNote
+            note = note.map { t + "\n" + $0 } ?? t
+            agent.via = "text"
+        }
         olog("ask sent")
         agent.send(ask, image: image, note: note)
+    }
+
+    /// Pictures or files sent with a text, for the brain to look at.
+    private var textedFilesNote: String {
+        textedFiles.isEmpty ? "" : " [Sent with the text (view pictures with Read): " + textedFiles.joined(separator: ", ") + "]"
     }
 
     // MARK: the mission (what you asked, plus what you said while Ollie worked on it)
@@ -3507,7 +3543,7 @@ final class Ollie: ObservableObject {
         add(ChatItem(kind: .ollie, text: chat ?? t))
         lastAnswer = t
         io.stopSpeaking()
-        guard !muted, !holding else { if state == .speaking { state = .idle }; return }
+        guard !quiet, !holding else { if state == .speaking { state = .idle }; return }
         state = .speaking
         io.speak(t, voice: VoiceIO.selected)
     }
@@ -3524,7 +3560,7 @@ final class Ollie: ObservableObject {
             speakStreamed(final: false)
         case .text(let t):
             if Self.isNonReply(t) { return }
-            add(ChatItem(kind: .ollie, text: t))
+            add(ChatItem(kind: .ollie, text: t), phone: false)   // the reply is texted when the turn ends
             lastReply = t
             gotText = true
         case .action(let icon, let label):
@@ -3555,7 +3591,8 @@ final class Ollie: ObservableObject {
             if Self.isNonReply(reply) { reply = "" }
             if forBox { BecomeOllie.shared.answer(reply) }
             lastAnswer = reply
-            if !gotText && !reply.isEmpty { add(ChatItem(kind: .ollie, text: reply)) }
+            if !gotText && !reply.isEmpty { add(ChatItem(kind: .ollie, text: reply), phone: false) }
+            if !forBox { Texts.shared.turnDone(reply, didWork: didWork) }
             if didWork && !forBox { DoneRing.shared.pop() }
             didWork = false
             if forBox { speak(Self.spokenParts(reply).first ?? "") } else { finishSpoken(reply) }
@@ -3566,7 +3603,7 @@ final class Ollie: ObservableObject {
     private func speak(_ s: String) {
         let line = s.trimmed
         // Don't talk over you while you're holding Fn.
-        guard !muted, !holding, !line.isEmpty else { state = .idle; return }
+        guard !quiet, !holding, !line.isEmpty else { state = .idle; return }
         state = .speaking
         io.speak(line, voice: VoiceIO.selected)
     }
@@ -3601,12 +3638,12 @@ final class Ollie: ObservableObject {
         resetStream()
         for line in plan.dropFirst(already) { say(line) }
         // Still saying the reply (or the "On it!")? The orb goes idle when the voice stops.
-        state = io.speaking && !muted ? .speaking : .idle
+        state = io.speaking && !quiet ? .speaking : .idle
     }
 
     /// One spoken line, queued after whatever Ollie is saying (the "On it!", the sentence before).
     private func say(_ line: String) {
-        guard !muted, !holding, !line.isEmpty, !Self.isNonReply(line) else { return }
+        guard !quiet, !holding, !line.isEmpty, !Self.isNonReply(line) else { return }
         state = .speaking
         io.speakNext(line, voice: VoiceIO.selected)
     }
@@ -3678,7 +3715,9 @@ final class Ollie: ObservableObject {
         return r
     }
 
-    private func add(_ item: ChatItem) {
+    /// `phone`: also text it to you while you're away (`Texts`); off for the brain's mid-turn lines.
+    private func add(_ item: ChatItem, phone: Bool = true) {
+        if phone, [.ollie, .system].contains(item.kind) { Texts.shared.shown(item.text) }
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
             items.append(item)
             if items.count > 250 { items.removeFirst(items.count - 250) }
@@ -6044,6 +6083,14 @@ final class ScreenServer {
                 status = "400 Bad Request"
                 text = "error: \(error.localizedDescription)"
             }
+        case "/texts":
+            // Text Ollie (Sources/Texts.swift): ?on=1 / ?on=0; ?self=<your number or email, comma separated> adds addresses
+            // that count as yours; no query = status (your addresses, the self-chat, whether answers go by text).
+            let q = Self.query(path)
+            if let me = q["self"] { UserDefaults.standard.set(me, forKey: "ollie.texts.self"); Texts.shared.reload() }
+            if let on = q["on"] { onMain { Texts.shared.set(on == "1" || on == "true") } }
+            if q["on"] != nil || q["self"] != nil { Thread.sleep(forTimeInterval: 1.2) }
+            text = Texts.shared.summary
         case "/whisper":
             // Whisper mode (Sources/WhisperMode.swift): ?on=1 / ?on=0; ?type=<words> types them as if said; no query = status.
             let q = Self.query(path)
@@ -6269,6 +6316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         signal(SIGPIPE, SIG_IGN) // a dead Claude process must never take Ollie down
         ScreenServer.shared.start() // lets the agent put cards, text and animations on screen
         let o = Ollie.shared
+        Texts.shared.start()        // texts you send yourself from your iPhone → Ollie
         olog("launch; accessibility trusted=\(FnKeyWatcher.trusted), input monitoring=\(CGPreflightListenEventAccess())")
 
         panel = OlliePanel(contentRect: NSRect(origin: .zero, size: fullSize),
@@ -6547,6 +6595,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item("Stocks  (say “Apple stock”)", #selector(toggleStocks), on: Stocks.shared.isOn)
         item("Show Welcome Screen", Welcome.hasAvatar ? #selector(showWelcome) : nil)
         item("Whisper Mode: Just Voice Type  (say “whisper mode”)", #selector(toggleWhisperMode), on: WhisperMode.shared.isOn)
+        let tx = Texts.shared
+        item("Text Ollie From Your iPhone" + (tx.isOn && tx.access == .noAccess ? "  (needs Full Disk Access…)" : ""),
+             #selector(toggleTexts), on: tx.isOn)
         let w = Whisper.shared
         item(w.installed ? "Whisper Transcription" + (w.enabled && !w.ready ? " (loading…)" : "") : "Whisper Transcription (not installed)",
              w.installed ? #selector(toggleWhisper) : nil, on: w.enabled && w.installed)
@@ -6759,6 +6810,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func showWelcome() { Welcome.shared.show() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
     @objc func toggleWhisperMode() { WhisperMode.shared.set(!WhisperMode.shared.isOn) }
+    @objc func toggleTexts() {
+        let t = Texts.shared
+        if t.isOn, t.access == .noAccess { Texts.openAccessSettings(); return }   // the "needs Full Disk Access" item
+        t.set(!t.isOn)
+    }
     @objc func toggleMute() { Ollie.shared.muted.toggle() }
     @objc func setPref(_ sender: NSMenuItem) {
         guard let kv = sender.representedObject as? String, let eq = kv.firstIndex(of: "=") else { return }
@@ -6831,6 +6887,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 if CommandLine.arguments.contains("--claude-probe") { ClaudeMode.probe(); exit(0) }
 // `Ollie --route-test [--model]`: check how Claude mode sorts what you say between Claude and Ollie, then quit.
 if CommandLine.arguments.contains("--quick-test") { exit(Quick.selfTest() ? 0 : 1) }
+// `Ollie --texts-test`: Text Ollie's reading and filtering on a made-up Messages database. `--texts-probe`: what it sees in
+// the real one (needs Ollie's Full Disk Access: `open -n -W ~/Applications/Ollie.app --args --texts-probe`, result in the log).
+if CommandLine.arguments.contains("--texts-test") { exit(TextsTest.run() ? 0 : 1) }
+if CommandLine.arguments.contains("--texts-probe") { exit(TextsTest.probe() ? 0 : 1) }
 if CommandLine.arguments.contains("--route-test") { exit(Addressee.selfTest(model: CommandLine.arguments.contains("--model")) ? 0 : 1) }
 // `Ollie --persona-others`: print the persona and first memory a non-owner Mac gets (checks nothing personal leaks), then quit.
 if CommandLine.arguments.contains("--persona-others") {
