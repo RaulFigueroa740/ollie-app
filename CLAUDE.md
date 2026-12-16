@@ -537,7 +537,10 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   (`ollie.pref.<key>`). Menu → **Cursor**: speed (Zippy 0.3 s · Quick 0.55 s · Normal · Relaxed · Slow 1.4 s, = Cua's
   `timing`/`glide_duration_ms`), motion (Swoop = `comet_swoop`, the default; Arc, Bouncy, Magnetic, Smart, Glide), drift
   (`arc_size` 0–0.85; only Swoop/Arc/Bouncy curve), effects (trail, glow, click ripple, click squish), the "Ollie" label
-  under it, pause after a click, Preview the Motion, Reset. Menu → **Look & Feel**: personality (Playful = the persona as
+  under it, pause after a click, Preview the Motion, Reset. The same settings are in the notch dropdown: its **Settings**
+  chip (`Ollie.customizing`) swaps the theme row and type box for `CustomizePage` (tap a chip for the next choice,
+  right-click for the list; the panel grows by `CustomizePage.extraHeight`, and it's back on the usual page at the next
+  open). `Ollie --customize-sheet out.png` renders both pages. Menu → **Look & Feel**: personality (Playful = the persona as
   written; Extra Playful / Calm / All Business add a PERSONALITY DIAL section in `fullPrompt`, and the brain relaunches with
   it, after the task if busy), orb energy (pace of the orb's animation), idle buddy, done ring, notch fold on desktop
   switch, and the sounds ("heard you" tick, pop when the panel opens, gesture pop). Menu → Voice → **Speaking Speed**

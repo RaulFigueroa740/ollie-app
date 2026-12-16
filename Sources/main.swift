@@ -2512,7 +2512,14 @@ final class Ollie: ObservableObject {
     @Published var eyesOn = false     // Eyes: watching the camera for hand gestures
     @Published var eyesHint = ""      // what the eyes see right now ("✋ Open hand", "Opening Chrome")
     @Published var lastTyped = ""     // whisper mode: the words it last typed, shown in the notch line
-    @Published var notchOpen = false { didSet { onNotchOpen?(notchOpen) } }
+    @Published var notchOpen = false {
+        didSet {
+            if !notchOpen, customizing { customizing = false }   // the next open starts on the usual page
+            onNotchOpen?(notchOpen)
+        }
+    }
+    /// The open panel shows the Customize page (`CustomizePage`) instead of the theme row and type box; it grows to fit.
+    @Published var customizing = false { didSet { if customizing != oldValue { onNotchOpen?(notchOpen) } } }
     var onNotchOpen: ((Bool) -> Void)?
     /// Sound off: the notch also shows the conversation (auto-scrolling), so replies can be read.
     /// It folds back 10 s after the last message (`chatAwake`); hovering the strip brings it back.
@@ -3881,7 +3888,9 @@ struct NotchView: View {
     @ObservedObject private var whisperMode = WhisperMode.shared
     static let orbX: CGFloat = 23
     static let sideWidth: CGFloat = 46
-    static let extra: CGFloat = 128  // controls, theme row and type box when open
+    /// Controls, theme row and type box when open (or the Customize page, which is taller).
+    static var extra: CGFloat { 128 + (Ollie.shared.customizing ? CustomizePage.extraHeight : 0) }
+    static let pageSpring = Animation.spring(response: 0.4, dampingFraction: 0.86)
     static var size: NSSize { NSSize(width: Notch.width + 2 * sideWidth, height: Notch.height + 22) }
     static let chatHeight: CGFloat = 118  // the conversation, shown while sound is off
     static let chatSpring = Animation.spring(response: 0.45, dampingFraction: 0.92)
@@ -3909,7 +3918,9 @@ struct NotchView: View {
             VStack(spacing: 3) {
                 Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
                 Text(title).font(.system(size: 9, weight: .semibold, design: .rounded))
+                    .lineLimit(1).minimumScaleFactor(0.75)
             }
+            .padding(.horizontal, 2)
             .foregroundStyle(on ? themes.theme.accentColor : .white.opacity(0.85))
             .frame(maxWidth: .infinity).frame(height: 36)
             .background(ThemedFill(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
@@ -3919,7 +3930,7 @@ struct NotchView: View {
     var controls: some View {
         VStack(spacing: 8) {
             HStack(spacing: 6) {
-                chip(o.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", o.muted ? "Sound off" : "Sound on", on: o.muted) { o.muted.toggle() }
+                chip(o.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", o.muted ? "Muted" : "Sound", on: o.muted) { o.muted.toggle() }
                 #if OLLIE_LOCAL
                 chip("cpu", o.localModel.isEmpty ? "No model" : String(o.localModel.prefix(12))) { o.nextLocalModel() }
                 #else
@@ -3927,9 +3938,25 @@ struct NotchView: View {
                 chip("gauge.with.dots.needle.50percent", AgentBridge.effortName(o.effort)) { o.nextEffort() }
                 #endif
                 chip("square.and.pencil", "New chat") { o.newChat() }
+                chip("slider.horizontal.3", "Settings", on: o.customizing) {
+                    typing = false
+                    withAnimation(NotchView.pageSpring) { o.customizing.toggle() }
+                }
+                .help("Cursor speed, motion and effects; personality, voice speed, sounds")
                 chip("chevron.up", "Hide") { o.hide() }
             }
-            ThemePicker()
+            if o.customizing {
+                CustomizePage().transition(.opacity)
+            } else {
+                ThemePicker().transition(.opacity)
+                typeBox.transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 14).padding(.bottom, 12)
+        .transition(.opacity)
+    }
+
+    var typeBox: some View {
             HStack(spacing: 8) {
                 TextField("Type to Ollie…", text: $o.draft)
                     .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(.white)
@@ -3942,9 +3969,6 @@ struct NotchView: View {
             }
             .padding(.leading, 12).padding(.trailing, 5).frame(height: 30)
             .background(ThemedFill(shape: Capsule()))
-        }
-        .padding(.horizontal, 14).padding(.bottom, 12)
-        .transition(.opacity)
     }
 
     var chatItems: [ChatItem] { Array(o.items.filter { $0.kind != .action && !$0.text.isEmpty }.suffix(40)) }
@@ -4054,6 +4078,7 @@ struct NotchView: View {
             ThemedPanelBackground(height: NotchView.height(open: o.notchOpen, chat: o.notchChat))
                 .animation(.spring(response: 0.42, dampingFraction: o.notchOpen ? 0.78 : 0.9), value: o.notchOpen)
                 .animation(NotchView.chatSpring, value: o.notchChat)
+                .animation(NotchView.pageSpring, value: o.customizing)
         }
         .animation(NotchView.chatSpring, value: o.notchChat)
         // Nothing draws outside the black shape while it springs.
@@ -4061,6 +4086,7 @@ struct NotchView: View {
             Rectangle().frame(height: NotchView.height(open: o.notchOpen, chat: o.notchChat))
                 .animation(NotchView.chatSpring, value: o.notchChat)
                 .animation(.spring(response: 0.42, dampingFraction: o.notchOpen ? 0.78 : 0.9), value: o.notchOpen)
+                .animation(NotchView.pageSpring, value: o.customizing)
                 .frame(maxHeight: .infinity, alignment: .top)
         }
         .onChange(of: o.notchChat) { _, _ in
@@ -6363,7 +6389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         Prefs.shared.set(key, String(kv[kv.index(after: eq)...]))
         olog("prefs: \(key)=\(Prefs.shared.value(key))")
         // Hear the new pace right away.
-        if key == "voiceSpeed" { Ollie.shared.io.speak("This is how fast I'll talk now.", voice: VoiceIO.selected) }
+        if key == "voiceSpeed" { Prefs.shared.sayVoiceSample() }
     }
     @objc func previewCursor() { Prefs.shared.previewCursor() }
     @objc func resetCursor() { Prefs.shared.resetCursor() }
@@ -6482,6 +6508,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--eyes-video"), i + 1 < Command
 }
 if let i = CommandLine.arguments.firstIndex(of: "--eyes-coach-sheet"), i + 1 < CommandLine.arguments.count {
     MainActor.assumeIsolated { EyesCoach.sheet(to: CommandLine.arguments[i + 1]) }
+    exit(0)
+}
+if let i = CommandLine.arguments.firstIndex(of: "--customize-sheet"), i + 1 < CommandLine.arguments.count {
+    MainActor.assumeIsolated { CustomizeSheet.render(to: CommandLine.arguments[i + 1]) }
     exit(0)
 }
 if let i = CommandLine.arguments.firstIndex(of: "--theme-sheet"), i + 1 < CommandLine.arguments.count {
