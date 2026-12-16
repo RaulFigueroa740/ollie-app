@@ -92,8 +92,30 @@ final class PhoneLink {
 
     // MARK: who may connect
 
-    /// This Mac's Tailscale address, if Tailscale is up (the phone reaches it at this).
+    /// This Mac's Tailscale address, if Tailscale is up (the phone reaches it at this). The App Store Tailscale's
+    /// address doesn't show among the network interfaces, so its own command line is asked when the interfaces don't have it.
     static func tailscaleIP() -> String? {
+        if let ip = interfaceTailscaleIP() { return ip }
+        for cli in ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"]
+        where FileManager.default.isExecutableFile(atPath: cli) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: cli)
+            p.arguments = ["ip", "-4"]
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = Pipe()
+            guard (try? p.run()) != nil else { continue }
+            let deadline = Date().addingTimeInterval(3)
+            while p.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+            if p.isRunning { p.terminate(); continue }
+            let ip = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { isTailscale($0) }
+            if let ip { return ip }
+        }
+        return nil
+    }
+
+    private static func interfaceTailscaleIP() -> String? {
         var ifs: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifs) == 0, let first = ifs else { return nil }
         defer { freeifaddrs(ifs) }
@@ -228,6 +250,12 @@ final class PhoneLink {
 
     /// On q.
     private func handle(_ c: NWConnection, _ r: Request, from: String) {
+        if r.route == "/phone/pair", Self.isLoopback(from) {
+            // From this Mac only (the brain, curl): show the pairing window. "Pair my phone".
+            onMain { self.showPairing() }
+            reply(c, 200, json: ["ok": true, "tailscale": Self.tailscaleIP() ?? ""])
+            return
+        }
         let now = Date()
         let recent = (badKeys[from] ?? []).filter { now.timeIntervalSince($0) < 60 }
         badKeys[from] = recent

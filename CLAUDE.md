@@ -499,7 +499,13 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   live text from the phone's recognizer while you talk; Ollie's lines spoken for 15 min after a phone ask; stop button;
   type box; the live screen above the chat, tap for full screen (pinch zoom, the orb in the corner). Test:
   `Ollie --phone-test`, curl with the key from phone.json. Verified Dec 16 in the Simulator: spoken asks through the app
-  (Whisper 0.2 s, reply shown and spoken, the Mac silent), live screen ~8 fps. Not yet run on a real iPhone over Tailscale.
+  (Whisper 0.2 s, reply shown and spoken, the Mac silent), live screen ~8 fps; then on the user's iPhone over Tailscale
+  (screen + spoken asks). Gotchas: the App Store Tailscale's 100.x address isn't on any interface, so `tailscaleIP()` asks
+  its CLI (`Tailscale.app/Contents/MacOS/Tailscale ip -4`); the Mac can't reach its own Tailscale address (a curl from the
+  Mac to 100.x times out; test from the phone); the app's ATS must have only `NSAllowsArbitraryLoads` (adding
+  `NSAllowsLocalNetworking` makes iOS ignore it and refuse the plain-HTTP Tailscale address). `GET /phone/pair` from this
+  Mac opens the pairing window. Install on the phone without Xcode's UI: `xcodebuild … -destination id=<udid>
+  -allowProvisioningUpdates build`, then `xcrun devicectl device install app`.
 - **Speak later (`POST /say` on 127.0.0.1:8180):** body = a line Ollie says once it's free (`Ollie.sayWhenFree`, plus the
   done ring). For reminders and "let me know when the download finishes" watchers the agent leaves running with `nohup`.
 - **Claude mode (`ClaudeMode`, `ClaudeApp`, `ClaudeWatcher` in their own files):** talk to the Claude desktop app's

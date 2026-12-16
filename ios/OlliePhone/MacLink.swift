@@ -60,7 +60,8 @@ final class MacLink: ObservableObject {
             problem = "That isn't an Ollie pairing link."
             return false
         }
-        func v(_ n: String) -> String? { items.first { $0.name == n }?.value }
+        // A "+" in a query is a space (form encoding); the key itself never has one.
+        func v(_ n: String) -> String? { items.first { $0.name == n }?.value?.replacingOccurrences(of: "+", with: " ") }
         guard let h = v("host"), !h.isEmpty, let k = v("key"), k.count >= 40 else {
             problem = "That pairing link is missing its key."
             return false
