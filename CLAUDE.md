@@ -488,8 +488,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   (`ollie://pair?host=<Tailscale IP>&port=&key=&name=`, opened by the iPhone's Camera); Unpair Phones makes a new key.
   Endpoints: `GET /phone/hello`; `POST /phone/ask` (body = 16 kHz WAV, header `X-Ollie-Heard` = the phone's own transcript,
   `X-Ollie-Typed: 1` for typed text): Whisper here transcribes, the phone's text is the fallback, then
-  `Ollie.texted(text, files: [], replyTo: "")`, so it gets Text Ollie's away mode (quiet on the Mac until Fn / the notch's
-  type box; empty replyTo = nothing is texted) and the brain is told it came from the iPhone; `GET /phone/events?after=N&wait=25`
+  `Ollie.texted(text, files: [], replyTo: "", via: "app")`, so it gets Text Ollie's away mode (quiet on the Mac until Fn / the notch's
+  type box; empty replyTo = nothing is texted) and the brain gets "[Said in the Ollie app on your iPhone, not at the Mac: see TEXTED.]" (history `via: phone`). The persona's
+  TEXTED section (texts and the app): the answer goes in the reply, not only on a Mac-screen card; never ask the user to
+  click on the Mac; phone audio is misheard more, go by what makes sense ("my back" = "my Mac"). Whisper's fixed
+  words include Mac, iPhone, Tailscale; `GET /phone/events?after=N&wait=25`
   (long poll: chat lines from `Ollie.items` via Combine, state, busy, current step, the theme's orb colors); `POST
   /phone/stop` (`Ollie.stop`); `POST /phone/tts` (Kokoro WAV in the selected voice; the phone falls back to its own voice);
   `GET /phone/screen?width=1200&fps=8` (`PhoneScreen`: one ScreenCaptureKit stream of the main display with the cursor,

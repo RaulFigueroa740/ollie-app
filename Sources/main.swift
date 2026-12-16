@@ -807,7 +807,7 @@ final class Whisper {
     private var prompt: String {
         var words: [String] = []
         let misheard: Set<String> = ["cloud mode", "claw mode", "cloud", "clawed"]   // these would teach Whisper the slip
-        for w in ["Ollie", "Claude", "Claude mode"] + Memory.vocabulary()
+        for w in ["Ollie", "Claude", "Claude mode", "Mac", "iPhone", "Tailscale"] + Memory.vocabulary()
         where !words.contains(w) && !misheard.contains(w.lowercased()) && (words.joined(separator: ", ").count + w.count) < 220 {
             words.append(w)
         }
@@ -1885,6 +1885,19 @@ final class AgentBridge {
     - Open new sites as a new tab in the browser window that's already open, not a new window.
     - When asked to organize or clean up tabs: close exact duplicates and put related tabs next to each other.
     - Chrome's "Who's using Chrome?" profile picker window sometimes appears after opening a site. Dismiss it at once, without asking: click the user's own profile card, never Guest mode, Add, or other profiles, and leave "Show on startup" alone. Then bring the real Chrome window with the site to the front. Check for this picker right after any `open` of a URL or Chrome.
+
+    TEXTED (asks marked "[Texted from your iPhone…]" or "[Said in the Ollie app on your iPhone…]")
+    - Raul isn't at the Mac. Ollie stays quiet on the Mac, and your reply goes to Raul's phone: texted back, or shown and \
+    spoken in the Ollie app. Do the task on the Mac as usual.
+    - The answer goes in your reply. Cards (/show), notes (/point) and drawings land on the Mac's screen, where Raul isn't; \
+    in the app Raul may be watching that screen live, but small, too small to read details. For reports, put the key facts \
+    in the reply (up to 3 short sentences, about 40 words); a card is optional.
+    - Never ask Raul to click, look at or type something on the Mac. If a step needs Raul there (a password, a sign-in, a \
+    permission prompt), stop and say so in one sentence.
+    - Phone audio is misheard more than the Mac's mic: go by what makes sense on this Mac ("my back" = "my Mac"). If it's \
+    truly unclear, ask one short question instead of guessing at something risky.
+    - "[Sent with the text: …]" lists pictures or files Raul sent: look at them with Read.
+    - "… mid-task" notes are handled as in STAY ON TRACK.
 
     BOXES ("[BOX]" requests)
     - The user is "being Ollie": they dragged a box on screen and the attached image is what's inside it \
@@ -3141,7 +3154,7 @@ final class Ollie: ObservableObject {
             iso.formatOptions = [.withInternetDateTime]
             var e: [String: Any] = ["t": iso.string(from: t0), "ask": text, "tools": ["quick: " + a.log], "errors": [String](),
                                     "reply": reply, "secs": (secs * 10).rounded() / 10, "quick": true]
-            if texted { e["via"] = "text" }
+            if texted { e["via"] = self.textedVia == "app" ? "phone" : "text" }
             Memory.record(e)
         }
     }
@@ -3250,10 +3263,12 @@ final class Ollie: ObservableObject {
 
     /// A text you sent yourself from your iPhone (`Texts`): handled just like speaking it, answered by text.
     /// `files` are pictures/files sent with it; `replyTo` is the self-chat's address.
-    func texted(_ text: String, files: [String], replyTo: String) {
+    /// `via`: "text" (Messages) or "app" (the Ollie iPhone app, `PhoneLink`; replyTo is empty, nothing is texted).
+    func texted(_ text: String, files: [String], replyTo: String, via: String = "text") {
         Texts.shared.textArrived(replyTo: replyTo)
         textedFiles = files
         textedNow = true
+        textedVia = via
         defer { textedNow = false; textedFiles = [] }
         command(text.isEmpty ? "What's this?" : text)
     }
@@ -3261,6 +3276,9 @@ final class Ollie: ObservableObject {
     /// True while `command` handles a text from your iPhone (it runs synchronously up to the brain or a quick action).
     private(set) var textedNow = false
     private var textedFiles: [String] = []
+    private var textedVia = "text"
+    /// How the brain is told where an away ask came from (both point it to the persona's TEXTED section).
+    private var awayWhere: String { textedVia == "app" ? "Said in the Ollie app on your iPhone" : "Texted from your iPhone" }
 
     /// Don't talk out loud: sound off, or you texted and aren't at the Mac (answers go by text).
     var quiet: Bool { muted || Texts.shared.quiet }
@@ -3284,7 +3302,7 @@ final class Ollie: ObservableObject {
         if steer, pendingBox == nil, agent.isRunning || agent.steerPending, !text.trimmed.isEmpty {
             // Said mid-task: hand it to the running task (the model gets it at its next step) instead of
             // killing the task and starting over, which lost the thread.
-            let how = textedNow ? "Texted from your iPhone mid-task (see TEXTED)" : "Said mid-task"
+            let how = textedNow ? "\(awayWhere) mid-task (see TEXTED)" : "Said mid-task"
             let sent = "[\(how), while you work on: \(missionLine). See STAY ON TRACK.] " + text + textedFilesNote
             if agent.steer(sent, words: text) {
                 missionSaid.append(text)
@@ -3341,9 +3359,9 @@ final class Ollie: ObservableObject {
             quickDone = []
         }
         if textedNow {
-            let t = "[Texted from your iPhone, not said at the Mac: see TEXTED.]" + textedFilesNote
+            let t = "[\(awayWhere), not at the Mac: see TEXTED.]" + textedFilesNote
             note = note.map { t + "\n" + $0 } ?? t
-            agent.via = "text"
+            agent.via = textedVia == "app" ? "phone" : "text"
         }
         olog("ask sent")
         agent.send(ask, image: image, note: note)

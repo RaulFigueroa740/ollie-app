@@ -32,7 +32,7 @@ final class Texts {
 
     // MARK: settings
 
-    /// Off until turned on (menu → Text Ollie, /texts?on=1). Unfinished: the persona has no TEXTED section yet.
+    /// Off until turned on (menu → Text Ollie, /texts?on=1).
     /// Turn it on in only one of Ollie / Ollie Local, or both answer the same texts.
     private(set) var isOn: Bool = UserDefaults.standard.bool(forKey: "ollie.texts")
     /// Extra addresses of yours (comma separated), for when chat.db doesn't show which ones are yours.

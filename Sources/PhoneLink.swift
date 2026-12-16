@@ -323,7 +323,7 @@ final class PhoneLink {
                     return
                 }
                 olog("phone: ask (\(via)): \(t.prefix(80))")
-                Ollie.shared.texted(String(t.prefix(1000)), files: [], replyTo: "")
+                Ollie.shared.texted(String(t.prefix(1000)), files: [], replyTo: "", via: "app")
                 self.reply(c, 200, json: ["heard": t])
             }
             guard !typed, let (s, rate) = samples, s.count > Int(rate * 0.25), Whisper.shared.ready else {
