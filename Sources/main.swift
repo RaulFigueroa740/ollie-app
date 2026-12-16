@@ -3547,11 +3547,18 @@ struct NotchView: View {
         }
     }
 
+    /// Idle with nothing else to say: the orb slides down into the line and plays there (`IdleBuddy`).
+    var buddyOut: Bool {
+        o.display == .idle && o.fnReady && !o.notchChat && !(o.eyesOn && !o.eyesHint.isEmpty)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ZStack {
                     OrbView(state: o.display, level: o.level, size: 20, mini: true)
+                        .opacity(buddyOut ? 0 : 1)
+                        .animation(.easeOut(duration: buddyOut ? 0.12 : 0.2), value: buddyOut)
                     DragArea(onClick: { o.toggleListening() }).frame(width: 30, height: 30).clipShape(Circle())
                 }
                 .frame(width: NotchView.sideWidth)
@@ -3584,7 +3591,8 @@ struct NotchView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: 18).padding(.bottom, 2)
                 .animation(.easeOut(duration: 0.15), value: line)
-                .opacity(lineHidden ? 0 : 1)
+                .opacity(lineHidden || buddyOut ? 0 : 1)
+                .animation(.easeOut(duration: 0.15), value: buddyOut)
             controls
                 .opacity(o.notchOpen ? 1 : 0)
                 .allowsHitTesting(o.notchOpen)
@@ -3592,6 +3600,7 @@ struct NotchView: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay { if buddyOut { IdleBuddy().transition(.opacity.animation(.easeOut(duration: 0.12))) } }
         .onHover { hover($0) }
         // The black shape springs between sizes inside a window that's already big enough (see `onNotchOpen`).
         .background(alignment: .top) {

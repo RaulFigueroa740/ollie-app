@@ -357,6 +357,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
 - `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
 - `Resources/avatar/`: the 3D head (`head.js`, three.js), `welcome.html`, the talking-head page, `make_head.py`.
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
+- `Sources/IdleBuddy.swift`: the idle orb with a face that plays in the line under the notch.
 - `Sources/DoneRing.swift`: the "task done" orb ring pop-up under the notch.
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
 - `Sources/ClaudeJobs.swift`: jobs handed to the Claude app (`/claude/*` endpoints, background follow-up, spoken status).
@@ -398,6 +399,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   notch width + 160 by notch height + 34) from the top edge of the notch screen (`Notch.screen`), above the menu bar
   (`constrainFrameRect` overridden, level mainMenu+3, not movable or resizable). `NotchView` is pure black: the orb left of the
   notch (tap to talk), a stop button or `NotchBars` right of it, and one line below (partial transcript, action, or Ollie's last reply).
+  When Ollie is idle (and the line has nothing else to say: no sound-off chat, eyes hint or Accessibility warning), the
+  line's text is replaced by `IdleBuddy` (`Sources/IdleBuddy.swift`, `NotchView.buddyOut`): the orb fades from its top-left
+  spot and slides down into the line with a little face (eyes, mouth, blinks) and plays at random (`BuddyBrain`): wanders,
+  rolls and bounces off the edges with a squish, hops, spins then gets dizzy, smiles, winks, looks around, naps (floating z's).
+  Click-through; any state change (Fn, a task, speaking) brings the orb back to its spot and the text back.
   `NotchReveal` grows a mask from the notch's own size to the strip and shrinks it back on hide. The old chat window
   (`FullView`, `CompactView`, `IrisReveal`) is unused. Macs without a notch get a 24 pt top-center island.
   With sound off (`Ollie.notchChat`: muted and there's a conversation), the strip grows by `NotchView.chatHeight` and shows
