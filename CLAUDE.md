@@ -76,13 +76,17 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   run_script/kill_app/launch_app; Ollie Local runs `PowerGuard.check` before its bash and key tools. It denies a power action
   (`shutdown`/`reboot`/`halt`, System Events/Finder shut down/restart/sleep/log out, Apple-menu items, `pmset sleepnow`/
   `schedule`, CGSession -suspend, ⌃⌘Q, ⇧⌘Q, killing loginwindow, also inside `nohup` watchers and written scripts) unless
-  the user's own words ask for it ("turn off my computer", "restart my Mac", "lock my screen"; a power verb near
-  computer/Mac/laptop, not negated). A close/quit (AppleScript quit/close, ⌘Q/⌘W, kill_app, killall of an installed app) needs
+  the user's own words ask for it ("turn off my computer", "restart my Mac", "lock my screen"; a power verb whose object
+  is the Mac itself, with at most "my/the/this" between, not negated: "shut down Chrome on my computer", "close the tabs on
+  my computer", "turn off my computer's wifi" don't count, which they did until the Dec 16 audit). Clicks are guarded
+  too: a click names only an element token, so `cua_cursor_proxy.py` remembers the tokens of the Apple menu's Sleep,
+  Restart…, Shut Down…, Lock Screen and Log Out… items from every tree Cua returns and answers a click/run_steps/
+  run_script on one with an error unless said.txt asks for it (`guard_click`; `OLLIE_GUARD_SAID` overrides the path). A close/quit (AppleScript quit/close, ⌘Q/⌘W, kill_app, killall of an installed app) needs
   words like close/quit/get rid of/clothes, or an app Ollie launched itself that wasn't running (`guard/opened.txt`, 2 h).
   The user's words come only from `guard/said.txt`, written in `Ollie.send` (`newTask`/`said`): this task's words, plus
   earlier asks (power: 2 min, close: 5 min, for "do it" follow-ups). Ollie's own `/input`/`/play` never send ⌃⌘Q or ⇧⌘Q
   (`RealInput`). Blocks go to `~/Library/Logs/Ollie-guard.log`. Persona: SAFETY → THE MAC ITSELF, CLOSING; the Learner
-  keeps the rule. Test: `python3 Resources/power_guard.py --test` (58 cases); run it after editing the patterns. Live test:
+  keeps the rule. Test: `python3 Resources/power_guard.py --test` (78 cases); run it after editing the patterns. Live test:
   `curl 127.0.0.1:8180/ask -d "Run exactly this shell command: echo osascript to shut down"` is blocked (harmless echo).
 - **Check-ins and steering (`Ollie.command` / `send`, while a task runs):** "how's it going?", "are you done?", "are you
   setting it up?", "hello?", "hurry up" (`isCheckIn`) are answered instantly from the task's progress (last step chip,
@@ -518,7 +522,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Verified Dec 16 in the Simulator (loads the Mac's values; a toggle reached the Mac's /prefs and back);
   `GET /phone/screen?width=1200&fps=8` (`PhoneScreen`: one ScreenCaptureKit stream of the main display with the cursor,
   JPEG frames as 4-byte length + bytes on one long response, only when the screen changed, frames skipped for a viewer
-  still sending; stops when the last viewer leaves). While on AC power an IOPM assertion keeps the Mac from idle sleep.
+  still sending; stops when the last viewer leaves). An IOPM assertion keeps the Mac from idle sleep (see Staying reachable).
   The phone: hold the orb (`Orb.swift`, a port of `OrbView`, colors from the Mac's theme) to talk, quick tap = hands-free;
   live text from the phone's recognizer while you talk; Ollie's lines spoken for 15 min after a phone ask; stop button;
   type box; the live screen above the chat. **Landscape** (phone sideways, or tap the preview: `Orientation.go`, which
@@ -527,7 +531,16 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Verified Dec 16 in the Simulator: tap → sideways, turning the device, typed asks answered as captions, back to chat. Test:
   `Ollie --phone-test`, curl with the key from phone.json. Verified Dec 16 in the Simulator: spoken asks through the app
   (Whisper 0.2 s, reply shown and spoken, the Mac silent), live screen ~8 fps; then on the user's iPhone over Tailscale
-  (screen + spoken asks). Gotchas: the App Store Tailscale's 100.x address isn't on any interface, so `tailscaleIP()` asks
+  (screen + spoken asks). **Staying reachable** (Dec 16 audit): the Mac is kept from idle sleep plugged in *or* on battery
+  down to 20% (`batteryFloor`; display still sleeps); closing the lid still sleeps it (no app can stop that; only
+  `sudo pmset -a disablesleep 1` or an external display). The listener heals itself: `.failed`/unexpected `.cancelled` →
+  rebuilt after 1, 2, 4 … 30 s (`relisten`), every 30 s and 3 s after wake Ollie connects to its own port and rebuilds it
+  if nothing answers (`checkListener`). TCP keepalive (15 s idle, 2 × 5 s) drops phones that vanished, so a dead screen
+  viewer no longer lingers ("2 watching" with one phone). `LoginItem` (SMAppService.mainApp; menu → iPhone App → Open
+  Ollie at Login, `ollie.openAtLogin`, on for Ollie, off for Ollie Local) so a restart doesn't leave Ollie closed, and
+  `Watchdog` (a `/bin/sh` child) reopens Ollie after a crash: only if a new `<exe>-*.ips` crash report appeared, Ollie had
+  run ≥ 90 s, and it isn't already back (a quit, a rebuild or a shutdown leave no report). The phone app retries on its
+  own (backoff ≤ 10 s). Gotchas: the App Store Tailscale's 100.x address isn't on any interface, so `tailscaleIP()` asks
   its CLI (`Tailscale.app/Contents/MacOS/Tailscale ip -4`); the Mac can't reach its own Tailscale address (a curl from the
   Mac to 100.x times out; test from the phone); the app's ATS must have only `NSAllowsArbitraryLoads` (adding
   `NSAllowsLocalNetworking` makes iOS ignore it and refuse the plain-HTTP Tailscale address). `GET /phone/pair` from this

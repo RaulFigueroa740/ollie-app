@@ -387,6 +387,17 @@ final class PhoneLink {
                 if let err { s["error"] = err }
                 self.reply(c, 200, json: s)
             }
+        case ("GET", "/phone/controls"):
+            // The Mac's volume, mute and screen brightness (MacControls.swift). Off the main thread: CoreAudio only.
+            reply(c, 200, json: MacControls.snapshot())
+        case ("POST", "/phone/controls"):
+            guard let q = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any] else {
+                reply(c, 400, text: "send JSON like {\"volume\":50}"); return
+            }
+            let err = MacControls.apply(q)
+            var s = MacControls.snapshot()
+            if let err { s["error"] = err; olog("phone: controls \(q) → \(err)") }
+            reply(c, 200, json: s)
         case ("POST", "/phone/stop"):
             onMain { olog("phone: stop"); Ollie.shared.stop() }
             reply(c, 200, json: ["ok": true])
