@@ -32,9 +32,9 @@ final class Texts {
 
     // MARK: settings
 
-    /// On by default for the owner's main Ollie only (Ollie Local would answer the same texts twice).
-    private(set) var isOn: Bool = (UserDefaults.standard.object(forKey: "ollie.texts") as? Bool)
-        ?? (AgentBridge.isOwner && !Variant.isLocal)
+    /// Off until turned on (menu → Text Ollie, /texts?on=1). Unfinished: the persona has no TEXTED section yet.
+    /// Turn it on in only one of Ollie / Ollie Local, or both answer the same texts.
+    private(set) var isOn: Bool = UserDefaults.standard.bool(forKey: "ollie.texts")
     /// Extra addresses of yours (comma separated), for when chat.db doesn't show which ones are yours.
     var extraSelf: [String] {
         (UserDefaults.standard.string(forKey: "ollie.texts.self") ?? "").split(separator: ",").map { String($0).trimmed }.filter { !$0.isEmpty }
