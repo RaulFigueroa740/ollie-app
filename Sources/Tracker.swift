@@ -110,8 +110,10 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// `app`: an app name ("Photo Booth"), "screen" for the whole display, or empty for the frontmost app.
     /// Waits up to `wait` seconds for the app's window to show up (it may still be opening).
-    static func resolve(_ app: String, wait: Double = 5) throws -> Target {
+    /// `title`: only a window whose title contains these words (one browser window out of several).
+    static func resolve(_ app: String, wait: Double = 5, title: String? = nil) throws -> Target {
         let want = norm(app)
+        let wantTitle = norm(title ?? "")
         let me = ProcessInfo.processInfo.processIdentifier
         if want == "screen" || want == "wholescreen" || want == "display" {
             let c = try content()
@@ -145,6 +147,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
                 let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
                 guard r.width > 150, r.height > 120 else { continue }
                 let o = norm(owner)
+                if !wantTitle.isEmpty, !norm(w[kCGWindowName as String] as? String ?? "").contains(wantTitle) { continue }
                 if frontApp.isEmpty || o == frontApp || o.contains(frontApp) || (frontApp.count >= 4 && frontApp.contains(o)) {
                     pick = (id, r, owner, pid); break
                 }
@@ -157,6 +160,9 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
                 }
             }
             if Date() > deadline {
+                if !wantTitle.isEmpty {
+                    throw TrackError("no on-screen \(app.isEmpty ? "" : app + " ")window titled \"\(title ?? "")\" (it may be on another desktop or minimized)")
+                }
                 throw TrackError(app.isEmpty ? "no window to watch" : "no open window for \"\(app)\". Open it first (open -a \"\(app)\")")
             }
             Thread.sleep(forTimeInterval: 0.25)

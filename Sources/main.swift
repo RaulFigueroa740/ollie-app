@@ -1367,7 +1367,8 @@ final class AgentBridge {
     PRECISE EYES AND HANDS (games, canvases, web apps, anything where background clicks miss)
     - See exactly: curl -s "localhost:8180/shot?app=Safari" saves a sharp PNG of that app's front window with a labeled \
     grid in screen points; look at it with the Read tool and use the grid numbers as coordinates. Zoom in: \
-    &crop=x,y,w,h (screen points). app=screen = the whole display.
+    &crop=x,y,w,h (screen points). app=screen = the whole display. Several windows of one app (browsers): add \
+    &window=<words from its title> here and on /wait, /play ("window" in /input's JSON), so you see and play the right one.
     - Act exactly, with the real mouse and keyboard (the app comes to the front first):
       curl -s localhost:8180/input --data-binary @- <<'JSON'
       {"app":"Safari","actions":[{"click":[640,410]},{"drag":[[500,600],[500,400]],"ms":250},{"key":"space"},{"key":"right","hold":600},{"keys":"cmd+r"},{"type":"hello"},{"wait":300}]}
@@ -1391,20 +1392,44 @@ final class AgentBridge {
     → make it with /input (click or drag at the grid's coordinates) → /shot to check it took → /wait for the other side \
     → read again. A move that didn't take: look closer (crop) and redo it.
     - Real-time (racing, drifting, platformers, runners, flappy, pong, shooters): you're far too slow to steer by looking, \
-    so write a reflex policy and Ollie runs it 30 times a second:
-      curl -s "localhost:8180/play?app=Safari&seconds=20" --data-binary @- <<'JS'
-      function tick(f) {          // f.w x f.h frame pixels (320 wide by default), f.t seconds, f.n frame number
-        var car = find([230, 40, 40], {tol: 40});       // also blobs(color), px(x,y), avg([x,y,w,h]), bright(x,y)
-        if (!car) return {keys: {}};                     // keys held this frame; anything left out is let go
-        ollie.status = {x: Math.round(car.x)};          // shows in GET /play
-        return {keys: {up: true, left: car.x > f.w * 0.55, right: car.x < f.w * 0.45}};
+    so write a reflex policy and Ollie runs it 30 times a second. How to get it right:
+      1. See what the policy will see BEFORE writing it: curl -s "localhost:8180/play?shot=1&app=Safari" (one frame at \
+    policy size, 320 px wide, with a pixel grid; Read it). Take colors and positions from that picture, in frame pixels. \
+    Never convert from /shot's screen points by hand. Find things by color with find()/blobs(), not by fixed spots: \
+    they still work if the window moves or the game scrolls. A local game's code (an HTML file) may tell you the rules, \
+    sizes and speeds: read it.
+      2. React to TIME, not distance: games speed up. Track each moving thing's speed with speed(key, x) and act when its \
+    time to reach you, gap / speed, drops below the time your move needs, plus f.lag (how old the frame is, ~0.03 s) \
+    and about 0.05 s for the key to land. One jump per obstacle: remember you already reacted to it.
+      3. The policy plays the whole game on its own: when it sees game over, it logs the score, presses the restart key \
+    and keeps going; when it sees the win, return done:"…". Give the run time for the whole game: seconds=300, or \
+    seconds=0 to run until done or stopped.
+      4. Start it with &focus=x,y (frame pixels, a spot on the game itself, e.g. the middle of its canvas): Ollie clicks \
+    there first so the game has the keyboard. Without it, keys often go to the browser's address bar and nothing happens. \
+    Then wait for it with ONE call, no sleep loops or title checks: curl -s "localhost:8180/play?wait=1" (blocks up to 100 s until the run \
+    ends, then gives status, log and errors). Still playing: call it again.
+      5. Nothing happening (score stuck, "ready" screen)? It's focus or the start key: check /play?shot=1, fix, rerun.
+      6. Not winning? Read the log (log() what it saw when it died: gap, speed, when it jumped), find the cause, fix that, \
+    run again. Keep going until it wins; don't give up after a few tries.
+      curl -s "localhost:8180/play?app=Safari&seconds=300&focus=160,110" --data-binary @policy.js    (write policy.js with Write first)
+      Example policy.js for a runner (a yellow player jumps over dark obstacles; your game's colors and keys will differ):
+      var jumpedAt = -1, best = 0;
+      function tick(f) {
+        var me = find([250, 200, 30], {tol: 50});                   // the player (yellow)
+        var blocks = blobs(function (r, g, b) { return r + g + b < 200; }, {min: 2});   // obstacles (dark)
+        var next = null;
+        for (var i = 0; i < blocks.length; i++) if (me && blocks[i].box[0] > me.box[0] && (!next || blocks[i].box[0] < next.box[0])) next = blocks[i];
+        if (!me || !next) return {keys: {}};
+        var v = -speed('block', next.box[0], 40);                   // px/s toward the player
+        var gap = next.box[0] - (me.box[0] + me.box[2]);
+        var eta = v > 1 ? gap / v : 9;
+        ollie.status = {gap: Math.round(gap), v: Math.round(v), eta: +eta.toFixed(2)};
+        if (eta < 0.12 + f.lag + 0.05 && f.t - jumpedAt > 0.4) { jumpedAt = f.t; return {tap: ["space"]}; }
+        return {keys: {}};
       }
-      JS
-      tick returns {keys:{name:true}} to hold keys, tap:["space"] for one press, click:[x,y] or mouse:[x,y] with \
-    mouseDown:true/false (frame pixels), log:"…", and done:"what to say" when it's won or over. Keep state in globals. \
-    Then work like an engineer: curl -s "localhost:8180/play?shot=1" (what the policy sees, with a pixel grid; Read it) to \
-    pick colors and regions → run 10 to 20 s → curl -s localhost:8180/play (fps, status, log, errors) plus a /shot of the \
-    game → fix → run again, until it wins. Keys only go out while the game is in front. Stop: curl -s "localhost:8180/play?stop=1".
+      tick returns {keys:{name:true}} to hold keys (anything left out is let go), tap:["space"] for one press, \
+    click:[x,y] or mouse:[x,y] with mouseDown:true/false (frame pixels), log:"…", and done:"what to say" when it's won. \
+    Keep state in globals. Keys only go out while the game is in front. GET /play = status now; stop: /play?stop=1.
     - Save what works: the policy or solver in ~/Documents/Ollie/games/<game>/ and one line in memory.md (controls, \
     colors, what beat it), so next time starts strong.
     - When it's over, say the result in one line ("Checkmate, I won." "Level three, cleared.").

@@ -148,7 +148,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   (RGBA `frame.data`, helpers `px`, `find`, `blobs`, `avg`, `bright`, `log`, `ollie.status`); returns `{keys:{up:true},
   tap:[…], click:[x,y], mouse, mouseDown, log, done:"…"}` (frame px). Keys only go out while the target app is frontmost
   (else paused, all keys up); 0.5 s JS time limit per call (`JSContextGroupSetExecutionTimeLimit` via dlsym); `done` speaks
-  via `sayWhenFree`. `GET /play` status, `?shot=1` the policy's view with a pixel grid, `?stop=1`; Ollie's stop also stops it.
+  via `sayWhenFree`. `GET /play` status, `?shot=1[&app=…]` the policy's view with a pixel grid (works before a run, too),
+  `?wait=1` blocks ≤100 s until the run ends, `?stop=1`; Ollie's stop also stops it. `&focus=x,y|center` clicks the game
+  first (after `open`, Safari's address bar has the keyboard and every key went there). Default run 120 s. `frame.lag` =
+  frame age; `speed(key, x, maxJump)` = smoothed px/s for timing by time-to-contact. `window=<title words>` on /shot, /wait,
+  /play (and `"window"` in /input) picks one window of an app (`Tracker.resolve(title:)`, AX raise). Live test (Dec 16):
+  a runner game, won 25/25 in ~2.5 min once focus/wait existed; the first try took 7 min (it simulated the game's code).
   Persona: PRECISE EYES AND HANDS, GAMES (never refuse; turn-based = read → compute with code/engine → /input → /wait;
   real-time = write a policy, run, inspect, fix, repeat; save to `~/Documents/Ollie/games/`), BIG JOBS (plan checklist in
   `tasks/current.md`, verify each step, never repeat a failing action more than twice, Write/Edit for files, outputs in

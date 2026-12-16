@@ -11,7 +11,7 @@
 //   POST /input {app, actions:[…]}             real keyboard and mouse (HID-level events, app brought to the front):
 //                                              clicks, drags, key holds with exact timing, shortcuts, typing.
 //                                              Works where background clicks don't (games, canvases, video players).
-//   POST /play?app=…&seconds=60&fps=30&width=320   (JavaScript body)
+//   POST /play?app=…&seconds=120&fps=30&width=320  (JavaScript body)
 //                                              a reflex loop: the brain writes `function tick(f)`, Ollie runs it on
 //                                              every frame of the window (30 fps) and does what it returns (held keys,
 //                                              taps, clicks). GET /play = status (fps, logs, errors, the policy's own
@@ -174,11 +174,29 @@ enum RealInput {
         button(b, down: false, at: pts.last ?? first)
     }
 
+    /// Puts the app's window whose title contains `title` on top of its other windows (Accessibility).
+    static func raise(pid: pid_t, title: String) {
+        let app = AXUIElementCreateApplication(pid)
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &v) == .success,
+              let wins = v as? [AXUIElement] else { return }
+        let want = title.lowercased()
+        for w in wins {
+            var t: CFTypeRef?
+            AXUIElementCopyAttributeValue(w, kAXTitleAttribute as CFString, &t)
+            guard let s = t as? String, s.lowercased().contains(want) else { continue }
+            AXUIElementPerformAction(w, kAXRaiseAction as CFString)
+            AXUIElementSetAttributeValue(w, kAXMainAttribute as CFString, kCFBooleanTrue)
+            return
+        }
+    }
+
     /// Bring an app to the front and wait (up to 1.5 s) until it is. Call off the main thread.
     @discardableResult
-    static func front(pid: pid_t) -> Bool {
+    static func front(pid: pid_t, title: String? = nil) -> Bool {
         guard pid > 0 else { return true }
         DispatchQueue.main.sync { _ = NSRunningApplication(processIdentifier: pid)?.activate() }
+        if let title, !title.isEmpty { raise(pid: pid, title: title) }
         let deadline = Date().addingTimeInterval(1.5)
         while Date() < deadline {
             if DispatchQueue.main.sync(execute: { NSWorkspace.shared.frontmostApplication?.processIdentifier }) == pid {
@@ -220,7 +238,8 @@ enum Shot {
     private static let lock = NSLock()
 
     /// One frame of `t`, covering `rect` (screen points; nil = the whole target), at most `maxPixels` on its long side.
-    static func capture(_ t: Tracker.Target, rect: CGRect? = nil, maxPixels: CGFloat = 1400, maxScale: CGFloat = 2) throws -> (CGImage, CGRect) {
+    static func capture(_ t: Tracker.Target, rect: CGRect? = nil, maxPixels: CGFloat = 1400, maxScale: CGFloat = 2,
+                        exactWidth: Int? = nil) throws -> (CGImage, CGRect) {
         let full = t.frame
         let r = (rect ?? full).intersection(full)
         guard r.width >= 4, r.height >= 4 else { throw PlayError.msg("that region is outside the \(t.name) window (\(desc(full)))") }
@@ -229,6 +248,10 @@ enum Shot {
         let k = min(maxScale, maxPixels / max(r.width, r.height))
         cfg.width = max(8, Int(r.width * k))
         cfg.height = max(8, Int(r.height * k))
+        if let w = exactWidth {   // the /play frame size: w wide, same shape as the window
+            cfg.width = w
+            cfg.height = max(32, Int(CGFloat(w) * r.height / max(1, r.width)))
+        }
         cfg.showsCursor = false
         cfg.pixelFormat = kCVPixelFormatType_32BGRA
         let sem = DispatchSemaphore(value: 0)
@@ -322,7 +345,7 @@ enum Shot {
 
     /// GET /shot
     static func http(_ q: [String: String]) throws -> String {
-        let t = try Tracker.resolve(q["app"] ?? "", wait: 3)
+        let t = try Tracker.resolve(q["app"] ?? "", wait: 3, title: q["window"])
         let crop = parseRect(q["crop"])
         let maxPx = CGFloat(Double(q["max"] ?? "") ?? 1400)
         // ScreenCaptureKit won't go past the display's own pixels, so a small crop is enlarged here instead.
@@ -352,7 +375,7 @@ enum Shot {
     /// GET /wait: until the window (or region) changes by at least `min` of its pixels, then holds still for `settle` s.
     /// stable=1: only wait until it holds still. Call off the main thread.
     static func wait(_ q: [String: String]) throws -> String {
-        let t = try Tracker.resolve(q["app"] ?? "", wait: 3)
+        let t = try Tracker.resolve(q["app"] ?? "", wait: 3, title: q["window"])
         let region = parseRect(q["region"])
         let timeout = max(0.5, min(110, Double(q["timeout"] ?? "") ?? 60))
         let need = max(0.0005, min(0.9, Double(q["min"] ?? "") ?? 0.01))
@@ -424,8 +447,9 @@ enum InputRunner {
         guard AXIsProcessTrusted() else { throw PlayError.msg("Ollie needs Accessibility permission to use the keyboard and mouse") }
         var note = ""
         if let app = obj["app"] as? String, !app.isEmpty {
-            let t = try Tracker.resolve(app, wait: 2)
-            if !RealInput.front(pid: t.pid) { note = " (\(t.name) didn't come to the front; input went to the front app)" }
+            let title = obj["window"] as? String
+            let t = try Tracker.resolve(app, wait: 2, title: title)
+            if !RealInput.front(pid: t.pid, title: title) { note = " (\(t.name) didn't come to the front; input went to the front app)" }
         }
         var down = Set<String>()
         var done = 0
@@ -522,7 +546,7 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
     function __fmt(a) { return typeof a === 'string' ? a : JSON.stringify(a); }
     function log() { __log(Array.prototype.map.call(arguments, __fmt).join(' ')); }
     var console = { log: log, warn: log, error: log, info: log };
-    var frame = { w: 0, h: 0, data: null, t: 0, dt: 0, n: 0 };
+    var frame = { w: 0, h: 0, data: null, t: 0, dt: 0, n: 0, lag: 0 };
     // [r,g,b] at frame pixel x,y ([0,0,0] outside).
     function px(x, y) {
       x = x | 0; y = y | 0;
@@ -576,6 +600,17 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
       out.sort(function (a, b) { return b.n - a.n; });
       return out;
     }
+    // How fast a value changes, per second, smoothed: call it every frame for a thing you follow, e.g.
+    // speed('block', b.x) → px/s (negative = moving left). maxJump: a bigger jump than this means it's a different
+    // thing (the next obstacle), so the old speed is kept. 0 until it has seen it twice.
+    var __sp = {};
+    function speed(key, v, maxJump) {
+      var s = __sp[key], t = frame.t;
+      if (!s || t - s.t > 0.5) { __sp[key] = { v: v, t: t, r: s ? s.r : 0 }; return s ? s.r : 0; }
+      var dt = t - s.t; if (dt <= 0) return s.r;
+      if (maxJump != null && Math.abs(v - s.v) > maxJump) { s.v = v; s.t = t; return s.r; }
+      var r = (v - s.v) / dt; s.r = s.r ? s.r * 0.6 + r * 0.4 : r; s.v = v; s.t = t; return s.r;
+    }
     // Average [r,g,b] over a box [x,y,w,h].
     function avg(box, step) {
       step = step || 2; var r = 0, g = 0, b = 0, n = 0;
@@ -589,10 +624,10 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
     // MARK: start / stop
 
     /// POST /play. Throws with a useful message (compile errors, no window, no permission).
-    func start(app: String, js: String, fps: Int, width: Int, seconds: Double) throws -> String {
+    func start(app: String, js: String, fps: Int, width: Int, seconds: Double, focus: String? = nil, window: String? = nil) throws -> String {
         guard AXIsProcessTrusted() else { throw PlayError.msg("Ollie needs Accessibility permission to press keys") }
         stop("replaced by a new policy")
-        let t = try Tracker.resolve(app, wait: 4)
+        let t = try Tracker.resolve(app, wait: 4, title: window)
         let w = max(64, min(1280, width))
         let h = max(32, Int(CGFloat(w) * t.frame.height / max(1, t.frame.width)))
 
@@ -627,7 +662,18 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
         }
         if let compileError { jsQ.sync { teardownJS() }; throw PlayError.msg(compileError) }
 
-        RealInput.front(pid: t.pid)
+        RealInput.front(pid: t.pid, title: window)
+        // One click on the game first, so it has the keyboard (after `open`, a browser's address bar has it and every
+        // key goes there). focus=x,y in frame pixels, or focus=center.
+        var focused = ""
+        if let f = focus?.trimmed, !f.isEmpty {
+            let n = f.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            let p = n.count == 2 ? CGPoint(x: n[0], y: n[1]) : CGPoint(x: Double(w) / 2, y: Double(h) / 2)
+            let sp = CGPoint(x: t.frame.minX + p.x * t.frame.width / CGFloat(w), y: t.frame.minY + p.y * t.frame.height / CGFloat(h))
+            RealInput.click(sp)
+            usleep(150_000)
+            focused = "Clicked the game at \(Int(p.x)),\(Int(p.y)) first. "
+        }
         let cfg = SCStreamConfiguration()
         cfg.width = w; cfg.height = h
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(5, min(60, fps))))
@@ -660,7 +706,8 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
             (seconds > 0 ? "for \(Int(seconds)) s" : "until stopped") +
             ". Frame px → screen: x*\(String(format: "%.3f", t.frame.width / CGFloat(w))) + \(Int(t.frame.minX)), " +
             "y*\(String(format: "%.3f", t.frame.height / CGFloat(h))) + \(Int(t.frame.minY)). " +
-            "Check it with GET /play (status, logs, errors) and /play?shot=1 (what it sees). Stop: /play?stop=1."
+            focused + (focused.isEmpty ? "No focus click: if keys seem to do nothing, the game may not have the keyboard; run again with &focus=x,y on the game. " : "") +
+            "Wait for the run: GET /play?wait=1. Status now: GET /play. What it sees: /play?shot=1. Stop: /play?stop=1."
     }
 
     /// A script stuck in a loop must not hang Ollie: JavaScriptCore stops any call that runs over 0.5 s.
@@ -720,13 +767,14 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
               let raw = atts.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
               let pb = CMSampleBufferGetImageBuffer(sb) else { return }
         jsBusy = true
+        let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb))
         jsQ.async {
-            self.process(pb, gen: g)
+            self.process(pb, gen: g, pts: pts)
             self.capQ.async { self.jsBusy = false }
         }
     }
 
-    private func process(_ pb: CVPixelBuffer, gen g: Int) {   // jsQ
+    private func process(_ pb: CVPixelBuffer, gen g: Int, pts: Double) {   // jsQ
         lock.lock(); let current = gen == g; let front = frontPid; let t = target; lock.unlock()
         guard current, running, !finishing, let ctx, let tickFn, let frameObj, let dst = dataPtr, let t else { return }
         if Date() > endAt {
@@ -758,6 +806,10 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
         if el >= 1 { fps = Double(recentFrames) / el; recentFrames = 0; recentStart = Date() }
         frameObj.setObject(now, forKeyedSubscript: "t" as NSString)
         frameObj.setObject(now - lastT, forKeyedSubscript: "dt" as NSString)
+        // How old this picture is by the time tick sees it (screen → capture → here), in seconds.
+        let host = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock()))
+        let lag = pts.isFinite && host >= pts && host - pts < 1 ? host - pts : 0.03
+        frameObj.setObject(lag, forKeyedSubscript: "lag" as NSString)
         frameObj.setObject(frames, forKeyedSubscript: "n" as NSString)
         lastT = now
 
@@ -879,8 +931,8 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     /// What the policy sees right now, upscaled, with a grid in frame pixels. Returns the PNG's path.
-    func shot() throws -> String {
-        let img: CGImage? = jsQ.sync {
+    func shot(app: String?, width: Int, window: String? = nil) throws -> String {
+        var img: CGImage? = jsQ.sync {
             guard running, let p = dataPtr, fw > 0, fh > 0 else { return nil }
             let data = Data(bytes: p, count: fw * fh * 4)
             guard let prov = CGDataProvider(data: data as CFData) else { return nil }
@@ -888,13 +940,20 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
                            provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
         }
-        guard let img else { throw PlayError.msg("not playing: start a policy with POST /play first (or use /shot)") }
+        var note = "the policy's view"
+        if img == nil {
+            // Not playing yet: grab one frame at the size a policy would get, so colors and spots can be picked first.
+            let t = try Tracker.resolve(app ?? "", wait: 3, title: window)
+            img = try Shot.capture(t, maxScale: 2, exactWidth: max(64, min(1280, width))).0
+            note = "what a policy for \(t.name) would see (not playing yet)"
+        }
+        guard let img else { throw PlayError.msg("no frame") }
         let up: CGFloat = max(1, min(4, 1100 / CGFloat(max(img.width, img.height))))
         guard let g = Shot.gridded(img, units: CGRect(x: 0, y: 0, width: img.width, height: img.height), upscale: up) else {
             throw PlayError.msg("couldn't draw the grid")
         }
         let path = try Shot.save(g, prefix: "play")
-        return "saved \(path): the policy's view (\(img.width)x\(img.height) frame px, shown \(Int(up))x); grid labels are frame pixels, " +
+        return "saved \(path): \(note) (\(img.width)x\(img.height) frame px, shown \(Int(up))x); grid labels are frame pixels, " +
             "the same x,y px()/find() use. Look at it with the Read tool."
     }
 
@@ -904,14 +963,21 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
         let q = ScreenServer.query(path)
         do {
             if q["stop"] != nil { shared.stop("asked to stop"); return ("200 OK", "stopped. " + shared.status()) }
-            if q["shot"] != nil { return ("200 OK", try shared.shot()) }
+            if q["shot"] != nil { return ("200 OK", try shared.shot(app: q["app"], width: Int(q["width"] ?? "") ?? 320, window: q["window"])) }
+            if q["wait"] != nil {
+                // Block until the run ends (time's up, done, stopped) or the timeout, then report. Replaces sleep loops.
+                let limit = Date().addingTimeInterval(max(1, min(110, Double(q["timeout"] ?? "") ?? 100)))
+                while shared.isRunning && Date() < limit { usleep(250_000) }
+                return ("200 OK", (shared.isRunning ? "still playing (wait again): " : "") + shared.status())
+            }
             let js = String(decoding: body, as: UTF8.self)
             if method == "POST", !js.trimmed.isEmpty {
                 guard Tracker.hasPermission() else { Tracker.askPermission(); return ("403 Forbidden", Tracker.permissionError) }
                 let text = try shared.start(app: q["app"] ?? "", js: js,
                                             fps: Int(q["fps"] ?? "") ?? 30,
                                             width: Int(q["width"] ?? "") ?? 320,
-                                            seconds: min(3600, Double(q["seconds"] ?? "") ?? 60))
+                                            seconds: min(3600, Double(q["seconds"] ?? "") ?? 120), focus: q["focus"],
+                                            window: q["window"])
                 return ("200 OK", text)
             }
             return ("200 OK", shared.status())

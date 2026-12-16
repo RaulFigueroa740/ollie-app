@@ -17,6 +17,17 @@ What held Ollie back (Dec 2026, from 1,036 logged tasks):
 `/play` 30 fps JavaScript reflex policies, Write/Edit tools, plan checklist in `tasks/current.md`,
 outputs saved in `~/Documents/Ollie/`.
 
+## Live test (Dec 16)
+Two small runner games (`Block Runner`, fixed blocks; `Dash Runner`, random blocks and new colors).
+- Before the fixes: won Block Runner in 7 min, mostly by reading the game's code and simulating its block schedule. Guessed
+  pixel spots, timed jumps by distance, 30 s runs, sleep loops, a stuck `cat` cost 2 min.
+- Found and fixed: no policy preview before a run, keys going to Safari's address bar (`focus`), no way to wait for a run
+  (`?wait=1`), the wrong Safari window (`window=`), timing by distance (`speed()`, `frame.lag`, time-to-contact guidance),
+  runs too short (default 120 s).
+- After: won Dash Runner (random) 25/25 in ~2.5 min.
+- Still seen: the brain copies what it did earlier in the same conversation more than it follows new instructions; its
+  policies don't return `done` on a win, so a run continues after it's won.
+
 ## Next
 1. **Auto "deep mode".** Hard asks (beat/play a game, set up, build, fill out, research) switch the brain to a stronger
    model and effort for that task, then back (relaunch with `--resume`, like `setBrain`). Today it stays on Sonnet medium.
