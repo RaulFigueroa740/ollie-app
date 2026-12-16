@@ -2511,6 +2511,7 @@ final class Ollie: ObservableObject {
     @Published var holding = false    // Fn is held (or the orb was tapped): capturing your voice
     @Published var eyesOn = false     // Eyes: watching the camera for hand gestures
     @Published var eyesHint = ""      // what the eyes see right now ("✋ Open hand", "Opening Chrome")
+    @Published var lastTyped = ""     // whisper mode: the words it last typed, shown in the notch line
     @Published var notchOpen = false { didSet { onNotchOpen?(notchOpen) } }
     var onNotchOpen: ((Bool) -> Void)?
     /// Sound off: the notch also shows the conversation (auto-scrolling), so replies can be read.
@@ -2783,6 +2784,7 @@ final class Ollie: ObservableObject {
             if pendingBox != nil, boxVoice { send("") }
             return
         }
+        if WhisperMode.shared.handle(text, norm: norm) { return }   // whisper mode: just type what was said
         if Welcome.shared.handle(text, words: words) { return }   // the morning welcome: "ready" closes it
         if Self.becomeOffPhrases.contains(norm) { setBecome(false); return }
         if Self.becomeOnPhrases.contains(norm) || (words.count == 2 && words[0] == "become" && !BecomeOllie.shared.isOn) {
@@ -3876,6 +3878,7 @@ struct NotchView: View {
     @EnvironmentObject var o: Ollie
     @ObservedObject private var themes = ThemeStore.shared
     @ObservedObject private var prefs = Prefs.shared
+    @ObservedObject private var whisperMode = WhisperMode.shared
     static let orbX: CGFloat = 23
     static let sideWidth: CGFloat = 46
     static let extra: CGFloat = 128  // controls, theme row and type box when open
@@ -3982,6 +3985,9 @@ struct NotchView: View {
         case .working: return o.lastAction ?? "Working…"
         case .speaking, .idle, .error:
             if o.eyesOn, !o.eyesHint.isEmpty, o.display != .speaking { return "👁 " + o.eyesHint }
+            if whisperMode.isOn, o.display != .speaking {
+                return o.lastTyped.isEmpty ? "Whisper mode · hold \(k) to type" : "✎ " + o.lastTyped
+            }
             if o.notchChat { return o.fnReady ? "Sound off · hold \(k) to talk" : "Turn on Accessibility for Ollie" }
             if let r = o.items.last(where: { $0.kind == .ollie || $0.kind == .system }), !r.text.isEmpty { return r.text }
             return o.fnReady ? "Hold \(k) and talk" : "Turn on Accessibility for Ollie"
@@ -3990,7 +3996,7 @@ struct NotchView: View {
 
     /// Idle with nothing else to say: the orb slides down into the line and plays there (`IdleBuddy`).
     var buddyOut: Bool {
-        prefs.idleBuddy && o.display == .idle && o.fnReady && !o.notchChat && !(o.eyesOn && !o.eyesHint.isEmpty)
+        prefs.idleBuddy && !whisperMode.isOn && o.display == .idle && o.fnReady && !o.notchChat && !(o.eyesOn && !o.eyesHint.isEmpty)
     }
 
     var body: some View {
@@ -5635,6 +5641,15 @@ final class ScreenServer {
                 status = "400 Bad Request"
                 text = "error: \(error.localizedDescription)"
             }
+        case "/whisper":
+            // Whisper mode (Sources/WhisperMode.swift): ?on=1 / ?on=0; ?type=<words> types them as if said; no query = status.
+            let q = Self.query(path)
+            let now: Bool = onMain {
+                if let on = q["on"] { WhisperMode.shared.set(on == "1" || on == "true") }
+                if let t = q["type"], WhisperMode.shared.isOn { WhisperMode.shared.type(t) }
+                return WhisperMode.shared.isOn
+            }
+            text = now ? "whisper mode on: what's said is typed where the cursor is" : "whisper mode off"
         case "/eyes":
             // ?on=1 / ?on=0 turns Ollie's eyes (camera hand gestures) on or off; ?calibrate=1 runs the onboarding again;
             // ?practice=1 names gestures without running them for 30 s; no query = status.
@@ -6128,6 +6143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item("Reporter Mode  (say “reporter mode”)", #selector(toggleReporter), on: Reporter.shared.isOn)
         item("Stocks  (say “Apple stock”)", #selector(toggleStocks), on: Stocks.shared.isOn)
         item("Show Welcome Screen", Welcome.hasAvatar ? #selector(showWelcome) : nil)
+        item("Whisper Mode: Just Voice Type  (say “whisper mode”)", #selector(toggleWhisperMode), on: WhisperMode.shared.isOn)
         let w = Whisper.shared
         item(w.installed ? "Whisper Transcription" + (w.enabled && !w.ready ? " (loading…)" : "") : "Whisper Transcription (not installed)",
              w.installed ? #selector(toggleWhisper) : nil, on: w.enabled && w.installed)
@@ -6339,6 +6355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func toggleStocks() { Stocks.shared.toggle() }
     @objc func showWelcome() { Welcome.shared.show() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
+    @objc func toggleWhisperMode() { WhisperMode.shared.set(!WhisperMode.shared.isOn) }
     @objc func toggleMute() { Ollie.shared.muted.toggle() }
     @objc func setPref(_ sender: NSMenuItem) {
         guard let kv = sender.representedObject as? String, let eq = kv.firstIndex(of: "=") else { return }
