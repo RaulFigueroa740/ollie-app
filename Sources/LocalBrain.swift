@@ -417,8 +417,6 @@ final class LocalBridge {
     var currentAsk: String? { busy ? episode?["ask"] as? String : nil }
     var taskSeconds: TimeInterval { Date().timeIntervalSince(episodeStart) }
     var stepCount: Int { (episode?["tools"] as? [String])?.count ?? 0 }
-    /// Unused here (Turbo/Fast/Smart pick Claude models); the Model menu picks the local model.
-    var speed: AgentBridge.Speed = .fast
 
     /// The conversation (without the system prompt, which is fixed per conversation so Ollama reuses its cache).
     private var messages: [[String: Any]] = []

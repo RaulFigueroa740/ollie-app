@@ -1108,18 +1108,34 @@ final class AgentBridge {
         case delta(String)
     }
 
+    /// Presets: each sets a model and an effort in one go. The Model menu can also set them separately.
     enum Speed: String, CaseIterable {
         case turbo, fast, smart
         var model: String { switch self { case .turbo: return "haiku"; case .fast: return "sonnet"; case .smart: return "opus" } }
-        var effort: String { self == .smart ? "medium" : "low" }
+        /// Medium is the standard effort for every preset (the user's choice); the Effort menu changes it.
+        var effort: String { "medium" }
         var label: String {
             switch self {
-            case .turbo: return "Turbo — Haiku (fastest)"
-            case .fast: return "Fast — Sonnet"
-            case .smart: return "Smart — Opus (slowest)"
+            case .turbo: return "Turbo — Haiku, medium (fastest)"
+            case .fast: return "Fast — Sonnet, medium"
+            case .smart: return "Smart — Opus, medium (slowest)"
             }
         }
     }
+
+    /// Models the menu lists (Claude Code aliases for the latest of each). Any other full model id works too
+    /// (menu → Model → Custom…, or `ollie.model` in UserDefaults).
+    static let models: [(id: String, name: String, note: String)] = [
+        ("haiku", "Haiku", "fastest"), ("sonnet", "Sonnet", "balanced"),
+        ("opus", "Opus", "smartest, slower"), ("fable", "Fable", "most capable, slowest"),
+    ]
+    /// `claude --effort` levels, least to most thinking.
+    static let efforts = ["low", "medium", "high", "xhigh", "max"]
+
+    static func modelName(_ id: String) -> String {
+        models.first { $0.id == id }?.name ?? id
+    }
+    static func effortName(_ e: String) -> String { e == "xhigh" ? "Extra high" : e.capitalized }
 
     var onEvent: ((Event) -> Void)?
     /// Every visible tool call (raw name + input), for the orb cursor.
@@ -1155,12 +1171,54 @@ final class AgentBridge {
     var taskSeconds: TimeInterval { Date().timeIntervalSince(episodeStart) }
     var stepCount: Int { (episode?["tools"] as? [String])?.count ?? 0 }
 
-    var speed: Speed {
-        get { Speed(rawValue: UserDefaults.standard.string(forKey: "ollie.speed") ?? "") ?? .fast }
-        set {
-            UserDefaults.standard.set(newValue.rawValue, forKey: "ollie.speed")
-            relaunch()
+    /// The Claude model (`--model`): an alias (haiku, sonnet, opus, fable) or a full model id.
+    var model: String {
+        get {
+            if let m = UserDefaults.standard.string(forKey: "ollie.model"), !m.isEmpty { return m }
+            return (Speed(rawValue: UserDefaults.standard.string(forKey: "ollie.speed") ?? "") ?? .fast).model
         }
+        set {
+            let m = newValue.trimmed
+            guard !m.isEmpty, m != model else { return }
+            UserDefaults.standard.set(m, forKey: "ollie.model")
+            applySettings()
+        }
+    }
+    /// How hard it thinks (`--effort`): low, medium, high, xhigh, max.
+    var effort: String {
+        get {
+            if let e = UserDefaults.standard.string(forKey: "ollie.effort"), Self.efforts.contains(e) { return e }
+            return (Speed(rawValue: UserDefaults.standard.string(forKey: "ollie.speed") ?? "") ?? .fast).effort
+        }
+        set {
+            guard Self.efforts.contains(newValue), newValue != effort else { return }
+            UserDefaults.standard.set(newValue, forKey: "ollie.effort")
+            applySettings()
+        }
+    }
+    /// The preset that matches the current model + effort, if any.
+    var speed: Speed? {
+        get { Speed.allCases.first { $0.model == model && $0.effort == effort } }
+        set {
+            guard let s = newValue else { return }
+            UserDefaults.standard.set(s.rawValue, forKey: "ollie.speed")
+            UserDefaults.standard.set(s.model, forKey: "ollie.model")
+            UserDefaults.standard.set(s.effort, forKey: "ollie.effort")
+            applySettings()
+        }
+    }
+    /// Model and effort together, with one relaunch ("Opus max effort").
+    func setBrain(model m: String?, effort e: String?) {
+        var changed = false
+        if let m = m?.trimmed, !m.isEmpty, m != model { UserDefaults.standard.set(m, forKey: "ollie.model"); changed = true }
+        if let e, Self.efforts.contains(e), e != effort { UserDefaults.standard.set(e, forKey: "ollie.effort"); changed = true }
+        if changed { applySettings() }
+    }
+    /// A new model/effort needs a new process (same conversation). Mid-task, wait for the task to end.
+    private var relaunchWhenIdle = false
+    private func applySettings() {
+        olog("brain: \(model), effort \(effort)")
+        if busy { relaunchWhenIdle = true } else { relaunch() }
     }
 
     /// The persona below is written for Ollie's owner (his name, school portal, projects, family chats, Chrome
@@ -1369,6 +1427,11 @@ final class AgentBridge {
     Close them all: curl -s "localhost:8180/stock?close=1".
     - Prices only: never tell the user to buy or sell, and never place a trade.
 
+    REPORTER MODE
+    - "Reporter mode", "go live", "caption me on camera", "put graphics up while I talk": run \
+    curl -s "localhost:8180/reporter?on=1". Ollie opens the camera in a big window with live captions, tags on things \
+    in view and graphics of what they talk about, all by itself. Reply "You're live." Off: curl -s "localhost:8180/reporter?on=0".
+
     SEEING AND TRACKING (camera, Photo Booth, anything on screen)
     - Ollie can watch a window live and find hands (with finger counts), faces and bodies in it, so a drawing follows \
     the user. Use it for "look at Photo Booth", "how many fingers", "put numbers above my hand", "trace my hand with a \
@@ -1576,6 +1639,7 @@ final class AgentBridge {
     func stop() {
         guard busy else { return }
         busy = false
+        relaunchWhenIdle = false
         finishEpisode(reply: nil, error: false, stopped: true)
         relaunch()
     }
@@ -1587,7 +1651,8 @@ final class AgentBridge {
         if let reply, !reply.isEmpty { e["reply"] = String(reply.prefix(200)) }
         if error { e["failed"] = true }
         if stopped { e["stopped"] = true }
-        e["model"] = speed.model
+        e["model"] = model
+        e["effort"] = effort
         Memory.record(e)
     }
 
@@ -1663,7 +1728,7 @@ final class AgentBridge {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     // Stream the reply as it's written, so Ollie can start talking before the turn ends.
                     "--include-partial-messages",
-                    "--model", speed.model, "--effort", speed.effort,
+                    "--model", model, "--effort", effort,
                     "--system-prompt", Self.fullPrompt(fresh: sessionId == nil),
                     "--tools", "Bash,ToolSearch",
                     "--allowedTools", "mcp__cua-driver,ToolSearch,Bash",
@@ -1810,6 +1875,7 @@ final class AgentBridge {
             UserDefaults.standard.set(s, forKey: "ollie.session")
         }
         onEvent?(.done(reply, isErr))
+        if relaunchWhenIdle { relaunchWhenIdle = false; relaunch() }
     }
 
     private func noteUsage(_ msg: [String: Any]) {
@@ -2266,9 +2332,56 @@ final class Ollie: ObservableObject {
             if muted { io.stopSpeaking() }
         }
     }
-    @Published var speed: AgentBridge.Speed = .fast {
-        didSet { if speed != agent.speed { agent.speed = speed } }
+    #if !OLLIE_LOCAL
+    /// The brain's model and effort (menu → Model, the notch panel's chips, or by voice: "switch to Opus", "effort high").
+    @Published private(set) var model = ""
+    @Published private(set) var effort = ""
+    func setBrain(model m: String? = nil, effort e: String? = nil, preset: AgentBridge.Speed? = nil) {
+        if let preset { agent.speed = preset }
+        agent.setBrain(model: m, effort: e)
+        model = agent.model
+        effort = agent.effort
     }
+    func nextModel() {
+        let ids = AgentBridge.models.map(\.id)
+        setBrain(model: ids[((ids.firstIndex(of: model) ?? -1) + 1) % ids.count])
+    }
+    func nextEffort() {
+        let all = AgentBridge.efforts
+        setBrain(effort: all[((all.firstIndex(of: effort) ?? -1) + 1) % all.count])
+    }
+    /// "Switch to Opus", "use haiku", "effort high", "max effort", "Sonnet medium", "turbo mode". Short asks only,
+    /// so a task that mentions a model ("tell Claude to use Opus") isn't swallowed.
+    static func spokenBrain(_ raw: [String]) -> (model: String?, effort: String?, preset: AgentBridge.Speed?)? {
+        let w = plainWords(raw).filter { !["please", "now", "the", "to", "a", "on", "mode", "model", "level", "brain"].contains($0) }
+        guard !w.isEmpty, w.count <= 5 else { return nil }
+        let verbs: Set<String> = ["switch", "use", "change", "set", "go", "put", "make", "it", "be", "with", "turn", "effort", "thinking", "think"]
+        let presets: [String: AgentBridge.Speed] = ["turbo": .turbo, "fast": .fast, "smart": .smart]
+        let models: [String: String] = ["haiku": "haiku", "haikus": "haiku", "sonnet": "sonnet", "sonnets": "sonnet",
+                                        "opus": "opus", "opas": "opus", "fable": "fable"]
+        let efforts: [String: String] = ["low": "low", "medium": "medium", "mid": "medium", "high": "high",
+                                         "xhigh": "xhigh", "extra": "xhigh", "max": "max", "maximum": "max"]
+        var m: String?, e: String?, p: AgentBridge.Speed?
+        var i = 0
+        while i < w.count {
+            let x = w[i]
+            if let v = models[x] { m = v }
+            else if x == "extra", i + 1 < w.count, w[i + 1] == "high" { e = "xhigh"; i += 1 }
+            else if let v = efforts[x] { e = v }
+            else if let v = presets[x], raw.contains("mode") || w.count <= 2 { p = v }
+            else if !verbs.contains(x) { return nil }   // any other word: it's a task, not a setting
+            i += 1
+        }
+        // A bare "high" or "fast" isn't enough: it needs "effort", a model, or a verb with it.
+        if m == nil, p == nil, e != nil, !w.contains(where: { ["effort", "thinking", "think", "set", "switch", "change", "turn"].contains($0) }) { return nil }
+        if m == nil, e == nil, p == nil { return nil }
+        if p != nil, raw.count > 3 { return nil }
+        return (m, e, p)
+    }
+    private func brainLine() -> String {
+        "\(AgentBridge.modelName(model)), \(AgentBridge.effortName(effort).lowercased()) effort."
+    }
+    #endif
     #if OLLIE_LOCAL
     /// Ollie Local: the Ollama model in use (shown on the notch chip; the menu bar's Model menu picks it).
     @Published var localModel = ""
@@ -2341,7 +2454,10 @@ final class Ollie: ObservableObject {
     private var boxInFlight = false
 
     init() {
-        speed = agent.speed
+        #if !OLLIE_LOCAL
+        model = agent.model
+        effort = agent.effort
+        #endif
         Eyes.shared.onStatus = { [weak self] on, hint in
             guard let self else { return }
             if self.eyesOn != on { self.eyesOn = on }
@@ -2405,6 +2521,7 @@ final class Ollie: ObservableObject {
     func pttBegin() {
         guard !holding else { ClaudeMode.shared.fnTookOver(); Welcome.shared.fnTookOver(); return }
         holding = true
+        Reporter.shared.pttActive = true
         interruptedOnDown = io.speaking || agent.isRunning
         if io.speaking { io.stopSpeaking() }
         if state == .speaking { state = .idle }
@@ -2424,6 +2541,7 @@ final class Ollie: ObservableObject {
     func pttEnd(cancel: Bool = false) {
         guard holding else { return }
         holding = false
+        Reporter.shared.pttActive = false
         if cancel {
             io.cancelCapture()
             hearing = false
@@ -2465,6 +2583,8 @@ final class Ollie: ObservableObject {
             setBecome(true); return
         }
         if let on = SideChat.match(words) { SideChat.shared.set(on); return }   // "sidechat": the little chat window
+        if let on = Reporter.match(words) { Reporter.shared.set(on); return }   // "reporter mode": camera, captions, graphics
+        if Reporter.shared.handle(norm) { return }                              // "labels off", "clear graphics" while reporting
         if pendingBox != nil {
             // What you said is about the box you just drew.
             if Self.stopPhrases.contains(norm) { clearBox(); BecomeOllie.shared.cancelThinking(); stop(); return }
@@ -2482,6 +2602,14 @@ final class Ollie: ObservableObject {
             add(ChatItem(kind: .ollie, text: "\(th.name) theme on."))
             return
         }
+        #if !OLLIE_LOCAL
+        if let b = Self.spokenBrain(words) {
+            setBrain(model: b.model, effort: b.effort, preset: b.preset)
+            let line = "Okay, " + brainLine() + (agent.isRunning ? " After this task." : "")
+            if agent.isRunning { sayAside(line) } else { announce(line) }
+            return
+        }
+        #endif
         if Self.stopPhrases.contains(norm) || (words.count <= 3 && words.first == "stop") {
             stop()
             return
@@ -3551,10 +3679,8 @@ struct NotchView: View {
                 #if OLLIE_LOCAL
                 chip("cpu", o.localModel.isEmpty ? "No model" : String(o.localModel.prefix(12))) { o.nextLocalModel() }
                 #else
-                chip("bolt.fill", o.speed.rawValue.capitalized) {
-                    let all = AgentBridge.Speed.allCases
-                    o.speed = all[(all.firstIndex(of: o.speed)! + 1) % all.count]
-                }
+                chip("cpu", AgentBridge.modelName(o.model)) { o.nextModel() }
+                chip("gauge.with.dots.needle.50percent", AgentBridge.effortName(o.effort)) { o.nextEffort() }
                 #endif
                 chip("square.and.pencil", "New chat") { o.newChat() }
                 chip("chevron.up", "Hide") { o.hide() }
@@ -5282,6 +5408,16 @@ final class ScreenServer {
                 return BecomeOllie.shared.isOn
             }
             text = now ? "become ollie on: the user drags a box to ask about it" : "become ollie off"
+        case "/reporter":
+            // ?on=1 / ?on=0 turns reporter mode on or off (camera window, live captions, labels, graphics of what's said);
+            // ?say=<words> acts as if they were said on camera (to test graphics); no query = status.
+            let q = Self.query(path)
+            let now: Bool = DispatchQueue.main.sync {
+                if let on = q["on"] { Reporter.shared.set(on == "1" || on == "true") }
+                if let say = q["say"], !say.isEmpty { Reporter.shared.pretend(say) }
+                return Reporter.shared.isOn
+            }
+            text = now ? "reporter mode on: live captions, labels on things in view, graphics of what's said" : "reporter mode off"
         case "/sidechat":
             // ?on=1 / ?on=0 shows or hides the side chat window; no query = status.
             let on = Self.query(path)["on"]
@@ -5335,7 +5471,7 @@ final class ScreenServer {
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /point, /draw, /track, /clear, GET /look, /eyes, /become, /sidechat, /stock, /welcome, or /claude/send, /claude/status"
+            text = "use POST /show, /point, /draw, /track, /clear, GET /look, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
@@ -5697,6 +5833,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item("Practice Gestures  (nothing runs for 30 s)", #selector(practiceEyes))
         item("Become Ollie  (double-tap \(k))", #selector(toggleBecome), on: BecomeOllie.shared.isOn)
         item("Side Chat  (say “sidechat”)", #selector(toggleSideChat), on: SideChat.shared.isOn)
+        item("Reporter Mode  (say “reporter mode”)", #selector(toggleReporter), on: Reporter.shared.isOn)
         item("Stocks  (say “Apple stock”)", #selector(toggleStocks), on: Stocks.shared.isOn)
         item("Show Welcome Screen", Welcome.hasAvatar ? #selector(showWelcome) : nil)
         let w = Whisper.shared
@@ -5738,11 +5875,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item("Setup Steps…", #selector(showSetup), in: speedMenu)
         let speedItem = NSMenuItem(title: "Model" + (cur.map { ": \($0)" } ?? ""), action: nil, keyEquivalent: "")
         #else
+        // Model: presets (model + effort together), then the model and the effort on their own.
         let speedMenu = NSMenu()
+        let preset = Ollie.shared.agent.speed
+        speedMenu.addItem(.sectionHeader(title: "Presets"))
         for (i, s) in AgentBridge.Speed.allCases.enumerated() {
-            item(s.label, #selector(pickSpeed(_:)), on: o.speed == s, in: speedMenu, tag: i)
+            item(s.label, #selector(pickSpeed(_:)), on: preset == s, in: speedMenu, tag: i)
         }
-        let speedItem = NSMenuItem(title: "Speed", action: nil, keyEquivalent: "")
+        speedMenu.addItem(.separator())
+        speedMenu.addItem(.sectionHeader(title: "Model"))
+        let known = AgentBridge.models.contains { $0.id == o.model }
+        for m in AgentBridge.models {
+            item("\(m.name)  (\(m.note))", #selector(pickModel(_:)), on: o.model == m.id, in: speedMenu, rep: m.id)
+        }
+        item(known ? "Custom Model ID…" : "Custom: \(o.model)…", #selector(customModel), on: !known, in: speedMenu)
+        speedMenu.addItem(.separator())
+        speedMenu.addItem(.sectionHeader(title: "Effort"))
+        for e in AgentBridge.efforts {
+            item(AgentBridge.effortName(e), #selector(pickEffort(_:)), on: o.effort == e, in: speedMenu, rep: e)
+        }
+        let speedItem = NSMenuItem(title: "Model: \(AgentBridge.modelName(o.model)) · \(AgentBridge.effortName(o.effort))",
+                                   action: nil, keyEquivalent: "")
         #endif
         speedItem.submenu = speedMenu
         menu.addItem(speedItem)
@@ -5818,12 +5971,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func practiceEyes() { Eyes.shared.practice() }
     @objc func toggleBecome() { Ollie.shared.toggleBecome() }
     @objc func toggleSideChat() { SideChat.shared.toggle() }
+    @objc func toggleReporter() { Reporter.shared.toggle() }
     @objc func toggleStocks() { Stocks.shared.toggle() }
     @objc func showWelcome() { Welcome.shared.show() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
     @objc func toggleMute() { Ollie.shared.muted.toggle() }
     @objc func pickTheme(_ sender: NSMenuItem) { withAnimation { ThemeStore.shared.theme = Theme.all[sender.tag] } }
-    @objc func pickSpeed(_ sender: NSMenuItem) { Ollie.shared.speed = AgentBridge.Speed.allCases[sender.tag] }
+    #if !OLLIE_LOCAL
+    @objc func pickSpeed(_ sender: NSMenuItem) { Ollie.shared.setBrain(preset: AgentBridge.Speed.allCases[sender.tag]) }
+    @objc func pickModel(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { Ollie.shared.setBrain(model: id) }
+    }
+    @objc func pickEffort(_ sender: NSMenuItem) {
+        if let e = sender.representedObject as? String { Ollie.shared.setBrain(effort: e) }
+    }
+    /// Any model Claude Code accepts: a full id like claude-opus-5-5, or an alias.
+    @objc func customModel() {
+        let a = NSAlert()
+        a.messageText = "Custom model"
+        a.informativeText = "A Claude model id (like claude-opus-5-5) or an alias (haiku, sonnet, opus, fable)."
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        f.stringValue = Ollie.shared.model
+        a.accessoryView = f
+        a.addButton(withTitle: "Use")
+        a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        a.window.initialFirstResponder = f
+        if a.runModal() == .alertFirstButtonReturn { Ollie.shared.setBrain(model: f.stringValue) }
+    }
+    #endif
     #if OLLIE_LOCAL
     @objc func pickLocalModel(_ sender: NSMenuItem) {
         if let name = sender.representedObject as? String { Ollie.shared.pickLocalModel(name) }

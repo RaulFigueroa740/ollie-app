@@ -31,8 +31,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
 - **Brain (`AgentBridge`):** one long-lived Claude Code process, launched at app start (`warmUp`)
   so requests skip the startup cost. It runs with `--input-format stream-json --output-format stream-json`;
   each request is one JSON line on stdin, and a turn ends at the `result` event. Flags chosen for speed and tokens:
-  - `--model haiku|sonnet|opus`: the Speed menu (Turbo/Fast/Smart), default Sonnet.
-  - `--effort low` (medium for Smart).
+  - `--model` and `--effort`: set separately (`AgentBridge.model` / `.effort`, UserDefaults `ollie.model` / `ollie.effort`).
+    Model: haiku, sonnet (default), opus, fable, or any full model id (menu → Model → Custom Model ID…). Effort: low, medium
+    (the standard, for every preset), high, xhigh, max. Presets Turbo/Fast/Smart (`Speed`) set Haiku/Sonnet/Opus at medium.
+    Pick them in menu → Model (Presets / Model / Effort), with the notch panel's model and effort chips (tap to cycle), or by
+    voice (`Ollie.spokenBrain`, short asks only): "switch to Opus", "effort high", "Opus max effort", "turbo mode".
+    A change relaunches the brain with `--resume` (one relaunch for model + effort); mid-task it waits for the task to end.
   - `--system-prompt` (`AgentBridge.persona`): replaces Claude Code's large default prompt.
   - `--tools Bash,ToolSearch`, with `--allowedTools mcp__cua-driver,ToolSearch,Bash`: any shell command
     runs without a permission prompt (there's no way to answer one by voice). The persona's ask-first
@@ -398,7 +402,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   Ollie's last reply was a question. Replies like "No response requested." are never shown or spoken. "stop", "cancel",
   "never mind" and similar stop everything. A new command while Ollie works replaces the task.
   Ollie never speaks while Fn is held.
-- **Other controls:** ⌥⌘O shows or hides Ollie. Tap the orb to talk, tap again to send. The menu bar has Speed, Voice (prefers Premium/Enhanced voices; "Get a natural
+- **Other controls:** ⌥⌘O shows or hides Ollie. Tap the orb to talk, tap again to send. The menu bar has Model (presets, model, effort), Voice (prefers Premium/Enhanced voices; "Get a natural
   voice" opens Spoken Content settings), Mute, Mini Orb and New Chat.
 
 ## Layout
@@ -476,6 +480,6 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   the back-and-forth (your messages right, Ollie's left, newest at the bottom, auto-scrolling); the line under it then says
   "Sound off · hold Fn to talk" or the live status. It folds back 10 s after the last message (`chatAwake`; not while
   Ollie works or Fn is held), and hovering the strip shows it again. `AppDelegate.fitNotch` sizes the window for both.
-  Hovering the strip drops it open (`Ollie.notchOpen`, panel grows by `NotchView.extra`): Sound on/off, Speed (cycles Turbo/Fast/Smart),
+  Hovering the strip drops it open (`Ollie.notchOpen`, panel grows by `NotchView.extra`): Sound on/off, Model and Effort (tap to cycle),
   New chat, Hide, and a type box. It closes 0.5 s after the mouse leaves unless a message is half-typed (`AppDelegate.watchMouseLeave` polls the mouse, since SwiftUI's hover-exit stops arriving once the type box has focus).
   `OrbAnchor.full` is the orb's spot in the strip (cursor and shockwave start there).
