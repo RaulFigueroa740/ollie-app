@@ -264,6 +264,18 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
     prompts; Finder hidden). The notch shows "Keep holding… ●●○○○", or "Closer to the camera".
   - 🫰 **snap** (thumb + middle together for 2+ frames, index apart, then within 0.3 s apart with the middle tip dropped
     toward the wrist) → eyes off. There is no air pointer: the hand never moves the mouse.
+  - ☝️👁 **eye flick** (the user's own move, from their video `Documents/Ollie/recordings/screen-1216-134753.mp4`): index
+    finger pointing sideways at the eye (−10…−45° from level, the other fingers curled and hanging down), then it snaps up
+    about its knuckle to +40…+70° in 2–4 frames, holds a moment, drifts back. `GestureEngine.eyeFlicked`: a frame from the
+    last 0.35 s with the fingertip by the face (Vision face box, `HandFrame.face`; Eyes runs `VNDetectFaceRectanglesRequest`
+    with the hand request) and the finger ≤ 10°, and now the angle from *that frame's knuckle* to the current fingertip is
+    ≥ 35°, rose ≥ 45°, is ≥ 45° above the middle/ring fingers, and the tip is 0.6–1.5 finger lengths from that knuckle
+    (motion blur misplaces the knuckle in fast snaps; the tip stays sharp). Re-arms once the finger is back ≤ 15°. Near the
+    face the plain fingertip flick and the pinch stand down (the resting hand can look like a pinch). A hand whose wrist is
+    out of view is kept (`wristGuessed`) for the eye flick only. → `Eyes.nextPost`: on x.com/twitter.com X's own `j` (next
+    post), or a scroll if a text box has the keyboard; on Shorts/TikTok/Reels ↓; elsewhere nothing (said once in the chat).
+    Test on real footage: `Ollie --eyes-video <mp4> [--expect N]` (same Vision + engine path as the camera); the user's
+    video gives 7 of 7, nothing else, full frame and cropped to 16:9.
   Shapes are learned, not rule-based: `HandModel` (gestures.json in the working dir, `currentVersion` 3; an older file is
   ignored) holds the user's own samples; a frame's 21 joints, relative to the wrist in palm lengths and turned palm-up
   (using the knuckle row when the hand points at the camera), go to a 7-nearest-neighbour vote (≥ 4 votes and nearer than

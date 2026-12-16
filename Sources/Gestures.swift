@@ -10,6 +10,7 @@
 //                    pinch      pinch and let go = tap; pinch and move up/down = volume
 //                    rock       index + pinky up, held = play / pause
 //                    snap       thumb + middle together → snapped apart
+//                    eye flick  index finger pointing sideways at the eye snaps up about its knuckle (next post on X)
 //   GestureFit     builds a HandModel from a recording, then replays the recording through the engine and tightens
 //                  whatever fired where it shouldn't have (above all in the "just be normal" part)
 //   GestureTrainer the onboarding's steps: what to ask for, when a step has enough, live rep counting
@@ -34,6 +35,10 @@ enum HJ {
 struct HandFrame: Codable {
     var t: Double
     var j: [Float]
+    /// The biggest face in view (x, y, w, h, same units, mirrored too), or nil. Only the eye flick uses it.
+    var face: [Float]? = nil
+    /// The wrist was out of view and its spot is Vision's guess. Only the eye flick uses such a hand.
+    var wristGuessed: Bool? = nil
     var seen: Bool { j.count == HJ.count * 2 }
     static func none(_ t: Double) -> HandFrame { HandFrame(t: t, j: []) }
 }
@@ -228,7 +233,7 @@ struct HandModel: Codable {
 
 final class GestureEngine {
     enum Kind: String, CaseIterable {
-        case swipeLeft, swipeRight, swipeUp, swipeDown, throwOpen, closeAll, pinchTap, volumeUp, volumeDown, playPause, snap
+        case swipeLeft, swipeRight, swipeUp, swipeDown, throwOpen, closeAll, pinchTap, volumeUp, volumeDown, playPause, snap, eyeFlick
         /// Gestures that are tightened together when one of them fires by accident.
         var group: String {
             switch self {
@@ -238,6 +243,7 @@ final class GestureEngine {
             case .pinchTap, .volumeUp, .volumeDown: return "pinch"
             case .playPause: return "rock"
             case .snap: return "snap"
+            case .eyeFlick: return "eyeflick"
             }
         }
     }
@@ -276,22 +282,42 @@ final class GestureEngine {
     private var snapReady = 0
     private var snapReach: CGFloat = 0
     private var snapArmed: (t: Double, reach: CGFloat)?
+    private var face: (t: Double, box: CGRect)?
+    private var flickTrail: [(t: Double, ix: CGFloat, mcp: CGPoint, len: CGFloat, near: Bool)] = []
+    private var flickArmed = true, lastFlick = -1e9
+    private var flickPoseUntil = -1e9   // the eye-flick hand was just seen: the plain fingertip flick stands down
+    private var flickReady = false
+
+    // Eye flick, measured on the user's own video (Dec 16): the index finger points sideways at the eye (−10…−45°
+    // from level), the other fingers hang curled (−40…−70°), the fingertip by the eye. Then the finger snaps up about
+    // its knuckle to +40…+70° in 2–4 frames, holds a moment and drifts back down. One snap = one post.
+    static let flickLow: CGFloat = 10      // the finger was at most this high (deg) a moment ago, by the face…
+    static let flickUp: CGFloat = 35       // …and is now at least this high,
+    static let flickRise: CGFloat = 45     // …having risen at least this much within flickSecs,
+    static let flickAlone: CGFloat = 45    // …above the middle and ring fingers by this much (only the index went up)
+    static let flickBack: CGFloat = 15     // it has to come back down to this before the next one
+    static let flickSecs = 0.35
 
     init(model: HandModel) { self.model = model }
 
     func reset() {
         lastSeen = -1e9; seenSince = -1e9; quietUntil = -1e9; lastSwipe = nil; bud = nil; burst = 0; burstOpen = false
+        face = nil; lastFlick = -1e9; flickPoseUntil = -1e9
         clearHand()
     }
 
     private func clearHand() {
         raw = []; pose = .none; poseFrames = 0; poseSure = 0; firedPose = .none; trail = []; rest = nil; stroke = nil
         fistHold = nil; fistSmall = false; pinchRun = nil; pinch = nil; snapReady = 0; snapReach = 0; snapArmed = nil
+        flickTrail = []; flickArmed = true; flickReady = false
     }
 
     /// Every camera frame goes in, with or without a hand. Out comes whatever was just gestured (usually nothing).
     func feed(_ f: HandFrame) -> [Event] {
         let t = f.t
+        if let b = f.face, b.count == 4, b[2] > 0, b[3] > 0 {
+            face = (t, CGRect(x: CGFloat(b[0]), y: CGFloat(b[1]), width: CGFloat(b[2]), height: CGFloat(b[3])))
+        }
         guard let h = Hand(f) else {
             if t - lastSeen > 0.3, pose != .none || !trail.isEmpty || pinch != nil { clearHand() }
             if let b = bud, t - b.last > model.tuning.burstSecs { bud = nil; burst = 0; burstOpen = false }
@@ -300,6 +326,17 @@ final class GestureEngine {
         }
         if t - lastSeen > 0.3 { clearHand(); seenSince = t }
         lastSeen = t
+        if f.wristGuessed == true {
+            // The wrist is out of the picture (a hand low at the edge, finger at the eye): only the eye flick, which
+            // needs just the index finger, looks at it. Everything else waits for a whole hand.
+            var out: [Event] = []
+            if eyeFlicked(h, t, presented: t - seenSince >= Self.presentSecs) {
+                out.append(Event(kind: .eyeFlick, t: t))
+                quietUntil = t + 0.3; rest = nil; stroke = nil; pinch = nil; pinchRun = nil; fistHold = nil
+            }
+            hint = flickReady ? "☝️ Flick up for the next post" : "Hand seen"
+            return out
+        }
         let c = model.classify(h)
         raw.append((c.pose, c.votes))
         if raw.count > 5 { raw.removeFirst() }
@@ -318,6 +355,12 @@ final class GestureEngine {
         }
 
         if snapped(h, t), presented { fire(.snap, quiet: 1); makeHint(h, t); return out }
+        if eyeFlicked(h, t, presented: presented) {
+            fire(.eyeFlick, quiet: 0.3)
+            pinch = nil; pinchRun = nil; fistHold = nil
+            makeHint(h, t)
+            return out
+        }
         if thrown(h, c, t), presented, t >= quietUntil { fire(.throwOpen, quiet: 0.8) }
         pinching(h, c, t, presented: presented, out: &out)
         if out.isEmpty, pinch == nil {
@@ -441,6 +484,7 @@ final class GestureEngine {
             return
         }
         let like = c.pose == .pinch && c.votes >= 4 && h.thumbIndex <= tu.pinchTouch && h.pinchAt != nil
+            && t >= flickPoseUntil     // the eye-flick hand at rest can look like a pinch (thumb against the index)
         guard like, presented, t >= quietUntil, bud == nil else { if !like { pinchRun = nil }; return }
         if pinchRun == nil { pinchRun = (t, 0) }
         pinchRun!.frames += 1
@@ -462,6 +506,7 @@ final class GestureEngine {
     private func swiped(_ h: Hand, _ t: Double, presented: Bool, inFrame: Bool) -> Kind? {
         let tu = model.tuning, k = tu.k("swipe")
         let kind = pose == .point ? 1 : 0
+        if t < flickPoseUntil, kind == 1 || stroke?.kind == 1 || rest?.kind == 1 { stroke = nil; rest = nil; return nil }
         let cur = kind == 1 ? (h.p[HJ.indexTip] ?? h.palm) : h.palm
         let shapes: Set<HandPose> = kind == 1 ? [.point] : [.open]
 
@@ -515,6 +560,48 @@ final class GestureEngine {
         return nil
     }
 
+    /// How far up a finger points, in degrees (0 level, 90 straight up, −90 down), whichever way it faces.
+    private func elevation(_ h: Hand, _ base: Int, _ tip: Int) -> CGFloat? {
+        guard let a = h.p[base], let b = h.p[tip], gdist(a, b) > 1e-4 else { return nil }
+        return atan2(a.y - b.y, abs(b.x - a.x)) * 180 / .pi
+    }
+
+    // Eye flick: see the constants above. It's measured from where the knuckle was at rest to where the fingertip is
+    // now: in the fastest snaps motion blur makes Vision misplace the knuckle for a few frames, while the fingertip
+    // stays sharp. Only the index moves: the tip stays about a finger's length from that knuckle (the hand didn't move
+    // or turn) and the middle and ring fingers stay down. It starts by the face, and it's fast: raising a finger
+    // slowly, the whole hand turning up, or pointing up anywhere away from the face does nothing.
+    private func eyeFlicked(_ h: Hand, _ t: Double, presented: Bool) -> Bool {
+        let k = model.tuning.k("eyeflick")
+        flickTrail.removeAll { t - $0.t > Self.flickSecs }
+        guard let tip = h.p[HJ.indexTip] else { flickReady = false; return false }
+        let others = [elevation(h, HJ.middleMCP, HJ.middleTip), elevation(h, HJ.ringMCP, HJ.ringTip)].compactMap { $0 }
+        let down = others.max() ?? -90
+        var near = false
+        if let f = face, t - f.t < 1.5 {
+            let dx = abs(tip.x - f.box.midX) / f.box.width, dy = (tip.y - f.box.minY) / f.box.height
+            near = dx <= 1.1 && dy >= -0.3 && dy <= 1.2
+        }
+        let ix = elevation(h, HJ.indexMCP, HJ.indexTip)
+        if let ix, let m = h.p[HJ.indexMCP] {
+            if near, ix - down >= 30 { flickPoseUntil = t + 0.8 }
+            if ix <= Self.flickBack { flickArmed = true }
+            flickReady = flickArmed && near && ix <= Self.flickLow && ix - down >= 30
+            flickTrail.append((t, ix, m, gdist(m, tip), near))   // (can't match itself: it hasn't risen)
+        }
+        guard flickArmed, presented, t >= quietUntil, t - lastFlick > 0.3 else { return false }
+        for s in flickTrail where s.near && s.ix <= Self.flickLow && s.len > 1e-3 {
+            let a = atan2(s.mcp.y - tip.y, abs(tip.x - s.mcp.x)) * 180 / .pi
+            let reach = gdist(s.mcp, tip) / s.len
+            guard a >= Self.flickUp * k, a - s.ix >= Self.flickRise * k, a - down >= Self.flickAlone * k,
+                  reach >= 0.6, reach <= 1.5 else { continue }
+            log?(String(format: "eye flick: %.0f° → %.0f° in %.2f s", Double(s.ix), Double(a), t - s.t))
+            flickArmed = false; flickReady = false; lastFlick = t
+            return true
+        }
+        return false
+    }
+
     // Close everything: a fist that's big in view (close to the camera), clearly a fist, held still for a second.
     private func closedAll(_ h: Hand, _ c: (pose: HandPose, votes: Int, d: Float), _ t: Double, presented: Bool) -> Bool {
         let tu = model.tuning, k = Double(tu.k("fist"))
@@ -555,6 +642,7 @@ final class GestureEngine {
             hint = p.dragged ? (p.vol > 0 ? "🔊 Volume up" : "🔉 Volume down") : "🤏 Got it: up or down for volume"
         } else if budArmed { hint = "🤌 Now throw it" }
         else if fistSmall { hint = "✊ Closer to the camera to close all" }
+        else if flickReady { hint = "☝️ Flick up for the next post" }
         else if let r = rest, t - r.t < 0.1 { hint = r.kind == 1 ? "☝️ Ready to flick" : "✋ Ready to swipe" }
         else {
             switch pose {

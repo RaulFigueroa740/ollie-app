@@ -7,6 +7,7 @@
 //   🤘       rock on, held a moment                              play / pause
 //   ✊       a clear fist, close to the camera, held still ~1 s  quits every app with a window on screen (Finder is hidden)
 //   🫰       snap your fingers                                   turns the eyes off
+//   ☝️👁     point sideways at your eye, snap the finger up      next post on X (next video on Shorts/TikTok/Reels)
 // This file is the camera, the onboarding's plumbing and what each gesture does. Recognizing them is in Gestures.swift
 // (`GestureEngine`), learned from the user's own hand by a ~2 min onboarding (`GestureTrainer` → `GestureFit`):
 // every shape, then real swipes, throws and snaps, then ten seconds of just moving around so it knows what to ignore.
@@ -35,6 +36,8 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         r.maximumHandCount = 2
         return r
     }()
+    /// Where the face is, for the eye flick (it starts with the fingertip by the eye). A few ms a frame.
+    private let faceReq = VNDetectFaceRectanglesRequest()
 
     // q only
     private var engine: GestureEngine? = HandModel.load().map(Eyes.makeEngine)
@@ -61,6 +64,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         "🤘  Rock on: play / pause",
         "✊  Close-up fist, held a second: closes everything",
         "🫰  Snap: eyes off",
+        "☝️👁  Point at your eye, flick the finger up: next post on X",
     ]
 
     private static func makeEngine(_ m: HandModel) -> GestureEngine {
@@ -233,37 +237,22 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let t = CMSampleBufferGetPresentationTimeStamp(sb).seconds
         camMs += (CMClockGetTime(CMClockGetHostTimeClock()).seconds - t) * 1000
         let t0 = CACurrentMediaTime()
-        do { try VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:]).perform([req]) } catch { return }
+        let wantFace = trainer == nil
+        do { try VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:]).perform(wantFace ? [req, faceReq] : [req]) } catch { return }
         visionMs += (CACurrentMediaTime() - t0) * 1000
 
-        // Low thresholds: a fast-moving hand is blurry, and dropping it mid-swipe loses the swipe.
-        // Frame heights, mirrored, y down (so distances are true and +x is your right).
-        var hands: [(j: [Float], wrist: CGPoint, size: CGFloat)] = []
-        for obs in req.results ?? [] where obs.confidence > 0.3 {
-            guard let rp = try? obs.recognizedPoints(.all) else { continue }
-            var j = [Float](repeating: -9, count: HJ.count * 2)
-            var n = 0
-            for (i, joint) in Tracker.handJoints.enumerated() {
-                if let v = rp[joint.0], v.confidence > 0.25 {
-                    j[2 * i] = Float((1 - v.location.x) * aspect); j[2 * i + 1] = Float(1 - v.location.y)
-                    n += 1
-                }
-            }
-            guard n >= 8, j[0] > -8 else { continue }
-            let wrist = CGPoint(x: CGFloat(j[0]), y: CGFloat(j[1]))
-            let k = j[2 * HJ.middleMCP] > -8 ? HJ.middleMCP : HJ.indexMCP
-            let size = j[2 * k] > -8 ? hypot(CGFloat(j[2 * k]) - wrist.x, CGFloat(j[2 * k + 1]) - wrist.y) : 0
-            hands.append((j, wrist, size))
-        }
+        let hands = Self.hands(req.results ?? [], aspect: aspect)
         // Two hands in view: stay with the one being followed, else take the bigger (nearer) one.
         var pick = hands.max { $0.size < $1.size }
         if let f = followed, t - f.t < 0.5,
            let near = hands.min(by: { Tracker.dist($0.wrist, f.wrist) < Tracker.dist($1.wrist, f.wrist) }),
            Tracker.dist(near.wrist, f.wrist) < 0.3 { pick = near }
         if let pick { followed = (t, pick.wrist) }
-        let frame = pick.map { HandFrame(t: t, j: $0.j) } ?? .none(t)
+        var frame = pick.map { HandFrame(t: t, j: $0.j, wristGuessed: $0.guessed ? true : nil) } ?? .none(t)
+        if wantFace { frame.face = Self.face(faceReq.results ?? [], aspect: aspect) }
 
         if let tr = trainer {
+            if frame.wristGuessed == true { frame = .none(t) }   // the onboarding learns from whole hands only
             EyesCoach.shared.hand(frame, aspect: aspect)
             tr.feed(frame)
             return
@@ -278,6 +267,42 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         }
         for e in engine.feed(frame) { run(e, t) }
         status(t)
+    }
+
+    /// Vision's hands → joints in frame heights, mirrored, y down (so distances are true and +x is your right).
+    /// Low thresholds: a fast-moving hand is blurry, and dropping it mid-swipe loses the swipe. Shared with `--eyes-video`.
+    /// A hand whose wrist is out of the picture (Vision still guesses where) is kept, marked `guessed`, when most of it is
+    /// clear: the eye flick only needs the index finger, and its hand often sits low at the edge.
+    static func hands(_ found: [VNHumanHandPoseObservation], aspect: CGFloat) -> [(j: [Float], wrist: CGPoint, size: CGFloat, guessed: Bool)] {
+        var hands: [(j: [Float], wrist: CGPoint, size: CGFloat, guessed: Bool)] = []
+        for obs in found where obs.confidence > 0.3 {
+            guard let rp = try? obs.recognizedPoints(.all) else { continue }
+            var j = [Float](repeating: -9, count: HJ.count * 2)
+            var n = 0
+            for (i, joint) in Tracker.handJoints.enumerated() {
+                if let v = rp[joint.0], v.confidence > 0.25 {
+                    j[2 * i] = Float((1 - v.location.x) * aspect); j[2 * i + 1] = Float(1 - v.location.y)
+                    n += 1
+                }
+            }
+            var guessed = false
+            if j[0] <= -8, n >= 10, let w = rp[.wrist] {
+                j[0] = Float((1 - w.location.x) * aspect); j[1] = Float(1 - w.location.y)
+                guessed = true
+            }
+            guard n >= 8, j[0] > -8 else { continue }
+            let wrist = CGPoint(x: CGFloat(j[0]), y: CGFloat(j[1]))
+            let k = j[2 * HJ.middleMCP] > -8 ? HJ.middleMCP : HJ.indexMCP
+            let size = j[2 * k] > -8 ? hypot(CGFloat(j[2 * k]) - wrist.x, CGFloat(j[2 * k + 1]) - wrist.y) : 0
+            hands.append((j, wrist, size, guessed))
+        }
+        return hands
+    }
+
+    /// The biggest face, as x, y, w, h in the same (mirrored) frame units, or nil.
+    static func face(_ found: [VNFaceObservation], aspect: CGFloat) -> [Float]? {
+        guard let b = found.max(by: { $0.boundingBox.width < $1.boundingBox.width })?.boundingBox else { return nil }
+        return [Float((1 - b.maxX) * aspect), Float(1 - b.maxY), Float(b.width * aspect), Float(b.height)]
     }
 
     /// q. A gesture was made: do its thing (or, in practice, just name it).
@@ -299,6 +324,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         case .closeAll: act(t, flash: "Closing everything", icon: "hand.raised.slash") { DispatchQueue.main.async { Self.closeEverything() } }
         case .pinchTap: act(t, flash: "🤏 Comments", icon: "text.bubble", chat: false) { Self.toggleComments() }
         case .playPause: act(t, flash: "⏯ Play / pause", icon: "playpause", chat: false) { Self.mediaKey(16) }
+        case .eyeFlick: act(t, flash: "☝️ Next post", icon: "hand.point.up", chat: false) { Self.nextPost() }
         case .volumeUp, .volumeDown:
             if !practice { let up = e.kind == .volumeUp; work.async { Self.mediaKey(up ? 0 : 1) } }
         }
@@ -471,6 +497,55 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                     wheel1: Int32(dir > 0 ? -90 : 90), wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
             usleep(12_000)
         }
+    }
+
+    private static var toldAboutX = false
+
+    /// Eye flick: the next post on X (its own j shortcut: the next post, scrolled to the top), or the next video on
+    /// Shorts / TikTok / Reels. If a text box on X has the keyboard, j would be typed into it, so it scrolls instead.
+    /// Anywhere else it does nothing (said once in the chat).
+    static func nextPost() {
+        guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
+              let raw = browserURL(id) else { return notOnX(nil) }
+        let url = raw.lowercased()
+        let host = URL(string: raw)?.host?.lowercased() ?? ""
+        if ["x.com", "twitter.com"].contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+            if typing(in: app.processIdentifier) {
+                for _ in 0..<6 {
+                    CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -90, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+                    usleep(12_000)
+                }
+                olog("eyes: X next post (scrolled: a text box has the keyboard)")
+            } else {
+                key(38)   // j
+                olog("eyes: X next post")
+            }
+            return
+        }
+        if ["youtube.com/shorts", "tiktok.com", "instagram.com/reel"].contains(where: { url.contains($0) }) {
+            key(125)
+            olog("eyes: eye flick → next video")
+            return
+        }
+        notOnX(host)
+    }
+
+    private static func notOnX(_ host: String?) {
+        olog("eyes: eye flick, but X isn't the front tab (\(host ?? "no browser"))")
+        guard !toldAboutX else { return }
+        toldAboutX = true
+        DispatchQueue.main.async { Eyes.shared.onGesture?("☝️ The eye flick scrolls X: open x.com in Safari or Chrome", "hand.point.up") }
+    }
+
+    /// Is a text field or text box focused in that app (a web page's too)?
+    private static func typing(in pid: pid_t) -> Bool {
+        let a = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(a, 0.2)
+        guard let f = ax(a, kAXFocusedUIElementAttribute), CFGetTypeID(f) == AXUIElementGetTypeID() else { return false }
+        let el = f as! AXUIElement
+        let role = ax(el, kAXRoleAttribute) as? String ?? ""
+        if ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(role) { return true }
+        return (ax(el, "AXEditableAncestor") != nil)
     }
 
     /// Pinch: opens or closes the comments on YouTube. On Shorts it presses the video's comments button (or the open

@@ -6317,8 +6317,14 @@ if let i = CommandLine.arguments.firstIndex(of: "--post"), i + 1 < CommandLine.a
 }
 // `Ollie --eyes-selftest`: run the gesture engine, the onboarding and its self-tuning on made-up hands, then quit.
 // `Ollie --eyes-fit`: learn again from the saved onboarding recording (after the recognizer changed), then quit.
+// `Ollie --eyes-video <file> [--expect N]`: play a camera recording through Vision + the gesture engine, list what fired.
 if CommandLine.arguments.contains("--eyes-selftest") { exit(GestureTest.run() ? 0 : 1) }
 if CommandLine.arguments.contains("--eyes-fit") { exit(GestureTest.refit() ? 0 : 1) }
+if let i = CommandLine.arguments.firstIndex(of: "--eyes-video"), i + 1 < CommandLine.arguments.count {
+    let a = CommandLine.arguments
+    let n = a.firstIndex(of: "--expect").flatMap { $0 + 1 < a.count ? Int(a[$0 + 1]) : nil }
+    exit(GestureTest.video(a[i + 1], expect: n) ? 0 : 1)
+}
 if let i = CommandLine.arguments.firstIndex(of: "--eyes-coach-sheet"), i + 1 < CommandLine.arguments.count {
     MainActor.assumeIsolated { EyesCoach.sheet(to: CommandLine.arguments[i + 1]) }
     exit(0)

@@ -2,9 +2,13 @@
 // a pretend user goes through the onboarding, the model learns from that recording, and then scripted clips check
 // that each gesture fires once and that ordinary movement (a hand coming into view, dropping away, a fist opening,
 // a wave, fidgeting) fires nothing. `Ollie --eyes-fit` re-learns from the real saved onboarding recording.
+// `Ollie --eyes-video <file.mp4> [--expect N]` plays a real camera (or Photo Booth screen) recording through the same
+// Vision + engine path as the live camera and lists what fired, e.g. the user's own eye-flick video.
 
 import Foundation
 import CoreGraphics
+import AVFoundation
+import Vision
 
 enum GestureTest {
     struct RNG {
@@ -48,6 +52,22 @@ enum GestureTest {
                 p[6 + 4 * f + i] = q
             }
         }
+        return p
+    }
+
+    /// The eye-flick hand: index finger out, turned `deg` toward the hand's +x side (seen with the hand turned
+    /// sideways, that's up), the other fingers half curled and hanging down.
+    static func eyeHand(_ deg: CGFloat) -> [CGPoint] {
+        var p = hand(curl: [0, 0.3, 0.3, 0.3], thumb: 1)
+        func turn(_ f: Int, _ a: CGFloat) {
+            let o = p[5 + 4 * f], c = cos(a * .pi / 180), sn = sin(a * .pi / 180)
+            for i in 1...3 {
+                let v = CGPoint(x: p[5 + 4 * f + i].x - o.x, y: p[5 + 4 * f + i].y - o.y)
+                p[5 + 4 * f + i] = CGPoint(x: o.x + v.x * c - v.y * sn, y: o.y + v.x * sn + v.y * c)
+            }
+        }
+        turn(0, deg)
+        for f in 1...3 { turn(f, -60) }
         return p
     }
 
@@ -95,6 +115,7 @@ enum GestureTest {
         var frames: [HandFrame] = []
         var at = CGPoint(x: 0.66, y: 0.55), size: CGFloat = 0.17, tilt: CGFloat = 0
         var mirror = false
+        var face: CGRect?                        // a face in view, in frame units (for the eye flick)
         var pts: [CGPoint]
         var noise: CGFloat = Clip.jitter
         static var dt = 1.0 / 30                 // the camera's frame time
@@ -114,7 +135,7 @@ enum GestureTest {
                 (x, y) = (x * cs - y * sn, x * sn + y * cs)
                 j[2 * i] = Float(at.x + x * size); j[2 * i + 1] = Float(at.y + y * size)
             }
-            frames.append(HandFrame(t: t, j: j))
+            frames.append(HandFrame(t: t, j: j, face: face.map { [Float($0.minX), Float($0.minY), Float($0.width), Float($0.height)] }))
             t += Self.dt
         }
 
@@ -135,16 +156,38 @@ enum GestureTest {
         }
 
         /// Move and/or change shape, easing in and out.
-        mutating func go(_ secs: Double, to: CGPoint? = nil, shape s: String? = nil, size z: CGFloat? = nil) {
+        mutating func go(_ secs: Double, to: CGPoint? = nil, shape s: String? = nil, size z: CGFloat? = nil,
+                         points: [CGPoint]? = nil, tilt tz: CGFloat? = nil) {
             let n = max(1, Int(secs / Self.dt))
-            let a = at, b = to ?? at, p0 = pts, z0 = size, z1 = z ?? size
-            let p1 = s.map { GestureTest.shape($0, &rng) } ?? pts
+            let a = at, b = to ?? at, p0 = pts, z0 = size, z1 = z ?? size, t0 = tilt, t1 = tz ?? tilt
+            let p1 = points ?? s.map { GestureTest.shape($0, &rng) } ?? pts
             for i in 1...n {
                 let u = CGFloat(i) / CGFloat(n), e = u * u * (3 - 2 * u)
                 let p = (0..<HJ.count).map { CGPoint(x: p0[$0].x + (p1[$0].x - p0[$0].x) * e, y: p0[$0].y + (p1[$0].y - p0[$0].y) * e) }
-                emit(p, at: CGPoint(x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e), size: z0 + (z1 - z0) * e, tilt: tilt)
+                emit(p, at: CGPoint(x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e), size: z0 + (z1 - z0) * e, tilt: t0 + (t1 - t0) * e)
             }
-            at = b; pts = p1; size = z1
+            at = b; pts = p1; size = z1; tilt = t1
+        }
+
+        /// The eye-flick hand comes up beside the face (right of it, or left with `mirror`) and rests, finger at the eye.
+        mutating func eyeStart(mirror m: Bool = false) {
+            mirror = m
+            tilt = m ? .pi / 2 : -.pi / 2
+            face = m ? CGRect(x: 0.73, y: 0.32, width: 0.32, height: 0.4) : CGRect(x: 0.28, y: 0.32, width: 0.32, height: 0.4)
+            pts = GestureTest.eyeHand(-12)
+            let spot = m ? CGPoint(x: 0.38, y: 0.62) : CGPoint(x: 0.95, y: 0.62)
+            at = CGPoint(x: spot.x, y: 1.2)
+            go(0.3, to: spot)
+            hold(0.7)
+        }
+
+        /// The user's move: a little dip, the finger snaps up, holds, and drifts back to the eye.
+        mutating func eyeFlick(secs: Double = 0.1) {
+            go(0.25, points: GestureTest.eyeHand(-35))
+            go(secs, points: GestureTest.eyeHand(55))
+            hold(0.3)
+            go(0.45, points: GestureTest.eyeHand(-10))
+            hold(0.3)
         }
 
         /// The hand comes up into view from below.
@@ -326,6 +369,24 @@ enum GestureTest {
             check("pinch and raise turns the volume up", vol.isEmpty || !vol.allSatisfy { $0 == .volumeUp } || vol.count < 3 ? vol + [.snap] : [], [])
             check("rock on plays / pauses once", events(m, clip(s + 20) { start(&$0, "relaxed"); $0.go(0.2, shape: "rock"); $0.hold(1.5) }), [.playPause])
             check("snap", events(m, clip(s + 21) { start(&$0, "relaxed"); $0.snap(); $0.hold(0.3) }), [.snap])
+            check("eye flick ×3: a post each", events(m, clip(s + 24) { $0.eyeStart(); for _ in 0..<3 { $0.eyeFlick() } }), [.eyeFlick, .eyeFlick, .eyeFlick])
+            check("eye flick with the other hand", events(m, clip(s + 25) { $0.eyeStart(mirror: true); $0.eyeFlick() }), [.eyeFlick])
+            check("finger raised slowly by the eye does nothing", events(m, clip(s + 26) {
+                $0.eyeStart(); $0.go(1.0, points: GestureTest.eyeHand(55)); $0.hold(0.5); $0.go(1.0, points: GestureTest.eyeHand(-10)); $0.hold(0.4)
+            }), [])
+            check("whole hand turned up by the eye is not an eye flick", events(m, clip(s + 27) {
+                $0.eyeStart(); $0.go(0.12, tilt: $0.tilt - 1.2); $0.hold(0.4); $0.go(0.5, tilt: $0.tilt + 1.2); $0.hold(0.4)
+            }).filter { $0 == .eyeFlick }, [])
+            check("finger flicked up away from the face is not an eye flick", events(m, clip(s + 28) {
+                $0.eyeStart(); $0.face = CGRect(x: 0.05, y: 0.05, width: 0.15, height: 0.2); $0.hold(0.5); $0.eyeFlick()
+            }).filter { $0 == .eyeFlick }, [])
+            check("finger flicked up with no face in view is not an eye flick", events(m, clip(s + 29) {
+                $0.eyeStart(); $0.face = nil; $0.hold(1.6); $0.eyeFlick()
+            }).filter { $0 == .eyeFlick }, [])
+            check("hand arriving by the face, finger up, fires nothing", events(m, clip(s + 30) {
+                $0.face = CGRect(x: 0.28, y: 0.32, width: 0.32, height: 0.4); $0.tilt = -.pi / 2; $0.pts = GestureTest.eyeHand(55)
+                $0.at = CGPoint(x: 0.95, y: 1.2); $0.go(0.25, to: CGPoint(x: 0.95, y: 0.62)); $0.hold(0.8)
+            }), [])
             check("thumbs up does nothing", events(m, clip(s + 22) { start(&$0, "thumbsUp"); $0.hold(1.5) }), [])
             check("fidgeting does nothing", events(m, clip(s + 23) {
                 start(&$0, "relaxed"); $0.hold(1.5, wander: 0.06)
@@ -335,6 +396,49 @@ enum GestureTest {
             }), [])
         }
         return ok
+    }
+
+    /// `--eyes-video <file> [--expect N]`: a recording through Vision and the engine, frame by frame, as if live.
+    static func video(_ path: String, expect: Int?) -> Bool {
+        guard let m = HandModel.load() else { print("no gestures.json: do the eyes onboarding first"); return false }
+        let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+        guard let track = asset.tracks(withMediaType: .video).first, let reader = try? AVAssetReader(asset: asset) else {
+            print("can't read \(path)"); return false
+        }
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+        reader.add(out)
+        reader.startReading()
+        let e = GestureEngine(model: m)
+        e.log = { print("     " + $0) }
+        let hreq = VNDetectHumanHandPoseRequest()
+        hreq.maximumHandCount = 2
+        let freq = VNDetectFaceRectanglesRequest()
+        var frames = 0, hands = 0, faces = 0, t0: Double?
+        var fired: [GestureEngine.Kind] = []
+        while let sb = out.copyNextSampleBuffer() {
+            guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
+            let pts = CMSampleBufferGetPresentationTimeStamp(sb).seconds
+            if t0 == nil { t0 = pts }
+            let t = pts - t0!
+            let aspect = CGFloat(CVPixelBufferGetWidth(pb)) / CGFloat(max(1, CVPixelBufferGetHeight(pb)))
+            e.aspect = aspect
+            try? VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:]).perform([hreq, freq])
+            var f = Eyes.hands(hreq.results ?? [], aspect: aspect).max { $0.size < $1.size }.map { HandFrame(t: t, j: $0.j, wristGuessed: $0.guessed ? true : nil) } ?? .none(t)
+            f.face = Eyes.face(freq.results ?? [], aspect: aspect)
+            frames += 1
+            if f.seen { hands += 1 }
+            if f.face != nil { faces += 1 }
+            for ev in e.feed(f) {
+                fired.append(ev.kind)
+                print(String(format: "  %5.2f s  %@", t, ev.kind.rawValue))
+            }
+        }
+        print("\(frames) frames, hand in \(hands), face in \(faces); fired: \(fired.isEmpty ? "nothing" : fired.map(\.rawValue).joined(separator: " "))")
+        guard let expect else { return true }
+        let n = fired.filter { $0 == .eyeFlick }.count
+        let pass = n == expect && fired.count == n
+        print(pass ? "PASS  \(n) eye flicks, nothing else" : "FAIL  wanted \(expect) eye flicks and nothing else")
+        return pass
     }
 
     /// Learn again from the onboarding that's saved on disk.
