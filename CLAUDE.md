@@ -433,8 +433,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   follows its transcript (`ClaudeWatcher`) in the background, even with Claude mode off, and Ollie speaks up when it finishes
   ("Claude's done. <first sentence>", plus the done ring), once Ollie isn't busy with you (`whenFree`). When Claude asks
   something (AskUserQuestion, or a reply ending in a question) or a permission card waits (sidebar status "Needs…", or the card
-  on screen), Ollie switches Claude mode on for that chat (`ClaudeMode.attach`) and listens; Claude mode leaves by itself when
-  that job is done or nothing is said in 8 s. `GET /claude/status` (`?full=1` for whole replies) lists jobs and every chat
+  on screen), Ollie switches Claude mode on for that chat (`ClaudeMode.attach`) and listens. That's for **one answer**: once it's sent
+  (or an option / Allow / Deny is pressed) Claude mode leaves and the chat goes on as a job (`answeredJob`), so a new
+  question pulls you back in. It also leaves when nothing is said in 8 s, when what you say is all for Ollie, or when you
+  speak more than 40 s after the question (`answerWindow`); those words go to Ollie. (It used to stay attached until
+  Claude finished without a question, so requests minutes later, "Keep the V going", "Take it off", went to Claude.)
+  "Pull up / open / go to Claude" is Ollie's (opening the app), not a message for Claude. `GET /claude/status` (`?full=1` for whole replies) lists jobs and every chat
   with a sidebar status ("Running", "Unread response"); `/claude/projects`, `/claude/model?model=&effort=`,
   `/claude/permission?allow=1|0`. Spoken without Claude mode: "is Claude done?" / "how's Claude doing?" (card + one line),
   and "allow"/"deny" while a job waits on a permission card. The persona's CLAUDE section tells the agent to write Claude a
