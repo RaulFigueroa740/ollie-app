@@ -39,6 +39,12 @@ final class ClaudeMode {
     private var lastKind: ProjectIntent = .change
     private var awaitingAnswer = false   // Claude asked you something: what you say next is the answer, sent as is
     private var sentInChat = 0           // messages sent to this chat (the first one explains the tags)
+    private var asked: String?           // project mode: the question Claude ended its reply with
+
+    // Sorting what you say between Claude and Ollie (`Addressee.route`), one utterance at a time.
+    private var routing = false
+    private var routeQueue: [String] = []
+    private var passThrough: String?     // a part handed to Ollie: let it through when it comes back in here
 
     private var o: Ollie { Ollie.shared }
 
@@ -50,6 +56,7 @@ final class ClaudeMode {
 
     /// Handle `text` if it belongs to Claude mode. Returns false to let Ollie handle it.
     func handle(_ text: String) -> Bool {
+        if let p = passThrough, p == text.trimmed { passThrough = nil; return false }   // Ollie's part of a split
         let w = ClaudeMatch.words(text)
         if !active {
             if let name = Self.workTrigger(w) { enter(name, work: true); return true }
@@ -91,13 +98,9 @@ final class ClaudeMode {
             olog("claude mode: \"\(text.prefix(60))\" → Ollie")
             return false
         }
-        // Something to do for you, not for Claude ("open Spotify", "text mom…", "what's the weather"): Ollie does it.
-        // Not while Claude's multiple-choice question waits (that answer is a pick), and Claude mode's own commands win.
-        if step == .chat, !(question.map { !$0.options.isEmpty } ?? false), Addressee.of(text) == .ollie {
-            if action(w) { return true }
-            olog("claude mode: \"\(text.prefix(60))\" is for me → Ollie")
-            return false
-        }
+        // In a chat, what you say is sorted: for Claude, for Ollie ("open Spotify", "text mom…", "what's the weather"),
+        // or split between the two ("yes, the second one, and play some music").
+        if step == .chat { routeChat(text); return true }
         switch step {
         case .off: return false
         case .project:
@@ -180,8 +183,10 @@ final class ClaudeMode {
     // MARK: entering and leaving
 
     func enter(_ rest: String, work: Bool = false) {
-        if o.agent.isRunning { o.agent.stop() }
+        // Ollie's own task (if one is running) keeps going: Claude mode and Ollie work side by side.
         subscribe()
+        RouterBrain.shared.warmUp()
+        routeQueue = []
         projectMode = work
         awaitingAnswer = false
         step = .project
@@ -245,6 +250,9 @@ final class ClaudeMode {
         step = .off
         projectMode = false
         awaitingAnswer = false
+        asked = nil
+        routeQueue = []
+        RouterBrain.shared.stop()
         loading = false
         fromJob = false
         watcher.forget()
@@ -274,6 +282,7 @@ final class ClaudeMode {
     func attach(job j: ClaudeJobs.Job, ask: (String, [String])?, intro: String) {
         if active && !fromJob { return }   // you're already talking to Claude
         subscribe()
+        RouterBrain.shared.warmUp()
         step = .chat
         projectMode = false
         awaitingAnswer = false
@@ -489,6 +498,41 @@ final class ClaudeMode {
 
     // MARK: step 3: talking to Claude
 
+    // MARK: Claude or Ollie?
+
+    private func routeChat(_ text: String) {
+        if routing { routeQueue.append(text); return }
+        if action(ClaudeMatch.words(text)) { return }   // Claude mode's own commands ("allow", "new chat", "switch to Opus")
+        let ctx = Addressee.Context(
+            asked: claudeWorking ? nil : (question?.text ?? asked ?? ClaudeDigest.question(lastReply)),
+            options: question?.options ?? [], project: project.map { Self.spoken($0.name) } ?? "", projectMode: projectMode)
+        routing = true
+        let was = o.state
+        if was == .idle || was == .listening { o.state = .thinking }
+        Addressee.route(text, ctx) { [weak self] r in
+            guard let self else { return }
+            self.routing = false
+            if self.o.state == .thinking { self.o.state = was == .listening ? .idle : was }
+            self.deliver(r)
+            if !self.routeQueue.isEmpty { self.routeChat(self.routeQueue.removeFirst()) }
+        }
+    }
+
+    private func deliver(_ r: Routed) {
+        if !r.claude.isEmpty, !r.ollie.isEmpty {
+            olog("claude mode: split → Claude \"\(r.claude.prefix(60))\" + Ollie \"\(r.ollie.prefix(60))\"")
+            o.note("Split: Claude gets the rest, I'll do “\(r.ollie.prefix(60))”", icon: "arrow.triangle.branch")
+        }
+        if !r.claude.isEmpty {
+            if step == .chat { chat(r.claude) } else { olog("claude mode: left before \"\(r.claude.prefix(40))\" was sent") }
+        }
+        if !r.ollie.isEmpty {
+            if r.claude.isEmpty { olog("claude mode: \"\(r.ollie.prefix(60))\" is for me → Ollie") }
+            passThrough = r.ollie.trimmed
+            o.typed(r.ollie.trimmed)
+        }
+    }
+
     private func chat(_ text: String) {
         let w = ClaudeMatch.words(text)
         if action(w) { return }
@@ -639,6 +683,7 @@ final class ClaudeMode {
         guard !text.isEmpty else { return }
         if awaitingAnswer || question != nil {   // answering Claude: send it as is
             awaitingAnswer = false
+            asked = nil
             o.note("Answer → Claude", icon: "arrowshape.turn.up.right")
             send(text)
             return
@@ -666,6 +711,7 @@ final class ClaudeMode {
 
     private func send(_ text: String, shown: String? = nil) {
         question = nil
+        asked = nil
         ScreenShow.shared.clear()
         o.userSaid(shown ?? text)
         o.state = .thinking
@@ -724,6 +770,7 @@ final class ClaudeMode {
             if projectMode {
                 if let qn = ClaudeDigest.question(text) {
                     awaitingAnswer = true
+                    asked = qn
                     say("Claude asks: \(qn)", chat: "Claude asks: \(qn)")
                 } else {
                     let lead = ClaudeDigest.cap(ClaudeDigest.sentences(plain).prefix(2).joined(separator: " "), words: 35)

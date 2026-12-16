@@ -6309,6 +6309,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 // MARK: - Launch
 
 if CommandLine.arguments.contains("--claude-probe") { ClaudeMode.probe(); exit(0) }
+// `Ollie --route-test [--model]`: check how Claude mode sorts what you say between Claude and Ollie, then quit.
+if CommandLine.arguments.contains("--route-test") { exit(Addressee.selfTest(model: CommandLine.arguments.contains("--model")) ? 0 : 1) }
 // `Ollie --persona-others`: print the persona and first memory a non-owner Mac gets (checks nothing personal leaks), then quit.
 if CommandLine.arguments.contains("--persona-others") {
     print(AgentBridge.forOthers(AgentBridge.ownerPersona)); print("-----"); print(Memory.othersSeed); exit(0)

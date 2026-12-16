@@ -423,12 +423,21 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   re-read first); "repeat"; "stop claude" (Esc). "Exit Claude mode" / "Ollie mode" leaves; plain "stop" only hushes Ollie.
   Starting with "Ollie," ("Ollie, open YouTube") goes to Ollie's own agent instead of Claude, unless the rest is one of
   the commands above ("Ollie, new chat"). This applies once a chat is open, not while picking the project.
-  Without "Ollie," too, `Addressee.of` (in `Sources/Addressee.swift`) decides who it's for, in Claude mode and project mode:
-  clear "do it for me" requests go to Ollie (open/quit/pull up an installed app or a known site, play/pause/skip/volume,
-  text/call/email someone, "my messages/calendar/to do", weather, time, timers, "remind me to", "google …", screenshot,
-  stocks, themes, eyes); anything with a code word (file, bug, button, build, commit…) or that says "Claude" ("tell Claude
-  to…") stays with Claude, and so does anything unsure. Every sentence must be for Ollie. Skipped while Claude's
-  multiple-choice question waits. The log says `is for me → Ollie` when it routes one. Sidebar and composer are
+  Without "Ollie," too, every utterance in a chat (Claude mode and project mode, also while Claude waits on a question
+  or a multiple-choice pick) is sorted by `Addressee.route` (in `Sources/Addressee.swift`; `ClaudeMode.routeChat` /
+  `deliver`) into a part for Claude and a part for Ollie, so you can multitask: "yes, the second one, and play some
+  music" answers Claude *and* plays music. Word lists first (`split`, instant): each sentence, and each clause cut at
+  and/then/also/plus, is Ollie's (open/quit/pull up an app or known site, play/pause/skip/volume, text/call/email someone,
+  "my messages/calendar/to do", weather, time, timers, "remind me to", "google …", screenshot, stocks, themes, eyes),
+  surely Claude's (says "Claude", or a code word: file, bug, button, build, commit…) or Claude's by default. A short
+  answer to Claude's question ("yes", "the second one") is Claude's. When that isn't sure (a split, a default guess with
+  Ollie-ish words like weather/tab/mom/screen, or "Ollie, …" in project mode), `RouterBrain` (a warm `claude -p --model
+  haiku --tools ""`, started on entering Claude mode, stopped on leaving; Ollie Local uses `LocalBridge.complete`) gets
+  the project, what Claude asked (its question, options) and the words, and answers `{"claude":…,"ollie":…}` in
+  ~0.7–1.4 s (3.5 s cap, then the word-list split). Its parts must be the user's own words, else it's ignored. Ollie's
+  part goes through `Ollie.typed` (let back through via `passThrough`), Claude's through `chat`. Utterances are sorted
+  one at a time, in order. Entering Claude mode no longer stops a running Ollie task. The log has `route:` lines and
+  `split → Claude … + Ollie …` / `is for me → Ollie`. Test: `Ollie --route-test` (word lists), `--model` adds the router model. Sidebar and composer are
   driven over Accessibility (`AXManualAccessibility` on, sidebar = "New session in <folder>" buttons + session links,
   composer = the last `AXTextArea` in "Primary pane"); the prompt is pasted (⌘A ⌘V, replacing any draft, which is shown
   as a chip) and sent with the Send button. Claude's progress comes from its transcript in `~/.claude/projects/*/*.jsonl`:
