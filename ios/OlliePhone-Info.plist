@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Ollie pairing</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>ollie</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Ollie listens while you hold the talk button, so you can tell Ollie on your Mac what to do.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Shows what you're saying while you talk. Your Mac makes the final transcript.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Ollie talks to Ollie on your Mac.</string>
+</dict>
+</plist>
