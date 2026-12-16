@@ -1132,6 +1132,9 @@ final class AgentBridge {
         case messageStart
         /// A piece of reply text, as the model writes it.
         case delta(String)
+        /// Words said mid-task (`steer`) reached the model. `newTurn`: the task had already ended, so they
+        /// started a turn of their own (Ollie goes back to working).
+        case steered(String, newTurn: Bool)
     }
 
     /// Presets: each sets a model and an effort in one go. The Model menu can also set them separately.
@@ -1194,6 +1197,70 @@ final class AgentBridge {
     var isRunning: Bool { busy }
     /// The task in flight (for check-ins like "how's it going?" and for a new ask that cuts in).
     var currentAsk: String? { busy ? episode?["ask"] as? String : nil }
+
+    /// Words said mid-task, written into the running turn (`steer`) and not yet seen by the model, oldest first.
+    /// The CLI hands a message that arrives mid-turn to the model at the next step (right after the running
+    /// tool's result), and echoes it back then (`--replay-user-messages`); one that arrives after the reply
+    /// becomes the next turn.
+    private var steers: [(sent: String, words: String, at: Date)] = []
+    var steerPending: Bool { !steers.isEmpty }
+    var oldestSteer: Date? { steers.first?.at }
+    /// Tool calls started and not answered yet: a long one (a download, `/wait`, `/play?wait=1`) holds a steer back.
+    private var toolsOpen = Set<String>()
+    var toolRunning: Bool { !toolsOpen.isEmpty }
+
+    /// Hand `words` to the task in flight without stopping it. `sent` is what the model gets (`words` with
+    /// a short note). False if there's no task to add to.
+    func steer(_ sent: String, words: String) -> Bool {
+        // Also right after a reply while an earlier steer waits to run as the next turn: queue behind it.
+        guard busy || !steers.isEmpty, let input, proc?.isRunning == true else { return false }
+        let msg: [String: Any] = ["type": "user", "message": ["role": "user", "content": [["type": "text", "text": sent]]]]
+        guard var data = try? JSONSerialization.data(withJSONObject: msg) else { return false }
+        data.append(0x0A)
+        do { try input.write(contentsOf: data) } catch { return false }
+        steers.append((sent, words, Date()))
+        lastActivity = Date()
+        return true
+    }
+
+    /// Take back steers the model hasn't seen (to send them another way). The CLI still holds them, so stop()
+    /// the process right after.
+    func withdrawSteers() -> [String] {
+        let w = steers.map(\.words)
+        steers = []
+        return w
+    }
+
+    /// Our own message echoed back as the model takes it: a steer reached the model.
+    private func steerTaken(_ obj: [String: Any]) -> Bool {
+        guard !steers.isEmpty, let msg = obj["message"] as? [String: Any] else { return false }
+        var text = msg["content"] as? String ?? ""
+        if let parts = msg["content"] as? [[String: Any]] {
+            text = parts.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
+        }
+        guard !text.isEmpty else { return false }
+        let taken = steers.filter { text.contains($0.sent) }
+        guard !taken.isEmpty else { return false }
+        steers.removeAll { s in taken.contains { $0.sent == s.sent && $0.at == s.at } }
+        let words = taken.map(\.words).joined(separator: " / ")
+        if busy {
+            if var e = episode {
+                e["said"] = ((e["said"] as? [String]) ?? []) + taken.map(\.words)
+                episode = e
+            }
+            onEvent?(.steered(words, newTurn: false))
+        } else {
+            // Said after the reply: it's a turn of its own now.
+            busy = true
+            lastActivity = Date()
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime]
+            episode = ["t": f.string(from: Date()), "ask": words, "tools": [String](), "errors": [String]()]
+            episodeStart = Date()
+            onEvent?(.steered(words, newTurn: true))
+        }
+        return true
+    }
     var taskSeconds: TimeInterval { Date().timeIntervalSince(episodeStart) }
     var stepCount: Int { (episode?["tools"] as? [String])?.count ?? 0 }
 
@@ -1312,9 +1379,18 @@ final class AgentBridge {
     - Check it worked (one quick look) before saying it's done. Never claim something you didn't see happen.
     - "It", "that", "the thing", "the setup", "are you done?", "did it work?" mean the task or topic you were just on \
     (this conversation, then RECENT TASKS). Never answer "not sure" about your own recent work: look it up there or check the Mac.
-    - A message that starts with [I cut in while you were still working on: …] means the user spoke mid-task. A question about \
-    that task: answer it in a few words, then finish the task. A fix or addition: fold it in and finish. Something new: do that.
-    - A message that starts with [You said you'd do this next…] was asked while you worked: do it now.
+    - THE MISSION: your task is what the user asked plus everything they said since while you worked. Keep all of it in \
+    mind until it's done; one new sentence doesn't erase the rest.
+    - [Said mid-task …] is the user talking while you work. You get it between steps; the task is still running. \
+    It's about the task you're on unless it clearly isn't; "it", "that", "there", "this one" mean what you're working on now.
+      · A question ("did you find it?", "what are you doing?", "is it working?"): answer in one short sentence right away \
+    (it's spoken), then keep going.
+      · A fix or addition ("no, the other one", "use Chrome", "make it bigger", "also text him", "when you're done, \
+    leave it open"): fold it in and carry on from where you are. Don't start over or redo steps that are done.
+      · A quick unrelated ask ("open Spotify", "what time is it"): do it, then go back and finish the task.
+      · A change of plans ("forget that", "instead…", "never mind, do X", "actually just …"): drop the old task, do the new one.
+    - [I cut in while you were working on …] means the last task was stopped mid-step for this message: same four cases. \
+    What it already did is done; check where things stand and continue from there instead of redoing it.
     - If you get stuck, say what's blocking you in plain words ("Portal wants your login first.") instead of going quiet.
 
     SPEED IS EVERYTHING
@@ -1832,6 +1908,12 @@ final class AgentBridge {
         busy = false
         relaunchWhenIdle = false
         finishEpisode(reply: nil, error: false, stopped: true)
+        // Keep the conversation the stopped task was in. A fresh conversation's id only arrives with its first
+        // turn, and without this the relaunch lost everything the cut-off task had done.
+        if let s = pendingSession, s != sessionId {
+            sessionId = s
+            UserDefaults.standard.set(s, forKey: "ollie.session")
+        }
         relaunch()
     }
 
@@ -1902,6 +1984,8 @@ final class AgentBridge {
         p.terminate()
         proc = nil
         input = nil
+        steers = []      // they were in the dead process's input
+        toolsOpen = []
     }
 
     private func launch() {
@@ -1919,6 +2003,8 @@ final class AgentBridge {
         var args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     // Stream the reply as it's written, so Ollie can start talking before the turn ends.
                     "--include-partial-messages",
+                    // Echo each user message as the model takes it: tells when words said mid-task got through.
+                    "--replay-user-messages",
                     "--model", model, "--effort", effort,
                     "--system-prompt", Self.fullPrompt(fresh: sessionId == nil),
                     // Read: view screenshots (/shot) and files. Write/Edit: make and fix files properly (games, scripts).
@@ -1998,6 +2084,7 @@ final class AgentBridge {
                 return
             }
             if type == "assistant", let msg = obj["message"] as? [String: Any] { self.noteUsage(msg) }
+            if type == "user", self.steerTaken(obj) { return }
             guard self.busy || type == "system" else { return }
             if let sid = obj["session_id"] as? String { self.pendingSession = sid }
 
@@ -2031,6 +2118,7 @@ final class AgentBridge {
                         if let t = (c["text"] as? String)?.trimmed, !t.isEmpty { self.onEvent?(.text(t)) }
                     case "tool_use":
                         self.noteTool(c)
+                        if let id = c["id"] as? String { self.toolsOpen.insert(id) }
                         let (icon, label) = Self.describe(c["name"] as? String ?? "", c["input"] as? [String: Any] ?? [:])
                         if !label.isEmpty {
                             self.onEvent?(.action(icon, label))
@@ -2043,7 +2131,10 @@ final class AgentBridge {
             case "user":
                 guard let msg = obj["message"] as? [String: Any],
                       let content = msg["content"] as? [[String: Any]] else { return }
-                for c in content where c["type"] as? String == "tool_result" { self.noteResult(c) }
+                for c in content where c["type"] as? String == "tool_result" {
+                    if let id = c["tool_use_id"] as? String { self.toolsOpen.remove(id) }
+                    self.noteResult(c)
+                }
             case "result":
                 self.endTurn(reply: obj["result"] as? String, isErr: (obj["is_error"] as? Bool) ?? false)
             default:
@@ -2061,13 +2152,15 @@ final class AgentBridge {
         guard busy else { return }
         finishEpisode(reply: reply, error: isErr, stopped: false)
         busy = false
+        toolsOpen = []
         lastActivity = Date()
         if !isErr, let s = pendingSession {
             sessionId = s
             UserDefaults.standard.set(s, forKey: "ollie.session")
         }
         onEvent?(.done(reply, isErr))
-        if relaunchWhenIdle { relaunchWhenIdle = false; relaunch() }
+        // Words said just as the reply ended run as the next turn: a relaunch now would lose them.
+        if relaunchWhenIdle, steers.isEmpty { relaunchWhenIdle = false; relaunch() }
     }
 
     private func noteUsage(_ msg: [String: Any]) {
@@ -2289,7 +2382,10 @@ enum Memory {
         let f = ISO8601DateFormatter()
         let now = Date()
         let lines: [String] = episodes().suffix(40).compactMap { e in
-            guard let ask = (e["ask"] as? String)?.trimmed, !ask.isEmpty, !ask.hasPrefix("[BOX]"),
+            // Older entries kept the cut-in note in the ask (nested when cut in twice): keep only the words.
+            guard let logged = (e["ask"] as? String)?.trimmed, !logged.hasPrefix("[BOX]"),
+                  case let ask = (logged.hasPrefix("[I cut in") ? logged.components(separatedBy: "]\n").last ?? logged : logged).trimmed,
+                  !ask.isEmpty,
                   let t = (e["t"] as? String).flatMap(f.date(from:)), now.timeIntervalSince(t) < within else { return nil }
             let mins = Int(now.timeIntervalSince(t) / 60)
             let ago = mins < 1 ? "just now" : mins < 60 ? "\(mins) min ago" : "\(mins / 60) h \(mins % 60) min ago"
@@ -2297,7 +2393,9 @@ enum Memory {
             if e["stopped"] as? Bool == true { how = "UNFINISHED (cut off after \(Int((e["secs"] as? Double) ?? 0)) s)" }
             else if e["failed"] as? Bool == true { how = "failed" }
             else { how = "you said: \"\((e["reply"] as? String ?? "").prefix(120))\"" }
-            return "- \(ago): \"\(ask.prefix(160))\" → \(how)"
+            // What the user added while it ran ("no, the other one", "also text him") is part of the task.
+            let said = (e["said"] as? [String] ?? []).map { "\"\($0.prefix(80))\"" }.joined(separator: ", ")
+            return "- \(ago): \"\(ask.prefix(160))\"" + (said.isEmpty ? "" : " (then added: \(said))") + " → \(how)"
         }
         return lines.suffix(limit).joined(separator: "\n")
     }
@@ -2831,28 +2929,19 @@ final class Ollie: ObservableObject {
             return
         }
         // "Okay." after a finished task isn't a request: don't spend a turn on it.
-        if Self.acks.contains(words.joined(separator: " ")), !agent.isRunning, !lastAnswer.hasSuffix("?") {
+        // Mid-task too ("Amen.", "okay" used to cut a running task off), unless Ollie just asked something.
+        let asked = lastAnswer.hasSuffix("?") || (agent.isRunning && (streamSaid.last ?? lastReply).trimmed.hasSuffix("?"))
+        if Self.acks.contains(words.joined(separator: " ")), !asked {
             olog("ignored ack: \(text)")
             return
         }
         if Stocks.closePhrases.contains(norm) { Stocks.shared.hide(); return }
         if !agent.isRunning, let st = Stocks.spoken(norm) { stock(text, st.queries, range: st.range, add: st.add); return }
-        if agent.isRunning, pendingBox == nil {
-            // "How's it going?" / "are you done?" / "hello?" while working: answer, keep working.
-            if Self.isCheckIn(words) { checkIn(words); return }
-            // "Also …", "after that …", "when you're done …": do it next, don't drop the current task.
-            if Self.isFollowUp(words) {
-                queued.append(text)
-                add(ChatItem(kind: .user, text: text))
-                sayAside(["Got it, that's next.", "Sure, right after this.", "Okay, adding that."].randomElement()!)
-                return
-            }
-        }
+        // "How's it going?" / "are you done?" / "hello?" while working: answer, keep working.
+        // Anything else said mid-task (a fix, "also …", "when you're done …", a new ask) goes into the running task: send → steer.
+        if agent.isRunning, pendingBox == nil, Self.isCheckIn(words) { checkIn(words); return }
         send(text)
     }
-
-    /// Asks that came in while Ollie worked, to send once the current task finishes.
-    private var queued: [String] = []
 
     private static func plainWords(_ w: [String]) -> [String] {
         var w = w.map { $0.replacingOccurrences(of: "'", with: "").replacingOccurrences(of: "’", with: "") }
@@ -2884,16 +2973,6 @@ final class Ollie: ObservableObject {
         // "are you setting it up?", "are you doing it?"
         if w.count >= 3, w.count <= 8, w[0] == "are", ["you", "u", "ya"].contains(w[1]), w[2].hasSuffix("ing") { return true }
         return false
-    }
-
-    /// "Also open Spotify", "after that text Mama", "when you're done, …": a next step, not a replacement.
-    static func isFollowUp(_ raw: [String]) -> Bool {
-        let w = plainWords(raw)
-        guard w.count >= 3 else { return false }
-        let s = w.joined(separator: " ") + " "
-        return ["also ", "and also ", "after that ", "after this ", "afterwards ", "and then ", "then ", "next ",
-                "when youre done ", "when you are done ", "when youre finished ", "once youre done ", "once you are done ",
-                "once thats done ", "when thats done ", "after youre done "].contains { s.hasPrefix($0) }
     }
 
     /// Answer a check-in from what the agent is doing right now. Instant; the task keeps going.
@@ -2939,20 +3018,6 @@ final class Ollie: ObservableObject {
         io.speak(line, voice: VoiceIO.selected)
     }
 
-    /// After a task finishes and Ollie has had its say, send what was queued while it worked.
-    private func sendQueued(_ tries: Int = 0) {
-        guard !queued.isEmpty else { return }
-        if (holding || io.speaking || state == .speaking) && tries < 60 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.sendQueued(tries + 1) }
-            return
-        }
-        guard !agent.isRunning else { return }
-        let asks = queued
-        queued = []
-        let joined = asks.count == 1 ? asks[0] : asks.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
-        send("[You said you'd do this next, once the last task was done. Do it now.] " + joined, shown: nil)
-    }
-
     /// "Apple stock", "Apple and Tesla stock": look them up and show the stock windows without a model turn.
     /// If none can be found, the agent gets it.
     private func stock(_ text: String, _ queries: [String], range: String, add: Bool) {
@@ -2985,8 +3050,24 @@ final class Ollie: ObservableObject {
     func send(_ text: String) { send(text, shown: text) }
 
     /// `shown` is the chat bubble (nil = none, it's already in the chat).
-    func send(_ text: String, shown shownText: String?) {
-        var ask = text, shown = shownText ?? "", image: Data?
+    func send(_ text: String, shown shownText: String?) { send(text, shown: shownText, steer: true) }
+
+    /// `steer: false` skips handing it to the running task (the steer watchdog's own cut-in).
+    private func send(_ text: String, shown shownText: String?, steer: Bool) {
+        if steer, pendingBox == nil, agent.isRunning || agent.steerPending, !text.trimmed.isEmpty {
+            // Said mid-task: hand it to the running task (the model gets it at its next step) instead of
+            // killing the task and starting over, which lost the thread.
+            let sent = "[Said mid-task, while you work on: \(missionLine). See STAY ON TRACK.] " + text
+            if agent.steer(sent, words: text) {
+                missionSaid.append(text)
+                if let shownText { add(ChatItem(kind: .user, text: shownText)) }
+                if Prefs.shared.heardTick { Self.heardSound?.stop(); Self.heardSound?.play() }
+                olog("steer: \(text)")
+                watchSteer()
+                return
+            }
+        }
+        var ask = text, shown = shownText ?? "", image: Data?, note: String?
         boxInFlight = false
         if let b = pendingBox {
             clearBox()
@@ -2998,15 +3079,17 @@ final class Ollie: ObservableObject {
             image = b.png
         }
         if agent.isRunning {
-            // Cutting in: tell the brain what it was doing, so it doesn't lose the thread.
-            if image == nil, let was = agent.currentAsk, !was.isEmpty {
-                let last = lastAction.map { ", last step: \($0.lowercased())" } ?? ""
-                ask = "[I cut in while you were still working on: \"\(was.prefix(300))\" (\(agent.stepCount) steps done\(last)). "
-                    + "If what I say now is about that task (a question, a fix, an addition, \"hurry up\"), answer briefly and "
-                    + "finish that task too. If it's clearly something new, do this instead and drop the old one.]\n" + ask
+            // Cutting in the hard way (a box, or a step that ran too long to take it): stop the task, and tell
+            // the brain what it was doing.
+            if image == nil {
+                note = cutInNote()
+                missionSaid.append(text)
             }
             agent.stop()
-            add(ChatItem(kind: .action, text: "Switched to your new ask", icon: "arrow.uturn.left"))
+            add(ChatItem(kind: .action, text: "Cut in", icon: "arrow.uturn.left"))
+        } else {
+            mission = image == nil ? text : shown   // a box's long prompt isn't the mission; its bubble is
+            missionSaid = []
         }
         io.stopSpeaking()
         errorReset?.cancel()
@@ -3024,7 +3107,48 @@ final class Ollie: ObservableObject {
             Self.heardSound?.play()
         }
         olog("ask sent")
-        agent.send(ask, image: image)
+        agent.send(ask, image: image, note: note)
+    }
+
+    // MARK: the mission (what you asked, plus what you said while Ollie worked on it)
+
+    /// The ask that started the task in flight, and everything said to it since (fixes, additions, new asks).
+    private var mission = ""
+    private var missionSaid: [String] = []
+    private var steerWatch: Timer?
+
+    /// The task as one short line for the model: the ask in quotes, then what was added since (the last 4).
+    private var missionLine: String {
+        let q = { (s: String, n: Int) in "\"" + String(s.trimmed.prefix(n)).replacingOccurrences(of: "\n", with: " ") + "\"" }
+        let adds = missionSaid.suffix(4).map { q($0, 120) }
+        return q(mission, 220) + (adds.isEmpty ? "" : ", then you said " + adds.joined(separator: ", "))
+    }
+
+    /// The note sent after an ask that stopped the task mid-step. Never nested: it's built from the mission, not
+    /// from the previous ask (which used to carry its own note, cut at 300 characters, so the newest words fell off).
+    private func cutInNote() -> String {
+        let last = lastAction.map { ", last step: \($0.lowercased())" } ?? ""
+        return "[I cut in while you were working on: \(missionLine) (\(agent.stepCount) steps done\(last)). "
+            + "See STAY ON TRACK for what to do with it.]"
+    }
+
+    /// A steer normally reaches the model within a few seconds (at the end of the running step). If a long step
+    /// (a download, a 100 s /wait) holds it back, stop the task and send it as a cut-in instead.
+    private func watchSteer() {
+        steerWatch?.invalidate()
+        steerWatch = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
+            guard let self, self.agent.isRunning, let since = self.agent.oldestSteer else {
+                t.invalidate(); return
+            }
+            let waited = Date().timeIntervalSince(since)
+            guard (self.agent.toolRunning && waited > 8) || waited > 25 else { return }
+            t.invalidate()
+            let words = self.agent.withdrawSteers()
+            guard !words.isEmpty else { return }
+            olog("steer: not taken after \(Int(waited)) s (\(self.agent.toolRunning ? "long step" : "slow model")), cutting in")
+            self.missionSaid.removeLast(min(words.count, self.missionSaid.count))
+            self.send(words.joined(separator: " "), shown: nil, steer: false)
+        }
     }
 
     /// The soft "heard you" tick played when a request goes to the brain.
@@ -3036,7 +3160,7 @@ final class Ollie: ObservableObject {
 
     func stop() {
         clearBox()
-        queued = []
+        steerWatch?.invalidate()
         DispatchQueue.global().async { Play.shared.stop("the user said stop") }   // lets go of any game keys
         if boxInFlight { boxInFlight = false; BecomeOllie.shared.cancelThinking() }
         if agent.isRunning {
@@ -3197,13 +3321,23 @@ final class Ollie: ObservableObject {
             lastAction = label
             didWork = true
             state = .working
+        case .steered(let words, let newTurn):
+            // What you said mid-task reached the model. Said just as the last reply ended, it's a turn of its own.
+            olog("steer taken\(newTurn ? " (as the next turn)" : ""): \(words.prefix(80))")
+            if newTurn {
+                lastAction = nil
+                lastReply = ""
+                gotText = false
+                didWork = false
+                resetStream()
+                if !io.speaking { state = .thinking }
+            }
         case .done(let result, let isErr):
             let forBox = boxInFlight
             boxInFlight = false
             if isErr {
                 if forBox { BecomeOllie.shared.cancelThinking() }
                 fail(Self.friendlyError(result ?? "Something went wrong."))
-                if !queued.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.sendQueued() } }
                 return
             }
             var reply = result?.trimmed.isEmpty == false ? result!.trimmed : lastReply
@@ -3214,7 +3348,6 @@ final class Ollie: ObservableObject {
             if didWork && !forBox { DoneRing.shared.pop() }
             didWork = false
             if forBox { speak(Self.spokenParts(reply).first ?? "") } else { finishSpoken(reply) }
-            if !queued.isEmpty { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.sendQueued() } }
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Learner.shared.maybeLearn() }
         }
     }

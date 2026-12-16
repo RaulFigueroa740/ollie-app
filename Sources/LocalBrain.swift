@@ -419,6 +419,40 @@ final class LocalBridge {
     var taskSeconds: TimeInterval { Date().timeIntervalSince(episodeStart) }
     var stepCount: Int { (episode?["tools"] as? [String])?.count ?? 0 }
 
+    /// Words said mid-task (`steer`), added to the conversation before the next model call.
+    private var steers: [(sent: String, words: String, at: Date)] = []
+    var steerPending: Bool { !steers.isEmpty }
+    var oldestSteer: Date? { steers.first?.at }
+    /// A tool is running (a long one holds a steer back; Ollie then cuts in instead).
+    private(set) var toolRunning = false
+
+    /// Hand `words` to the task in flight: the model sees `sent` before its next call.
+    func steer(_ sent: String, words: String) -> Bool {
+        guard busy else { return false }
+        steers.append((sent, words, Date()))
+        lastActivity = Date()
+        return true
+    }
+
+    func withdrawSteers() -> [String] {
+        let w = steers.map(\.words)
+        steers = []
+        return w
+    }
+
+    /// Before each model call: what was said since goes in as user messages.
+    private func takeSteers() {
+        guard !steers.isEmpty else { return }
+        let taken = steers
+        steers = []
+        for s in taken { messages.append(["role": "user", "content": s.sent]) }
+        if var e = episode {
+            e["said"] = ((e["said"] as? [String]) ?? []) + taken.map(\.words)
+            episode = e
+        }
+        onEvent?(.steered(taken.map(\.words).joined(separator: " / "), newTurn: false))
+    }
+
     /// The conversation (without the system prompt, which is fixed per conversation so Ollama reuses its cache).
     private var messages: [[String: Any]] = []
     private var system = ""
@@ -531,6 +565,7 @@ final class LocalBridge {
 
     private func round(_ my: Int) {
         guard turn == my, busy, let model = Ollama.model else { return }
+        takeSteers()
         rounds += 1
         if rounds > maxRounds {
             return endTurn(reply: "I went around in circles on that one. Want to try it a different way?", isErr: false)
@@ -605,6 +640,8 @@ final class LocalBridge {
                 self.messages.append(["role": "user", "content": Self.nudge])
                 return self.round(my)
             }
+            // Said something while it wrote the reply: keep going, so it's not dropped.
+            if calls.isEmpty, !self.steers.isEmpty { return self.round(my) }
             if calls.isEmpty { return self.endTurn(reply: text, isErr: false) }
             self.runTools(calls, my) { self.round(my) }
         }
@@ -629,8 +666,10 @@ final class LocalBridge {
             onEvent?(.action(icon, label))
             onTool?(claudeName, claudeInput)
         }
+        toolRunning = true
         execute(name, args) { [weak self] text, isErr, images in
             guard let self, self.turn == my, self.busy else { return }
+            self.toolRunning = false
             if isErr { self.noteError(name, text) }
             if Self.headless { print("        \(name)(\(args)) → \(isErr ? "ERROR " : "")\(text.prefix(400).replacingOccurrences(of: "\n", with: " | "))") }
             self.messages.append(["role": "tool", "tool_name": name, "content": text.isEmpty ? "(no output)" : text])
@@ -779,6 +818,8 @@ final class LocalBridge {
     private func stopWork() {
         turn += 1
         busy = false
+        steers = []
+        toolRunning = false
         stream?.cancel()
         stream = nil
         if let s = shell, s.isRunning { s.terminate() }
@@ -796,6 +837,8 @@ final class LocalBridge {
         guard busy else { return }
         finishEpisode(reply: reply, error: isErr, stopped: false)
         busy = false
+        steers = []
+        toolRunning = false
         lastActivity = Date()
         onEvent?(.done(reply, isErr))
     }
@@ -889,6 +932,7 @@ final class LocalBridge {
             case .delta(let d): line += d
             case .text(let t): print("\(ts()) TEXT \(t)")
             case .action(_, let l): print("\(ts()) STEP \(l)")
+            case .steered(let w, _): print("\(ts()) TOOK \(w)")
             case .done(let r, let err):
                 print("\(ts()) \(err ? "ERR " : "DONE") \(r ?? "")\n")
                 fflush(stdout)
