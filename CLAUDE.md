@@ -433,16 +433,24 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `currentChat()`; a transcript's title is its last `customTitle` (`ClaudeWatcher.title(of:)`).
   **Claude stays in the background** (it sits full screen on its own desktop, and bringing it forward swiped the user
   over there): `/claude/send` opens Claude only if it isn't running (`ClaudeApp.open(activate: false)`), clicks the
-  sidebar over AX, and `ClaudeApp.send` sets the prompt box's AXValue and presses Send over AX (`sendQuietly`; no keys,
-  no clipboard). Only if the text doesn't land does it fall back to bringing Claude forward and pasting (log: `claude app:
-  sent in the background` vs `background send didn't take`). If Claude is the front app, the chat that was on screen is
-  put back after sending. Instead, **`ClaudeCard`** (`Sources/ClaudeCard.swift`) shows a small plain dark window at the
+  sidebar over AX, and `ClaudeApp.send` sets the prompt box's AXValue and presses Send over AX (`sendQuietly`; no
+  clipboard). A box that was swapped out (a new chat still loading) is set again (up to 3 tries). While Claude is mid-turn
+  the box has a Stop button and no Send, so Return is posted to Claude's pid only (`keyToPid`: nothing comes forward, the
+  front app gets no key) and Claude queues it into the turn. A background send never falls back to bringing Claude forward:
+  it fails and the card says so (only Claude mode, `activate: true`, still pastes with Claude in front). Log: `claude app:
+  sent in the background` / `sent with Return (Claude was mid-turn)` / `background send failed`. If Claude is the front
+  app, the chat that was on screen is put back after sending. Answering a job's question (Claude mode attached via
+  `fromJob`) also stays in the background, and "stop Claude" presses the composer's Stop button over AX (`pressStop`).
+  Finding a new job's transcript skips Ollie's own brain sessions (`…-Application-Support-Ollie[-Local]`), and a prompt
+  under 24 letters must match a whole message: "send hi to Claude" used to match Ollie's own transcript, and Ollie
+  announced its own reply as Claude's. Instead, **`ClaudeCard`** (`Sources/ClaudeCard.swift`) shows a small plain dark window at the
   top right: the prompt as sent (a chat bubble, "Show full prompt" when long), project · chat, file chips, and a live
   status (sending → working · time / running <tool> → replied with the start of the reply, needs you, or not sent with
   why). It slides away after reading time (held while hovered) and comes back by itself when Claude replies or asks;
   "Open in Claude" goes to that chat. Project mode sends the same way (no swipe, card per message); plain Claude mode
   still brings Claude forward. `Ollie --claude-card-sheet out.png` renders every state. Verified Dec 16 with Claude
-  frontmost (2 sends, ~2 s each, chat put back, reply card); not yet with Claude's window hidden on another desktop.
+  frontmost: new chats ~2 s, a message into a chat mid-reply (queued, taken when the turn ended), chat put back, reply card.
+  The user's own voice test (Claude on its own desktop) went through without swiping.
 - **Watching chats you started (`ClaudeJobs.watch`):** "let me know when Claude replies" (handled locally in
   `ClaudeJobs.handle`, no model) or `GET /claude/watch[?chat=current|<title words>]`: with no chat, every sidebar chat whose
   status is Running/Needs…, else the open chat. Each is adopted as a job, so Ollie says "Claude's done. …" when it finishes;

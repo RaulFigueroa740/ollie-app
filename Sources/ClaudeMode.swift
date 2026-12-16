@@ -726,7 +726,7 @@ final class ClaudeMode {
     }
 
     private func typeIn(_ text: String) {
-        let quiet = projectMode
+        let quiet = projectMode || fromJob   // a job's chat (Claude asked something) stays in the background too
         if quiet { ClaudeCard.shared.sending(key: "project", project: project.map { Self.spoken($0.name) } ?? "", prompt: text) }
         ClaudeApp.send(text, activate: !quiet) { [weak self] sent, old in
             guard let self else { return }
@@ -750,8 +750,12 @@ final class ClaudeMode {
     }
 
     private func interruptClaude() {
-        ClaudeApp.activate()
-        q.asyncAfter(deadline: .now() + 0.2) {
+        let quiet = projectMode || fromJob
+        q.async {
+            if ClaudeApp.pressStop() { return }   // the composer's Stop button, over AX: Claude stays where it is
+            guard !quiet else { olog("claude mode: no Stop button to press"); return }
+            ClaudeApp.activate()
+            Thread.sleep(forTimeInterval: 0.2)
             let src = CGEventSource(stateID: .hidSystemState)
             for down in [true, false] { CGEvent(keyboardEventSource: src, virtualKey: 0x35, keyDown: down)?.post(tap: .cghidEventTap) }
         }

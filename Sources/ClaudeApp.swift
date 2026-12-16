@@ -248,12 +248,19 @@ enum ClaudeApp {
     static func send(_ text: String, activate bringForward: Bool = false, _ done: @escaping (Bool, String) -> Void) {
         if bringForward { activate() }
         DispatchQueue.global(qos: .userInitiated).async {
-            if let r = sendQuietly(text) {
-                olog("claude app: sent in the background (\(r.sent ? "sent" : "typed, not confirmed"))")
+            let r = sendQuietly(text)
+            if let r, r.sent {
+                olog("claude app: sent in the background")
                 DispatchQueue.main.async { done(true, r.old) }
                 return
             }
-            olog("claude app: background send didn't take; bringing Claude forward to paste")
+            // Never swipe the user over to Claude for a background send: say it didn't go instead.
+            guard bringForward else {
+                olog("claude app: background send failed (\(r == nil ? "text didn't land" : "typed, not submitted"))")
+                DispatchQueue.main.async { done(false, r?.old ?? "") }
+                return
+            }
+            olog("claude app: background send didn't take; pasting with Claude in front")
             activate()
             for _ in 0..<30 where running?.isActive != true { Thread.sleep(forTimeInterval: 0.05) }
             var box: AXNode?
@@ -297,33 +304,72 @@ enum ClaudeApp {
         }
     }
 
-    /// The background way: set the box's value, press Send. nil if the text didn't land in the box.
+    /// The background way: set the box's value, then submit it without focusing Claude. nil if the text never
+    /// landed in the box. Submitting: the Send button; while Claude is still working the box has a Stop button
+    /// instead (no Send), so then Return goes to Claude's process directly (postToPid: nothing comes forward,
+    /// and the app in front gets no key), which sends it into the running turn like typing would.
     private static func sendQuietly(_ text: String) -> (sent: Bool, old: String)? {
-        var box: AXNode?
-        for _ in 0..<20 {   // a new session's composer can take a moment to appear
-            box = region(snapshot(), "Primary pane").last { $0.role == "AXTextArea" }
-            if box != nil { break }
-            Thread.sleep(forTimeInterval: 0.25)
-        }
-        guard let box else { return nil }
-        let old = box.value.trimmingCharacters(in: .whitespacesAndNewlines)
         let want = norm(String(text.prefix(40)))
-        guard AXUIElementSetAttributeValue(box.el, kAXValueAttribute as CFString, text as CFString) == .success else { return nil }
+        var old = ""
         var landed = false
-        var sendBtn: AXNode?
-        for _ in 0..<10 {
-            Thread.sleep(forTimeInterval: 0.15)
-            let now = region(snapshot(), "Primary pane")
-            landed = norm(now.last { $0.role == "AXTextArea" }?.value ?? "").contains(want)
-            sendBtn = now.last { $0.role == "AXButton" && $0.name == "Send" && $0.enabled }
-            if landed && sendBtn != nil { break }
+        for attempt in 0..<3 where !landed {
+            var box: AXNode?
+            for _ in 0..<20 {   // a new session's composer can take a moment to appear
+                box = region(snapshot(), "Primary pane").last { $0.role == "AXTextArea" }
+                if box != nil { break }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            guard let box else { return nil }
+            if attempt == 0 { old = box.value.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard AXUIElementSetAttributeValue(box.el, kAXValueAttribute as CFString, text as CFString) == .success else {
+                Thread.sleep(forTimeInterval: 0.4); continue
+            }
+            for _ in 0..<8 where !landed {   // a box that was swapped for a new one (new chat loading) loses it
+                Thread.sleep(forTimeInterval: 0.15)
+                landed = norm(region(snapshot(), "Primary pane").last { $0.role == "AXTextArea" }?.value ?? "").contains(want)
+            }
+            if !landed { olog("claude app: text didn't land (try \(attempt + 1))") }
         }
-        guard landed, let sendBtn, press(sendBtn.el) else { return nil }
-        for _ in 0..<12 {   // sent once the box empties
-            Thread.sleep(forTimeInterval: 0.15)
-            if !norm(promptText() ?? "").contains(want) { return (true, old) }
+        guard landed else { return nil }
+        func cleared(_ tries: Int) -> Bool {
+            for _ in 0..<tries {
+                Thread.sleep(forTimeInterval: 0.15)
+                if !norm(promptText() ?? "").contains(want) { return true }
+            }
+            return false
+        }
+        let pane = region(snapshot(), "Primary pane")
+        let names = ["Send", "Send message", "Queue", "Queue message", "Send now"]
+        if let btn = pane.last(where: { $0.role == "AXButton" && $0.enabled && names.contains($0.name) }), press(btn.el) {
+            if cleared(12) { return (true, old) }
+        }
+        // No Send button (Claude is mid-turn): Return, to Claude's process only.
+        if let box = region(snapshot(), "Primary pane").last(where: { $0.role == "AXTextArea" }), let pid = running?.processIdentifier {
+            AXUIElementSetAttributeValue(box.el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            Thread.sleep(forTimeInterval: 0.1)
+            keyToPid(0x24, pid: pid)
+            if cleared(10) { olog("claude app: sent with Return (Claude was mid-turn)"); return (true, old) }
         }
         return (false, old)
+    }
+
+    /// Press the composer's Stop button (Claude is mid-turn). False if there's none.
+    static func pressStop() -> Bool {
+        let pane = Array(region(snapshot(), "Primary pane"))
+        guard let box = pane.lastIndex(where: { $0.role == "AXTextArea" }),
+              let stop = pane[box...].prefix(8).first(where: { $0.role == "AXButton" && $0.name == "Stop" && $0.enabled }) else { return false }
+        return press(stop.el)
+    }
+
+    /// A key straight to one app's process: it needn't be in front, and nothing else gets it.
+    private static func keyToPid(_ code: CGKeyCode, pid: pid_t) {
+        let src = CGEventSource(stateID: .privateState)
+        for down in [true, false] {
+            guard let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down) else { continue }
+            e.flags = []
+            e.postToPid(pid)
+            Thread.sleep(forTimeInterval: 0.02)
+        }
     }
 
     private static func norm(_ s: String) -> String {
@@ -615,14 +661,18 @@ final class ClaudeWatcher {
         let want = ClaudeMatch.key(prompt)
         guard !want.isEmpty else { return nil }
         var best: (URL, Date)?
-        for d in dirs {
+        // Ollie's own brain is Claude Code too, and its transcript quotes what was sent ("send hi to Claude"):
+        // never take that one. A short prompt must be the whole message, not just somewhere inside one.
+        let ollie = ["-Application-Support-Ollie", "-Application-Support-Ollie-Local"]
+        for d in dirs where !ollie.contains(where: { d.lastPathComponent.hasSuffix($0) }) {
             guard let files = try? fm.contentsOfDirectory(at: d, includingPropertiesForKeys: [.contentModificationDateKey]) else { continue }
             for f in files where f.pathExtension == "jsonl" {
                 guard let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
                       m >= since else { continue }
                 let hit = tail(f).reversed().contains { e in
                     guard let p = promptText(e) else { return false }
-                    return ClaudeMatch.key(p).contains(want)
+                    let k = ClaudeMatch.key(p)
+                    return want.count < 24 ? (k == want || k.hasPrefix(want)) : k.contains(want)
                 }
                 if hit, m > (best?.1 ?? .distantPast) { best = (f, m) }
             }
