@@ -283,8 +283,9 @@ enum GestureTest {
 
     static var verbose = CommandLine.arguments.contains("-v")
 
-    static func events(_ m: HandModel, _ c: Clip) -> [GestureEngine.Kind] {
+    static func events(_ m: HandModel, _ c: Clip, onlyX: Bool = false) -> [GestureEngine.Kind] {
         let e = GestureEngine(model: m)
+        e.onlyEyeFlick = onlyX
         if verbose { e.log = { print("      " + $0) } }
         var out: [GestureEngine.Kind] = []
         var hint = ""
@@ -395,6 +396,15 @@ enum GestureTest {
                 $0.go(0.3, to: CGPoint(x: 0.6, y: 1.3)); $0.gone(0.5)
             }), [])
         }
+        // X mode: no learned hand needed, the eye flick is the only thing that fires.
+        let blank = HandModel(samples: [])
+        check("X mode, no learned hand: eye flick ×2", events(blank, clip(seed &+ 501) { $0.eyeStart(); $0.eyeFlick(); $0.eyeFlick() }, onlyX: true), [.eyeFlick, .eyeFlick])
+        check("X mode with the learned hand: eye flick", events(m, clip(seed &+ 502) { $0.eyeStart(); $0.eyeFlick() }, onlyX: true), [.eyeFlick])
+        check("X mode: throw, swipe, snap, rock, fist do nothing", events(m, clip(seed &+ 503) {
+            $0.enter("relaxed"); $0.hold(0.6); $0.throwIt(); $0.go(0.3, shape: "open"); $0.hold(0.6); $0.swipe(dx: 0.3); $0.hold(0.5)
+            $0.snap(); $0.go(0.2, shape: "rock"); $0.hold(1.2); $0.size = 0.25; $0.go(0.3, shape: "fist"); $0.hold(1.8)
+            $0.go(0.2, shape: "point"); $0.hold(0.5); $0.swipe(dy: -0.22, secs: 0.15); $0.hold(0.5)
+        }, onlyX: true), [])
         return ok
     }
 
@@ -409,6 +419,7 @@ enum GestureTest {
         reader.add(out)
         reader.startReading()
         let e = GestureEngine(model: m)
+        e.onlyEyeFlick = CommandLine.arguments.contains("--x-mode")
         e.log = { print("     " + $0) }
         let hreq = VNDetectHumanHandPoseRequest()
         hreq.maximumHandCount = 2

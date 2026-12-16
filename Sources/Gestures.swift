@@ -251,6 +251,9 @@ final class GestureEngine {
 
     var model: HandModel
     var aspect: CGFloat = 4.0 / 3.0
+    /// X mode: the eye flick is the only gesture; nothing else is even looked for (so nothing else can misfire or
+    /// put the engine in a quiet spell). Works without a learned model.
+    var onlyEyeFlick = false
     var log: ((String) -> Void)?
 
     private(set) var pose: HandPose = .none      // steady shape
@@ -354,6 +357,11 @@ final class GestureEngine {
             rest = nil; stroke = nil
         }
 
+        if onlyEyeFlick {
+            if eyeFlicked(h, t, presented: presented) { fire(.eyeFlick, quiet: 0.3) }
+            hint = flickReady ? "☝️ Flick up for the next post" : "Finger at your eye, flick up"
+            return out
+        }
         if snapped(h, t), presented { fire(.snap, quiet: 1); makeHint(h, t); return out }
         if eyeFlicked(h, t, presented: presented) {
             fire(.eyeFlick, quiet: 0.3)

@@ -2789,6 +2789,7 @@ final class Ollie: ObservableObject {
         }
         if ClaudeMode.shared.handle(text) { return }   // "Claude mode", and everything said while in it
         if ClaudeJobs.shared.handle(text) { return }   // "is Claude done?", "allow" for a job's permission card
+        if let x = Self.xModeSaid(norm) { setXMode(x); return }
         if Self.eyesOnPhrases.contains(norm) { setEyes(true); return }
         if Self.eyesOffPhrases.contains(norm) { setEyes(false); return }
         if Self.eyesCalibratePhrases.contains(norm) { Eyes.shared.calibrate(); return }
@@ -3031,6 +3032,10 @@ final class Ollie: ObservableObject {
     func toggleEyes() { setEyes(!Eyes.shared.isOn) }
 
     func setEyes(_ on: Bool) {
+        if on, Eyes.shared.isOn, Eyes.shared.xMode {   // "eyes on" while in X mode: every gesture again
+            setXMode(false)
+            return
+        }
         guard on != Eyes.shared.isOn else { return }
         if on {
             Eyes.shared.start()
@@ -3039,6 +3044,32 @@ final class Ollie: ObservableObject {
             Eyes.shared.stop()
             announce("Eyes off.")
         }
+    }
+
+    /// X mode ("x mode", menu, /eyes?x=1): the eyes are on and the eye flick (next post on X) is the only gesture.
+    func setXMode(_ on: Bool) {
+        if on {
+            Eyes.shared.setXMode(true)
+            announce("X mode. Flick up by your eye for the next post.",
+                     chat: "X mode: ☝️👁 point at your eye, flick the finger up = next post. Nothing else runs. Say “x mode off” to stop")
+        } else if Eyes.shared.xMode {
+            Eyes.shared.setXMode(false)
+            announce("All gestures on.", chat: "X mode off: every gesture works again")
+        }
+    }
+
+    /// "x mode", "ex mode", "X-mode on", "twitter mode" … → true (on) / false (off) / nil (not about X mode).
+    static func xModeSaid(_ norm: String) -> Bool? {
+        var w = norm.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "𝕏", with: "x")
+        w = w.split(whereSeparator: { $0 == " " }).joined(separator: " ")
+        w = w.replacingOccurrences(of: "xmode", with: "x mode").replacingOccurrences(of: "ex mode", with: "x mode")
+            .replacingOccurrences(of: "twitter mode", with: "x mode")
+        for f in ["turn on ", "start ", "go to ", "go into ", "enter ", "switch to ", "put on ", "do "] where w.hasPrefix(f) { w = String(w.dropFirst(f.count)); break }
+        for f in [" please", " now"] where w.hasSuffix(f) { w = String(w.dropLast(f.count)) }
+        if ["x mode", "x mode on"].contains(w) { return true }
+        if ["x mode off", "exit x mode", "leave x mode", "stop x mode", "end x mode", "turn off x mode", "quit x mode",
+            "no more x mode", "done with x mode", "get out of x mode"].contains(w) { return false }
+        return nil
     }
 
     // MARK: Become Ollie
@@ -5594,16 +5625,19 @@ final class ScreenServer {
         case "/eyes":
             // ?on=1 / ?on=0 turns Ollie's eyes (camera hand gestures) on or off; ?calibrate=1 runs the onboarding again;
             // ?practice=1 names gestures without running them for 30 s; no query = status.
+            // ?x=1 / ?x=0: X mode (only the eye flick) on / back to every gesture.
             let on = Self.query(path)["on"]
+            let x = Self.query(path)["x"]
             let cal = Self.query(path)["calibrate"] != nil
             let practice = Self.query(path)["practice"] != nil
-            let now: Bool = onMain {
+            let (now, xNow): (Bool, Bool) = onMain {
                 if cal { Eyes.shared.calibrate() }
                 else if practice { Eyes.shared.practice() }
+                else if let x { Ollie.shared.setXMode(x == "1" || x == "true") }
                 else if let on { Ollie.shared.setEyes(on == "1" || on == "true") }
-                return Eyes.shared.isOn
+                return (Eyes.shared.isOn, Eyes.shared.xMode)
             }
-            text = now ? "eyes on: fingertips together then thrown open at the screen opens Google Chrome, open hand held still then swiped sideways switches windows, swiped up/down scrolls, pinch and let go opens or closes YouTube comments, pinch and move up/down changes the volume, rock on plays/pauses, a close-up fist held 1 s closes everything, snap turns eyes off" : "eyes off"
+            text = xNow ? "eyes on, x mode: only the eye flick (index finger pointing sideways at the eye, snapped up) = next post on X" : now ? "eyes on: fingertips together then thrown open at the screen opens Google Chrome, open hand held still then swiped sideways switches windows, swiped up/down scrolls, pinch and let go opens or closes YouTube comments, pinch and move up/down changes the volume, rock on plays/pauses, a close-up fist held 1 s closes everything, snap turns eyes off" : "eyes off"
         case "/become":
             // ?on=1 / ?on=0 turns "become Ollie" on or off (the user's cursor is Ollie; boxes ask Ollie); no query = status.
             let on = Self.query(path)["on"]
@@ -6068,6 +6102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item(Learner.shared.running ? "Learning…" : "Learn From Recent Tasks", Learner.shared.running ? nil : #selector(learnNow))
         item("Open Ollie's Memory", #selector(openMemory))
         item("Eyes: Hand Gestures  (triple-tap \(k))", #selector(toggleEyes), on: Eyes.shared.isOn)
+        item("X Mode: Only the Eye Flick  (say “x mode”)", #selector(toggleXMode), on: Eyes.shared.xMode)
         item("Teach Ollie My Gestures Again", #selector(teachEyes))
         item("Practice Gestures  (nothing runs for 30 s)", #selector(practiceEyes))
         item("Become Ollie  (double-tap \(k))", #selector(toggleBecome), on: BecomeOllie.shared.isOn)
@@ -6207,6 +6242,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
     @objc func toggleEyes() { Ollie.shared.toggleEyes() }
     @objc func teachEyes() { Eyes.shared.calibrate() }
+    @objc func toggleXMode() { Ollie.shared.setXMode(!Eyes.shared.xMode) }
     @objc func practiceEyes() { Eyes.shared.practice() }
     @objc func toggleBecome() { Ollie.shared.toggleBecome() }
     @objc func toggleSideChat() { SideChat.shared.toggle() }

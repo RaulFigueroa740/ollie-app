@@ -8,6 +8,7 @@
 //   ✊       a clear fist, close to the camera, held still ~1 s  quits every app with a window on screen (Finder is hidden)
 //   🫰       snap your fingers                                   turns the eyes off
 //   ☝️👁     point sideways at your eye, snap the finger up      next post on X (next video on Shorts/TikTok/Reels)
+// X mode ("x mode", menu, /eyes?x=1): eyes on with the eye flick as the only gesture (no onboarding needed).
 // This file is the camera, the onboarding's plumbing and what each gesture does. Recognizing them is in Gestures.swift
 // (`GestureEngine`), learned from the user's own hand by a ~2 min onboarding (`GestureTrainer` → `GestureFit`):
 // every shape, then real swipes, throws and snaps, then ten seconds of just moving around so it knows what to ignore.
@@ -28,6 +29,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     var onSay: ((String) -> Void)?
 
     private(set) var isOn = false              // main
+    private(set) var xMode = false             // main: only the eye flick
     private var session: AVCaptureSession?     // q
     private let q = DispatchQueue(label: "ollie.eyes", qos: .userInteractive)
     private let work = DispatchQueue(label: "ollie.eyes.act", qos: .userInitiated)
@@ -41,6 +43,8 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     // q only
     private var engine: GestureEngine? = HandModel.load().map(Eyes.makeEngine)
+    private var onlyX = false                  // X mode, on q
+    private var blankEngine = false            // the engine is X mode's, with no learned hand (none was taught yet)
     private var trainer: GestureTrainer?
     private var studying = false
     private var practiceUntil = 0.0            // until then gestures are only named, not run
@@ -53,6 +57,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var visionMs = 0.0, camMs = 0.0, seenFrames = 0
 
     static let idleTimeout: TimeInterval = 180
+    static let xIdleTimeout: TimeInterval = 600   // X mode: reading a long post with the hand down is normal
 
     /// What each gesture does, for the "eyes on" line, the card after onboarding and `/eyes`.
     static let guide = [
@@ -91,15 +96,48 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         }
     }
 
+    /// Main queue. X mode on (turns the eyes on if needed) or back to every gesture.
+    func setXMode(_ on: Bool) {
+        xMode = on
+        q.async { self.onlyX = on; self.applyMode() }
+        if on, !isOn { start() }
+        olog("eyes: x mode \(on ? "on" : "off")")
+    }
+
+    /// q. Points the engine at X mode or at every gesture. X mode needs no learned hand; leaving it brings the learned
+    /// one back (or starts the onboarding if there's none and the camera is on).
+    private func applyMode() {
+        if onlyX {
+            if trainer != nil {   // X mode doesn't need the onboarding: stop it
+                trainer = nil
+                DispatchQueue.main.async { EyesCoach.shared.hide() }
+            }
+            if engine == nil, !studying {
+                engine = Self.makeEngine(HandModel(samples: []))
+                engine?.aspect = aspect
+                blankEngine = true
+            }
+        } else if blankEngine {
+            engine = HandModel.load().map(Self.makeEngine)
+            engine?.aspect = aspect
+            blankEngine = false
+            if engine == nil, session != nil, trainer == nil, !studying { beginOnboarding() }
+        }
+        engine?.onlyEyeFlick = onlyX
+        engine?.reset()
+    }
+
     func stop() {
         guard isOn else { return }
         isOn = false
+        xMode = false
         q.async {
             self.session?.stopRunning()
             self.session = nil
             self.trainer = nil
             self.practiceUntil = 0
-            self.engine?.reset()
+            self.onlyX = false
+            self.applyMode()
         }
         EyesCoach.shared.hide()
         olog("eyes: off")
@@ -148,7 +186,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             self.session = s
             s.startRunning()
             olog("eyes: on (\(dev.localizedName), running=\(s.isRunning)), \(self.engine.map { "\($0.model.samples.count) learned samples" } ?? "not taught yet")")
-            if self.engine == nil, self.trainer == nil, !self.studying { self.beginOnboarding() }
+            if !self.onlyX, self.engine == nil, self.trainer == nil, !self.studying { self.beginOnboarding() }
         }
     }
 
@@ -203,7 +241,10 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             olog("eyes: studied \(rec.steps.reduce(0) { $0 + $1.frames.count }) frames in \(String(format: "%.1f", Date().timeIntervalSince(t0))) s, \(m.samples.count) samples\(usable ? "" : ", not enough to use")")
             self.q.async {
                 self.studying = false
-                if usable { self.engine = Self.makeEngine(m); self.engine?.aspect = self.aspect }
+                if usable {
+                    self.engine = Self.makeEngine(m); self.engine?.aspect = self.aspect
+                    self.engine?.onlyEyeFlick = self.onlyX; self.blankEngine = false
+                }
                 DispatchQueue.main.async {
                     EyesCoach.shared.hide()
                     guard self.isOn else { return }
@@ -260,8 +301,8 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         guard !studying, let engine else { return }
         engine.aspect = aspect
         if frame.seen { seenFrames += 1; lastHand = now }
-        else if now.timeIntervalSince(lastHand) > Self.idleTimeout {
-            olog("eyes: no hand for \(Int(Self.idleTimeout)) s, turning off")
+        else if now.timeIntervalSince(lastHand) > (onlyX ? Self.xIdleTimeout : Self.idleTimeout) {
+            olog("eyes: no hand for \(Int(onlyX ? Self.xIdleTimeout : Self.idleTimeout)) s, turning off")
             DispatchQueue.main.async { self.stop() }
             return
         }
@@ -308,6 +349,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     /// q. A gesture was made: do its thing (or, in practice, just name it).
     private func run(_ e: GestureEngine.Event, _ t: Double) {
         let practice = t < practiceUntil
+        if onlyX, e.kind != .eyeFlick { return }   // X mode: nothing else does anything
         switch e.kind {
         case .snap:
             if practice { act(t, flash: "🫰 Snap: eyes off", icon: "hand.raised.fingers.spread") {}; return }
@@ -360,6 +402,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         var h = engine?.hint ?? ""
         if let f = flash, t < f.until { h = f.text }
         if t < practiceUntil { h = "Practice · " + h }
+        if onlyX { h = "𝕏 " + h }
         guard h != hint else { return }
         hint = h
         DispatchQueue.main.async { if self.isOn { self.onStatus?(true, h) } }

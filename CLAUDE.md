@@ -276,6 +276,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
     post), or a scroll if a text box has the keyboard; on Shorts/TikTok/Reels ↓; elsewhere nothing (said once in the chat).
     Test on real footage: `Ollie --eyes-video <mp4> [--expect N]` (same Vision + engine path as the camera); the user's
     video gives 7 of 7, nothing else, full frame and cropped to 16:9.
+  - **X mode** (say "x mode" / "ex mode" / "X-mode on" / "twitter mode", menu → X Mode, or `GET /eyes?x=1|0`;
+    `Ollie.xModeSaid`, `Ollie.setXMode`, `Eyes.setXMode`): eyes on with the eye flick as the *only* gesture
+    (`GestureEngine.onlyEyeFlick`: nothing else is even looked for, and `Eyes.run` drops anything else; the snap is off
+    too). Needs no onboarding (a blank `HandModel` if none was taught; leaving X mode loads the learned one, or starts the
+    onboarding). Idle timeout 10 min instead of 3. The notch line starts with "𝕏". "x mode off" / "exit x mode" or
+    "eyes on" → every gesture again; "eyes off" or triple-tap Fn → eyes off. `--eyes-video … --x-mode` replays in X mode.
   Shapes are learned, not rule-based: `HandModel` (gestures.json in the working dir, `currentVersion` 3; an older file is
   ignored) holds the user's own samples; a frame's 21 joints, relative to the wrist in palm lengths and turned palm-up
   (using the knuckle row when the hand points at the camera), go to a 7-nearest-neighbour vote (≥ 4 votes and nearer than

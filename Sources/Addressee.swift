@@ -116,7 +116,7 @@ enum Addressee {
         // Ollie's own features.
         let norm = w.joined(separator: " ")
         if Stocks.spoken(norm) != nil || Theme.spoken(norm) != nil { return .ollie }
-        if ["eyes on", "eyes off", "sight on", "sight off", "become ollie", "side chat", "sidechat"].contains(where: s.contains) { return .ollie }
+        if ["eyes on", "eyes off", "sight on", "sight off", "x mode", "ex mode", "become ollie", "side chat", "sidechat"].contains(where: s.contains) { return .ollie }
 
         // Media and sound: "play some music", "pause", "skip this song", "turn the volume up", "mute".
         if ["play", "pause", "resume", "unpause", "skip"].contains(first),
