@@ -1,0 +1,278 @@
+import Foundation
+import Security
+import SwiftUI
+
+/// The link to Ollie on the Mac (`PhoneLink` there): pairing, asking, following the chat, stopping, Ollie's voice.
+/// Every request carries the pairing key; the Mac only answers Tailscale addresses (and itself, for the Simulator).
+@MainActor
+final class MacLink: ObservableObject {
+    struct Line: Identifiable, Equatable {
+        let id: String
+        var seq: Int
+        var kind: String   // you, ollie, step, note
+        var text: String
+        var icon: String
+    }
+
+    @Published private(set) var host = UserDefaults.standard.string(forKey: "mac.host") ?? ""
+    @Published private(set) var port = UserDefaults.standard.integer(forKey: "mac.port") == 0 ? 8181 : UserDefaults.standard.integer(forKey: "mac.port")
+    @Published private(set) var macName = UserDefaults.standard.string(forKey: "mac.name") ?? "your Mac"
+    private var key = Keychain.get("mac.key") ?? ""
+
+    @Published private(set) var lines: [Line] = []
+    @Published private(set) var state = "idle"
+    @Published private(set) var step = ""
+    @Published private(set) var busy = false
+    @Published private(set) var online = false
+    /// Why it isn't working, in plain words (nil when fine).
+    @Published private(set) var problem: String?
+    /// What you just said, shown until the Mac has it.
+    @Published private(set) var pending: String?
+    /// The orb's colors per state, from the Mac's current theme.
+    @Published private(set) var theme: [String: [Color]] = [:]
+
+    @AppStorage("speakReplies") var speakReplies = true
+    @AppStorage("ollieVoice") var ollieVoice = true
+
+    let speaker = Speaker()
+
+    var paired: Bool { !host.isEmpty && !key.isEmpty }
+    var currentKey: String { key }
+
+    private var seq = 0
+    private var polling: Task<Void, Never>?
+    private var loaded = false
+    /// Ollie's lines are spoken here only for a while after you asked from the phone (not when you're at the Mac).
+    private var askedAt = Date.distantPast
+
+    init() {
+        speaker.fetch = { [weak self] text in await self?.voice(text) }
+        if paired { resume() }
+    }
+
+    // MARK: pairing
+
+    /// `ollie://pair?host=…&port=…&key=…&name=…` (the Mac's pairing QR code, or a pasted link).
+    @discardableResult
+    func pair(with url: URL) -> Bool {
+        guard url.scheme == "ollie", url.host == "pair",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else {
+            problem = "That isn't an Ollie pairing link."
+            return false
+        }
+        func v(_ n: String) -> String? { items.first { $0.name == n }?.value }
+        guard let h = v("host"), !h.isEmpty, let k = v("key"), k.count >= 40 else {
+            problem = "That pairing link is missing its key."
+            return false
+        }
+        set(host: h, port: Int(v("port") ?? "") ?? 8181, key: k)
+        if let n = v("name"), !n.isEmpty { macName = n; UserDefaults.standard.set(n, forKey: "mac.name") }
+        return true
+    }
+
+    func set(host: String, port: Int, key: String) {
+        self.host = host.trimmingCharacters(in: .whitespaces)
+        self.port = port
+        self.key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(self.host, forKey: "mac.host")
+        UserDefaults.standard.set(port, forKey: "mac.port")
+        Keychain.set("mac.key", self.key)
+        lines = []; seq = 0; loaded = false; problem = nil
+        pause()
+        resume()
+    }
+
+    func unpair() {
+        pause()
+        host = ""; key = ""
+        UserDefaults.standard.removeObject(forKey: "mac.host")
+        Keychain.set("mac.key", nil)
+        lines = []; seq = 0; loaded = false; online = false
+    }
+
+    // MARK: following the chat
+
+    func resume() {
+        guard paired, polling == nil else { return }
+        polling = Task { [weak self] in await self?.pollLoop() }
+    }
+
+    func pause() {
+        polling?.cancel()
+        polling = nil
+    }
+
+    private func pollLoop() async {
+        var failures = 0
+        while !Task.isCancelled {
+            do {
+                let (d, code) = try await request("/phone/events?after=\(seq)&wait=\(loaded ? 25 : 0)", timeout: 40)
+                guard code == 200 else { throw LinkError.http(code, Self.message(d)) }
+                take(d)
+                failures = 0
+                online = true
+                problem = nil
+            } catch {
+                if Task.isCancelled { break }
+                failures += 1
+                online = false
+                problem = Self.explain(error)
+                try? await Task.sleep(nanoseconds: UInt64(min(10, Double(failures) * 1.5) * 1e9))
+            }
+        }
+    }
+
+    private func take(_ d: Data) {
+        guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
+        if o["reset"] as? Bool == true { lines = [] }
+        state = o["state"] as? String ?? "idle"
+        busy = o["busy"] as? Bool ?? false
+        step = o["step"] as? String ?? ""
+        if let th = o["theme"] as? [String: [String]] {
+            let t = th.mapValues { $0.compactMap { UInt32($0, radix: 16) }.map { Color(hex: $0) } }
+            if t != theme { theme = t }
+        }
+        let new = (o["lines"] as? [[String: Any]]) ?? []
+        for l in new {
+            let line = Line(id: l["id"] as? String ?? UUID().uuidString, seq: l["seq"] as? Int ?? 0,
+                            kind: l["kind"] as? String ?? "note", text: l["text"] as? String ?? "", icon: l["icon"] as? String ?? "")
+            if let i = lines.firstIndex(where: { $0.id == line.id }) { lines[i] = line } else { lines.append(line) }
+            if line.kind == "you" { pending = nil }
+            if loaded, line.kind == "ollie", speakReplies, Date().timeIntervalSince(askedAt) < 15 * 60 {
+                speaker.say(line.text)
+            }
+        }
+        if lines.count > 200 { lines.removeFirst(lines.count - 200) }
+        seq = o["seq"] as? Int ?? seq
+        loaded = true
+    }
+
+    // MARK: asking
+
+    /// Send what you said: the recording (16 kHz WAV, the Mac's Whisper transcribes it) and what the phone heard.
+    func ask(wav: Data?, heard: String) async {
+        await send(body: wav, heard: heard, typed: false)
+    }
+
+    func ask(typed text: String) async {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        await send(body: nil, heard: t, typed: true)
+    }
+
+    private func send(body: Data?, heard: String, typed: Bool) async {
+        speaker.stop()
+        askedAt = Date()
+        pending = heard.isEmpty ? "…" : heard
+        var h = ["X-Ollie-Heard": heard.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""]
+        if typed { h["X-Ollie-Typed"] = "1" }
+        if body != nil { h["Content-Type"] = "audio/wav" }
+        do {
+            let (d, code) = try await request("/phone/ask", method: "POST", body: body, headers: h, timeout: 30)
+            guard code == 200 else { throw LinkError.http(code, Self.message(d)) }
+            let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+            let said = (o?["heard"] as? String) ?? ""
+            if said.isEmpty {
+                pending = nil
+                problem = "Didn't catch that. Try again?"
+                Task { try? await Task.sleep(nanoseconds: 3_000_000_000); if self.problem == "Didn't catch that. Try again?" { self.problem = nil } }
+            } else {
+                pending = said
+                resume()
+            }
+        } catch {
+            pending = nil
+            problem = Self.explain(error)
+        }
+    }
+
+    func stop() {
+        speaker.stop()
+        Task { _ = try? await request("/phone/stop", method: "POST", timeout: 10) }
+    }
+
+    /// Ollie's own voice (Kokoro on the Mac); nil = the phone's voice says it.
+    private func voice(_ text: String) async -> Data? {
+        guard ollieVoice else { return nil }
+        guard let (d, code) = try? await request("/phone/tts", method: "POST", body: Data(text.utf8), timeout: 12), code == 200 else { return nil }
+        return d
+    }
+
+    /// The live screen's request (ScreenFeed keeps it open).
+    func screenRequest(width: Int, fps: Int = 8) -> URLRequest? {
+        guard paired else { return nil }
+        let h = host.contains(":") ? "[\(host)]" : host
+        guard let url = URL(string: "http://\(h):\(port)/phone/screen?width=\(width)&fps=\(fps)") else { return nil }
+        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        return r
+    }
+
+    // MARK: HTTP
+
+    enum LinkError: Error { case http(Int, String), notPaired }
+
+    private func request(_ path: String, method: String = "GET", body: Data? = nil, headers: [String: String] = [:],
+                         timeout: TimeInterval) async throws -> (Data, Int) {
+        guard paired else { throw LinkError.notPaired }
+        let h = host.contains(":") ? "[\(host)]" : host
+        guard let url = URL(string: "http://\(h):\(port)\(path)") else { throw LinkError.notPaired }
+        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        r.httpMethod = method
+        r.httpBody = body
+        r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
+        let (d, resp) = try await Self.session.data(for: r)
+        return (d, (resp as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 45
+        c.waitsForConnectivity = false
+        return URLSession(configuration: c)
+    }()
+
+    private static func message(_ d: Data) -> String {
+        ((try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["error"] as? String) ?? ""
+    }
+
+    private static func explain(_ e: Error) -> String {
+        if case LinkError.http(let code, let m) = e {
+            if code == 401 { return "Not paired: scan the code on your Mac again (Ollie menu → iPhone App → Pair iPhone…)." }
+            return m.isEmpty ? "Your Mac said error \(code)." : m
+        }
+        if case LinkError.notPaired = e { return "Not paired yet." }
+        let ns = e as NSError
+        if ns.domain == NSURLErrorDomain {
+            switch ns.code {
+            case NSURLErrorTimedOut, NSURLErrorCannotConnectToHost, NSURLErrorCannotFindHost, NSURLErrorNetworkConnectionLost:
+                return "Can't reach your Mac. Is Tailscale on here and on the Mac, and is Ollie running?"
+            case NSURLErrorNotConnectedToInternet: return "No internet connection."
+            default: break
+            }
+        }
+        return e.localizedDescription
+    }
+}
+
+/// The pairing key lives in the Keychain (this device only).
+enum Keychain {
+    static func get(_ name: String) -> String? {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: name,
+                                kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+
+    static func set(_ name: String, _ value: String?) {
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: name]
+        SecItemDelete(q as CFDictionary)
+        guard let value else { return }
+        var add = q
+        add[kSecValueData as String] = Data(value.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}

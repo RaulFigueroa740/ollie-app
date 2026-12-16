@@ -55,6 +55,7 @@ final class PhoneLink {
             awakeTimer?.invalidate(); awakeTimer = nil
             allowSleep()
             flushWaiters()
+            PhoneScreen.shared.dropAll()
         }
     }
 
@@ -254,6 +255,9 @@ final class PhoneLink {
             onMain { self.events(c, after: after, wait: wait) }
         case ("POST", "/phone/ask"):
             ask(c, r)
+        case ("GET", "/phone/screen"):
+            // The Mac's screen, live (PhoneScreen.swift): ?width=1200&fps=8.
+            PhoneScreen.shared.add(c, width: Int(r.query["width"] ?? "") ?? 1200, fps: Int(r.query["fps"] ?? "") ?? 8)
         case ("POST", "/phone/stop"):
             onMain { olog("phone: stop"); Ollie.shared.stop() }
             reply(c, 200, json: ["ok": true])
@@ -427,8 +431,17 @@ final class PhoneLink {
             "state": Self.stateName(o.state),
             "busy": o.agent.isRunning,
             "step": o.agent.isRunning ? (o.lastAction ?? "") : "",
+            "theme": Self.themeColors(),
             "lines": new.map { ["seq": $0.seq, "id": $0.id.uuidString, "kind": $0.kind, "text": $0.text, "icon": $0.icon] },
         ]
+    }
+
+    /// The orb's colors for each state in the current theme, so the phone's orb matches the Mac's.
+    static func themeColors() -> [String: [String]] {
+        let t = Theme.current
+        func hex(_ v: [UInt32]) -> [String] { v.map { String(format: "%06X", $0) } }
+        return ["idle": hex(t.idle), "listening": hex(t.listening), "thinking": hex(t.thinking),
+                "working": hex(t.working), "speaking": hex(t.speaking), "error": hex(t.error)]
     }
 
     // MARK: replies

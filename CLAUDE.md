@@ -479,6 +479,27 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Automation; group chats by name via chat.db or Messages) and sends to that handle (iMessage, SMS fallback). Sending to a
   bare name made Messages open a dead chat with no number, so with no good match (score < 60) nothing is sent and it prints
   the closest names; ties go to the most recently texted when chat.db is readable, else it lists them.
+- **Ollie on iPhone (`PhoneLink`, `PhoneScreen`, `ios/`):** an iPhone app (SwiftUI, `ios/OlliePhone.xcodeproj`, setup in
+  `ios/README.md`) to talk to Ollie from anywhere and watch the Mac's screen live. The link is Tailscale (the user's
+  choice): `PhoneLink` listens on the screen server's port + 1 (8181; Ollie Local 8191) on all interfaces but drops any
+  connection not from a Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48) or this Mac (the Simulator), and every
+  request needs `Authorization: Bearer <key>` (256-bit, `phone.json` in the data folder, mode 600; 5 wrong keys a minute
+  shut an address out). The key reaches the phone once, by the QR code in menu → iPhone App → Pair iPhone…
+  (`ollie://pair?host=<Tailscale IP>&port=&key=&name=`, opened by the iPhone's Camera); Unpair Phones makes a new key.
+  Endpoints: `GET /phone/hello`; `POST /phone/ask` (body = 16 kHz WAV, header `X-Ollie-Heard` = the phone's own transcript,
+  `X-Ollie-Typed: 1` for typed text): Whisper here transcribes, the phone's text is the fallback, then
+  `Ollie.texted(text, files: [], replyTo: "")`, so it gets Text Ollie's away mode (quiet on the Mac until Fn / the notch's
+  type box; empty replyTo = nothing is texted) and the brain is told it came from the iPhone; `GET /phone/events?after=N&wait=25`
+  (long poll: chat lines from `Ollie.items` via Combine, state, busy, current step, the theme's orb colors); `POST
+  /phone/stop` (`Ollie.stop`); `POST /phone/tts` (Kokoro WAV in the selected voice; the phone falls back to its own voice);
+  `GET /phone/screen?width=1200&fps=8` (`PhoneScreen`: one ScreenCaptureKit stream of the main display with the cursor,
+  JPEG frames as 4-byte length + bytes on one long response, only when the screen changed, frames skipped for a viewer
+  still sending; stops when the last viewer leaves). While on AC power an IOPM assertion keeps the Mac from idle sleep.
+  The phone: hold the orb (`Orb.swift`, a port of `OrbView`, colors from the Mac's theme) to talk, quick tap = hands-free;
+  live text from the phone's recognizer while you talk; Ollie's lines spoken for 15 min after a phone ask; stop button;
+  type box; the live screen above the chat, tap for full screen (pinch zoom, the orb in the corner). Test:
+  `Ollie --phone-test`, curl with the key from phone.json. Verified Dec 16 in the Simulator: spoken asks through the app
+  (Whisper 0.2 s, reply shown and spoken, the Mac silent), live screen ~8 fps. Not yet run on a real iPhone over Tailscale.
 - **Speak later (`POST /say` on 127.0.0.1:8180):** body = a line Ollie says once it's free (`Ollie.sayWhenFree`, plus the
   done ring). For reminders and "let me know when the download finishes" watchers the agent leaves running with `nohup`.
 - **Claude mode (`ClaudeMode`, `ClaudeApp`, `ClaudeWatcher` in their own files):** talk to the Claude desktop app's
@@ -663,6 +684,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Resources/cua_cursor_proxy.py`: relay in front of `cua-driver mcp` that keeps Cua's agent cursor on screen.
 - `build.sh`: compiles, builds the icon, signs, installs to `~/Applications/Ollie.app`.
 - `build_local.sh`: the same for Ollie Local (`-D OLLIE_LOCAL`, `~/Applications/Ollie Local.app`). Setup notes: `LOCAL.md`.
+- `Sources/PhoneLink.swift`: the iPhone app's link (Tailscale-only listener, pairing key + QR, ask/events/stop/voice). `Sources/PhoneScreen.swift`: the live screen for it.
+- `ios/`: the iPhone app (Xcode project, SwiftUI). Setup: `ios/README.md`.
 - `Sources/Variant.swift`: what differs between Ollie and Ollie Local (name, data folder, port, log). `Sources/LocalBrain.swift`:
   the Ollama brain (local build only).
 

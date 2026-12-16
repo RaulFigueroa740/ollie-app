@@ -6317,6 +6317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         ScreenServer.shared.start() // lets the agent put cards, text and animations on screen
         let o = Ollie.shared
         Texts.shared.start()        // texts you send yourself from your iPhone → Ollie
+        PhoneLink.shared.start()    // the iPhone app (ios/) talks to Ollie here, over Tailscale
         olog("launch; accessibility trusted=\(FnKeyWatcher.trusted), input monitoring=\(CGPreflightListenEventAccess())")
 
         panel = OlliePanel(contentRect: NSRect(origin: .zero, size: fullSize),
@@ -6598,6 +6599,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let tx = Texts.shared
         item("Text Ollie From Your iPhone" + (tx.isOn && tx.access == .noAccess ? "  (needs Full Disk Access…)" : ""),
              #selector(toggleTexts), on: tx.isOn)
+        menu.addItem(PhoneLink.shared.menuItem())
         let w = Whisper.shared
         item(w.installed ? "Whisper Transcription" + (w.enabled && !w.ready ? " (loading…)" : "") : "Whisper Transcription (not installed)",
              w.installed ? #selector(toggleWhisper) : nil, on: w.enabled && w.installed)
@@ -6890,6 +6892,8 @@ if CommandLine.arguments.contains("--quick-test") { exit(Quick.selfTest() ? 0 : 
 // `Ollie --texts-test`: Text Ollie's reading and filtering on a made-up Messages database. `--texts-probe`: what it sees in
 // the real one (needs Ollie's Full Disk Access: `open -n -W ~/Applications/Ollie.app --args --texts-probe`, result in the log).
 if CommandLine.arguments.contains("--texts-test") { exit(TextsTest.run() ? 0 : 1) }
+// `Ollie --phone-test`: the iPhone app link's address filter, key compare and WAV reader (Sources/PhoneLink.swift).
+if CommandLine.arguments.contains("--phone-test") { exit(PhoneLink.selfTest() ? 0 : 1) }
 if CommandLine.arguments.contains("--texts-probe") { exit(TextsTest.probe() ? 0 : 1) }
 if CommandLine.arguments.contains("--route-test") { exit(Addressee.selfTest(model: CommandLine.arguments.contains("--model")) ? 0 : 1) }
 // `Ollie --persona-others`: print the persona and first memory a non-owner Mac gets (checks nothing personal leaks), then quit.

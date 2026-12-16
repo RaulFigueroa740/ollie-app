@@ -1,0 +1,370 @@
+import SwiftUI
+import UIKit
+
+/// One plain screen: the chat with Ollie, what it's doing now, and the talk button.
+/// Hold the button and talk, let go to send. A quick tap starts listening hands-free; tap again to send.
+struct ContentView: View {
+    @EnvironmentObject var mac: MacLink
+    @StateObject private var rec = Recorder()
+    @State private var showSettings = false
+    @State private var typing = false
+    @State private var draft = ""
+    @State private var downAt: Date?
+    @State private var latched = false
+    @State private var wantStart = false
+    @State private var micProblem: String?
+    @FocusState private var draftFocused: Bool
+    @StateObject private var feed = ScreenFeed()
+    @AppStorage("showScreen") private var showScreen = true
+    @State private var fullScreen = false
+
+    var body: some View {
+        Group {
+            if mac.paired { main } else { PairingView() }
+        }
+        .background(Color.black.ignoresSafeArea())
+        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(mac) }
+        .fullScreenCover(isPresented: $fullScreen) {
+            ZStack(alignment: .bottomTrailing) {
+                ScreenFullView(feed: feed) { fullScreen = false }
+                talkButton(size: 58).padding(8)
+            }
+            .preferredColorScheme(.dark)
+        }
+        .onAppear(perform: updateFeed)
+        .onChange(of: showScreen) { _, _ in updateFeed() }
+        .onChange(of: mac.paired) { _, _ in updateFeed() }
+        .onChange(of: mac.online) { _, on in if on, showScreen, !feed.live { updateFeed() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in feed.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in updateFeed() }
+    }
+
+    private func updateFeed() {
+        if mac.paired, showScreen {
+            let px = Int(max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale)
+            feed.start(mac.screenRequest(width: min(1600, max(900, px))))
+        } else {
+            feed.stop()
+        }
+    }
+
+    private var main: some View {
+        VStack(spacing: 0) {
+            header
+            if showScreen {
+                ScreenPanel(feed: feed) { fullScreen = true }
+                    .padding(.horizontal, 12).padding(.bottom, 6)
+            }
+            chat
+            footer
+        }
+    }
+
+    // MARK: top
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Circle().fill(mac.online ? Color.green : Color.gray).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Ollie").font(.headline)
+                Text(mac.online ? "on \(mac.macName)" : "connecting to \(mac.macName)…")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button { showScreen.toggle() } label: {
+                Image(systemName: "display")
+                    .font(.system(size: 18)).foregroundStyle(showScreen ? Color.primary : Color.secondary)
+            }
+            .padding(.trailing, 10)
+            .accessibilityLabel(showScreen ? "Hide your Mac's screen" : "Show your Mac's screen")
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape").font(.system(size: 18)).foregroundStyle(.secondary)
+            }
+            .accessibilityLabel("Settings")
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
+    // MARK: chat
+
+    private var chat: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if mac.lines.isEmpty {
+                        Text("Hold the button and tell Ollie what to do on your Mac.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity).padding(.top, 40)
+                    }
+                    ForEach(mac.lines) { LineView(line: $0) }
+                    if let p = mac.pending {
+                        LineView(line: .init(id: "pending", seq: 0, kind: "you", text: p, icon: "")).opacity(0.5)
+                    }
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(.horizontal, 16).padding(.vertical, 8)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: mac.lines.count) { _, _ in withAnimation { proxy.scrollTo("end") } }
+            .onChange(of: mac.pending) { _, _ in withAnimation { proxy.scrollTo("end") } }
+            .onAppear { proxy.scrollTo("end") }
+        }
+    }
+
+    // MARK: bottom
+
+    private var status: String? {
+        if let m = micProblem { return m }
+        if rec.recording { return rec.live.isEmpty ? (latched ? "Listening… tap to send" : "Listening…") : rec.live }
+        if let p = mac.problem { return p }
+        if mac.busy { return mac.step.isEmpty ? "Working…" : mac.step }
+        switch mac.state {
+        case "thinking": return "Thinking…"
+        case "working": return "Working…"
+        default: return nil
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 12) {
+            if let s = status {
+                Text(s)
+                    .font(.subheadline)
+                    .foregroundStyle(rec.recording ? Color.primary : (mac.problem != nil || micProblem != nil ? Color.orange : Color.secondary))
+                    .multilineTextAlignment(.center).lineLimit(3)
+                    .padding(.horizontal, 24)
+            }
+            if typing {
+                HStack(spacing: 8) {
+                    TextField("Type to Ollie", text: $draft, axis: .vertical)
+                        .lineLimit(1...4)
+                        .focused($draftFocused)
+                        .submitLabel(.send)
+                        .onSubmit(sendDraft)
+                        .padding(10)
+                        .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 10))
+                    Button(action: sendDraft) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)) }
+                        .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .padding(.horizontal, 16)
+            }
+            HStack {
+                Button {
+                    typing.toggle()
+                    draftFocused = typing
+                } label: {
+                    Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard")
+                        .font(.system(size: 20)).frame(width: 52, height: 52)
+                }
+                .foregroundStyle(.secondary)
+                .accessibilityLabel(typing ? "Hide keyboard" : "Type instead")
+                Spacer()
+                talkButton
+                Spacer()
+                Button { mac.stop() } label: {
+                    Image(systemName: "stop.fill").font(.system(size: 18)).frame(width: 52, height: 52)
+                        .background(Circle().stroke(Color(white: 0.35)))
+                }
+                .foregroundStyle(.primary)
+                .opacity(mac.busy || mac.speaker.speaking ? 1 : 0)
+                .disabled(!(mac.busy || mac.speaker.speaking))
+                .accessibilityLabel("Stop")
+            }
+            .padding(.horizontal, 28)
+        }
+        .padding(.bottom, 14).padding(.top, 6)
+    }
+
+    /// What the orb shows: listening while you talk, else what Ollie is doing.
+    private var orbState: String {
+        if rec.recording { return "listening" }
+        if mac.speaker.speaking { return "speaking" }
+        if mac.busy || mac.state == "working" { return "working" }
+        if mac.state == "thinking" || mac.pending != nil { return "thinking" }
+        if mac.problem != nil && !mac.online { return "error" }
+        return "idle"
+    }
+
+    private var talkButton: some View { talkButton(size: 80) }
+
+    private func talkButton(size: CGFloat) -> some View {
+        OrbView(state: orbState, level: CGFloat(rec.level), palette: mac.theme[orbState] ?? [], size: size)
+            .frame(width: size * 1.3, height: size * 1.3)
+            .contentShape(Circle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in if downAt == nil { pressDown() } }
+                    .onEnded { _ in pressUp() }
+            )
+            .accessibilityLabel(rec.recording ? "Send" : "Hold to talk to Ollie")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { rec.recording ? finish() : startListening(latch: true) }
+    }
+
+    private func pressDown() {
+        downAt = Date()
+        if latched { return }   // the tap that sends: done on release
+        startListening(latch: false)
+    }
+
+    private func pressUp() {
+        let held = Date().timeIntervalSince(downAt ?? Date())
+        downAt = nil
+        if latched { latched = false; finish(); return }
+        guard wantStart || rec.recording else { return }
+        if held < 0.3 { latched = true; return }   // a quick tap = hands-free until the next tap
+        if rec.recording { finish() } else { wantStart = false }   // let go before the mic was even on
+    }
+
+    private func startListening(latch: Bool) {
+        micProblem = nil
+        mac.speaker.stop()
+        wantStart = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        Task {
+            let (granted, asked) = await rec.permissions()
+            guard granted else {
+                micProblem = "Ollie needs the microphone: Settings → Ollie → Microphone."
+                wantStart = false; latched = false
+                return
+            }
+            // The press that brought up the permission prompt doesn't record; the next one does.
+            guard !asked, wantStart else { wantStart = false; latched = false; return }
+            wantStart = false
+            do {
+                try rec.start()
+                if latch { latched = true }
+            } catch {
+                micProblem = error.localizedDescription
+                latched = false
+            }
+        }
+    }
+
+    private func finish() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Task {
+            let (wav, text) = await rec.stop()
+            // Under a quarter second of audio and nothing heard: a slip, not a request.
+            if text.isEmpty && wav.count < 44 + Int(Recorder.rate * 0.25) * 2 { return }
+            await mac.ask(wav: wav, heard: text)
+        }
+    }
+
+    private func sendDraft() {
+        let t = draft
+        draft = ""
+        Task { await mac.ask(typed: t) }
+    }
+}
+
+/// A chat line: yours on the right, Ollie's on the left, steps and notes small and gray.
+struct LineView: View {
+    let line: MacLink.Line
+
+    var body: some View {
+        switch line.kind {
+        case "you":
+            HStack {
+                Spacer(minLength: 50)
+                Text(line.text)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color(white: 0.2), in: RoundedRectangle(cornerRadius: 14))
+            }
+        case "ollie":
+            Text(line.text).frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 40)
+        default:
+            HStack(spacing: 6) {
+                if !line.icon.isEmpty, UIImage(systemName: line.icon) != nil {
+                    Image(systemName: line.icon).font(.caption)
+                }
+                Text(line.text).font(.caption)
+            }
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Before pairing: how to.
+struct PairingView: View {
+    @EnvironmentObject var mac: MacLink
+    @State private var showManual = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Spacer()
+            Text("Talk to Ollie from anywhere").font(.title2.weight(.semibold))
+            VStack(alignment: .leading, spacing: 10) {
+                Text("1. Install Tailscale on your Mac and on this iPhone, signed in to the same account.")
+                Text("2. On the Mac: Ollie menu → iPhone App → Pair iPhone…")
+                Text("3. Point this iPhone's Camera at the code and tap the link.")
+            }
+            .foregroundStyle(.secondary)
+            if let p = mac.problem { Text(p).foregroundStyle(.orange).font(.subheadline) }
+            Button("Paste Pairing Link") {
+                if let s = UIPasteboard.general.string, let u = URL(string: s.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                    mac.pair(with: u)
+                }
+            }
+            .buttonStyle(.bordered)
+            Button("Enter it by hand") { showManual = true }.font(.subheadline)
+            Spacer()
+        }
+        .padding(28)
+        .sheet(isPresented: $showManual) { SettingsView().environmentObject(mac) }
+    }
+}
+
+/// The Mac's address and key, and the voice options.
+struct SettingsView: View {
+    @EnvironmentObject var mac: MacLink
+    @Environment(\.dismiss) private var dismiss
+    @State private var host = ""
+    @State private var port = ""
+    @State private var key = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Tailscale address (100.x.x.x)", text: $host)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Port", text: $port).keyboardType(.numberPad)
+                    SecureField(mac.paired ? "Key (leave empty to keep)" : "Key", text: $key)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                } header: {
+                    Text(mac.paired ? "Your Mac: \(mac.macName)" : "Your Mac")
+                } footer: {
+                    Text("Scanning the pairing code on your Mac fills these in.")
+                }
+                Section {
+                    Toggle("Speak Ollie's replies", isOn: $mac.speakReplies)
+                    Toggle("In Ollie's own voice", isOn: $mac.ollieVoice).disabled(!mac.speakReplies)
+                }
+                if mac.paired {
+                    Section {
+                        Button("Unpair", role: .destructive) { mac.unpair(); dismiss() }
+                    }
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        let k = key.isEmpty ? nil : key
+                        if !host.isEmpty, let k { mac.set(host: host, port: Int(port) ?? 8181, key: k) }
+                        else if !host.isEmpty, mac.paired, k == nil { mac.set(host: host, port: Int(port) ?? 8181, key: mac.currentKey) }
+                        dismiss()
+                    }
+                    .disabled(host.isEmpty || (!mac.paired && key.count < 40))
+                }
+            }
+            .onAppear {
+                host = mac.host
+                port = "\(mac.port)"
+            }
+        }
+    }
+}
