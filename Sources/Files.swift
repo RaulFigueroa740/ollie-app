@@ -288,6 +288,34 @@ enum FilePicker {
         guard AXQ.press(hit.el) else { throw PlayError.msg("couldn't press \"\(hit.name)\" in \(appName)") }
     }
 
+    /// Pastes `text` where the keyboard is, then puts the clipboard back as it was.
+    private static func paste(_ text: String) {
+        let saved: [[NSPasteboard.PasteboardType: Data]] = DispatchQueue.main.sync {
+            let pb = NSPasteboard.general
+            let items = (pb.pasteboardItems ?? []).map { item -> [NSPasteboard.PasteboardType: Data] in
+                var d: [NSPasteboard.PasteboardType: Data] = [:]
+                for t in item.types { if let v = item.data(forType: t) { d[t] = v } }
+                return d
+            }
+            pb.clearContents()
+            pb.setString(text, forType: .string)
+            return items
+        }
+        usleep(80_000)
+        _ = RealInput.combo("cmd+v")
+        usleep(350_000)
+        DispatchQueue.main.sync {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            let items = saved.filter { !$0.isEmpty }.map { d -> NSPasteboardItem in
+                let item = NSPasteboardItem()
+                for (t, v) in d { item.setData(v, forType: t) }
+                return item
+            }
+            if !items.isEmpty { pb.writeObjects(items) }
+        }
+    }
+
     /// GET /pick. Call off the main thread.
     static func http(_ path: String) throws -> String {
         let q = ScreenServer.query(path)
@@ -435,19 +463,20 @@ enum FilePicker {
         if gotField { usleep(150_000) } else { usleep(400_000) }
         trace.append(gotField ? "path field" : "no path field seen")
         try need()
-        // The path, read back and typed again if something else typed at the same moment (the user, a game policy).
-        var typedRight = !gotField
-        for attempt in 0..<3 {
-            _ = RealInput.combo("cmd+a")                  // replace whatever path was there last time
-            usleep(60_000)
-            RealInput.type(target, perCharMs: attempt == 0 ? 4 : 8)
-            usleep(450_000)                               // the field resolves the path as it's typed
+        // The path goes in by paste: Safari's dialog runs in another process and ignores typed characters (it took
+        // ⌘⇧G and ⌘V but not one typed letter). The field opens with last time's path selected, so the paste replaces
+        // it; ⌘A isn't sent, because there it closes the field. Read back where the app lets us.
+        var typedRight = false
+        for _ in 0..<2 {
+            paste(target)
+            usleep(450_000)                               // the field resolves the path
             try need()
-            guard gotField, let v = focusedValue(app), !v.isEmpty else { typedRight = true; trace.append("couldn't read the path back"); break }
+            guard gotField, let v = focusedValue(app), !v.isEmpty else { typedRight = true; break }
             if v == target || v.hasPrefix(target) { typedRight = true; break }
-            trace.append("path came out as \"\(v.prefix(80))\", typing again")
+            trace.append("path came out as \"\(v.suffix(60))\", pasting again")
+            _ = RealInput.combo("cmd+a"); usleep(80_000)
         }
-        guard typedRight else { throw fail("something else was typing in \(appName) while I typed the file's path") }
+        guard typedRight else { throw fail("the file's path wouldn't go into \(appName)'s file dialog") }
         _ = RealInput.combo("return")                     // go there (a file is selected, a folder is opened)
         t0 = Date()
         while Date().timeIntervalSince(t0) < 2.5 {

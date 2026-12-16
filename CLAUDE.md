@@ -172,8 +172,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
     dialog won't take the file it's cancelled and the reply says so. ~3 s a pick. "Picked" is only said once the
     dialog's own button was pressed and the dialog is seen gone three times in a row (`panelState`; a busy app that
     doesn't answer isn't "gone"); each pick logs its steps (`pick: … [path field, pressed Upload]`), and
-    `OLLIE_PICK_DEBUG=<png>` keeps a screenshot of a failed one. Verified in Chrome. **Not working in Safari yet**
-    (Dec 16: the dialog stayed where it was after the path was typed, Upload stayed off; three tries).
+    `OLLIE_PICK_DEBUG=<png>` keeps a screenshot of a failed one. The path is **pasted** into "Go to folder" (the
+    clipboard is put back after), not typed: Safari's dialog runs in another process and takes ⌘⇧G and ⌘V but drops
+    typed unicode key events, and ⌘A there closes the field (it opens with the old path selected anyway). The Go-to
+    field is told apart from the file list's names, which are text fields too. Verified in Safari; Chrome was verified
+    before the switch to pasting and not re-run since.
   - `GET /copy?file=<path>` puts a file on the clipboard (file URL, plus TIFF/PNG for pictures) for ⌘V; POST text copies text.
   - `POST /video` (`VideoMaker`): JSON `{title, size, voice, captions, music, out, open, scenes:[…]}` → a narrated MP4
     (H.264 + AAC, 30 fps), all native AVFoundation, no ffmpeg. Each scene has `say` (voiced by Kokoro on 8179 in the user's
@@ -194,8 +197,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
     shows in the compose box (new "Remove/Edit media" labels, an "Uploading" line, or the box grew); otherwise it
     errors after 20 s and leaves the draft open. Only the compose box's part of the page is read (the timeline behind
     it has its own Post button and any words). Test without the app or a restart: `open -n -W ~/Applications/Ollie.app
-    --args --post 'site=x&draft=1&text=hi&file=/path.png'` (result in the log as `post-test:`). Attaching in Safari is
-    **not verified end to end** yet; text-only posts and drafts reach the compose box fine.
+    --args --post 'site=x&draft=1&text=hi&file=/path.png'` (result in the log as `post-test:`). Drafts verified in
+    Safari (Dec 16): a picture in 6 s, a video in 9 s, two pictures in 8 s. After a file is attached X renames the
+    media button "Add media". Pressing Post itself has not been run for real yet (tests were drafts only).
   - `Resources/find_file.py` (copied into the bundle): spoken words → files, best name match then newest
     (`--kind`, `--in`, `--recent`, `--content`); Spotlight plus a direct walk of Desktop/Downloads/Documents, since
     Spotlight lags on files made a minute ago; near-miss spellings match.
