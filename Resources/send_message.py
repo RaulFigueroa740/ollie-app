@@ -248,33 +248,33 @@ def resolve(to):
 
 SEND = """
 on run argv
-    set kind to item 1 of argv
-    set target to item 2 of argv
-    set filePath to item 3 of argv
-    set msgs to {}
-    if (count of argv) > 3 then set msgs to items 4 thru -1 of argv
+    set sendKind to item 1 of argv
+    set sendTo to item 2 of argv
+    set sendFile to item 3 of argv
+    set sendMsgs to {}
+    if (count of argv) > 3 then set sendMsgs to items 4 thru -1 of argv
     tell application "Messages"
-        if kind is "chat" then
-            set dest to chat id target
-            repeat with m in msgs
-                send (m as text) to dest
+        if sendKind is "chat" then
+            set sendDest to chat id sendTo
+            repeat with m in sendMsgs
+                send (m as text) to sendDest
             end repeat
-            if filePath is not "" then send (POSIX file filePath) to dest
+            if sendFile is not "" then send (POSIX file sendFile) to sendDest
             return "sent"
         end if
         try
-            set dest to participant target of (1st account whose service type = iMessage)
-            repeat with m in msgs
-                send (m as text) to dest
+            set sendDest to participant sendTo of (1st account whose service type = iMessage)
+            repeat with m in sendMsgs
+                send (m as text) to sendDest
             end repeat
-            if filePath is not "" then send (POSIX file filePath) to dest
+            if sendFile is not "" then send (POSIX file sendFile) to sendDest
             return "sent"
         on error e1
-            set dest to participant target of (1st account whose service type = SMS)
-            repeat with m in msgs
-                send (m as text) to dest
+            set sendDest to participant sendTo of (1st account whose service type = SMS)
+            repeat with m in sendMsgs
+                send (m as text) to sendDest
             end repeat
-            if filePath is not "" then send (POSIX file filePath) to dest
+            if sendFile is not "" then send (POSIX file sendFile) to sendDest
             return "sent by SMS"
         end try
     end tell
