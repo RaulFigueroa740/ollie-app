@@ -2825,7 +2825,7 @@ final class Ollie: ObservableObject {
         guard !w.isEmpty, w.count <= 10 else { return false }
         if stopPhrases.contains(w.joined(separator: " ")) { return true }
         // "stop stop", "stop stop stop", "cancel cancel": the same stop word over and over
-        if Set(w).count == 1, ["stop", "cancel", "wait", "abort", "halt", "no", "quiet", "enough"].contains(w[0]) { return true }
+        if w.count >= 2, Set(w).count == 1, ["stop", "cancel", "wait", "abort", "halt", "no", "quiet", "enough"].contains(w[0]) { return true }
         while w.count > 1, stopTail.contains(w.last!) { w.removeLast() }
         while w.count > 1, stopLead.contains(w.first!) {
             w.removeFirst()

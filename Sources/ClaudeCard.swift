@@ -227,7 +227,8 @@ struct ClaudeCardView: View {
             prompt(e)
             if !e.files.isEmpty { files(e.files) }
             if case .done(let reply) = e.phase { replyBlock(reply) }
-            if case .needs(let q) = e.phase { needsBlock(q) }
+            if case .needs(let q) = e.phase { needsBlock(q, Self.amber) }
+            if case .failed(let why) = e.phase { needsBlock(why, Self.red) }
             Rectangle().fill(.white.opacity(0.07)).frame(height: 1).padding(.horizontal, -16)
             statusRow(e)
         }
@@ -310,9 +311,9 @@ struct ClaudeCardView: View {
         }
     }
 
-    private func needsBlock(_ q: String) -> some View {
+    private func needsBlock(_ q: String, _ color: Color) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            RoundedRectangle(cornerRadius: 1).fill(Self.amber).frame(width: 2.5)
+            RoundedRectangle(cornerRadius: 1).fill(color).frame(width: 2.5)
             Text(q).font(.system(size: 13)).foregroundStyle(.white.opacity(0.88)).lineSpacing(2)
                 .lineLimit(5).fixedSize(horizontal: false, vertical: true)
         }
@@ -380,7 +381,7 @@ struct ClaudeCardView: View {
         case .done:
             let took = max(0, Int(e.phaseAt.timeIntervalSince(e.sentAt)))
             return "Finished in " + (took < 60 ? "\(took)s" : "\(took / 60)m \(took % 60)s")
-        case .failed(let m): return m
+        case .failed: return "Not sent"
         }
     }
 
