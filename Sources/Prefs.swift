@@ -1,0 +1,332 @@
+import AppKit
+import SwiftUI
+
+/// How Ollie looks, moves and feels: the cursor's speed, motion and effects, the voice's pace, personality,
+/// sounds and animations. Each is saved in UserDefaults (`ollie.pref.<key>`), set from the menu (Cursor,
+/// Look & Feel, Voice → Speaking Speed) or `GET /prefs?key=value` on 127.0.0.1:8180 (so "make your cursor slower"
+/// works by voice through the brain). `Prefs.set(key:value:)` is the one way in for both.
+///
+/// The cursor is Cua Driver's agent cursor. Cua only takes settings for session "Ollie" from the brain's own MCP
+/// connection, so Ollie writes them to `cursor.json` in the working folder and `cua_cursor_proxy.py` (which owns
+/// that connection) applies them within half a second, even mid-task.
+final class Prefs: ObservableObject {
+    static let shared = Prefs()
+
+    // MARK: choices
+
+    enum CursorSpeed: String, CaseIterable {
+        case zippy, quick, normal, relaxed, slow
+        var name: String {
+            switch self {
+            case .zippy: return "Zippy"; case .quick: return "Quick"; case .normal: return "Normal"
+            case .relaxed: return "Relaxed"; case .slow: return "Slow"
+            }
+        }
+        var note: String {
+            switch self {
+            case .zippy: return "0.3 s a move"; case .quick: return "0.55 s"; case .normal: return "at least 0.6 s"
+            case .relaxed: return "at least 0.75 s"; case .slow: return "1.4 s"
+            }
+        }
+        /// Cua's `timing` and `glide_duration_ms` (0 = the timing's own; a nonzero glide fixes the duration).
+        var cua: (timing: String, glide: Double) {
+            switch self {
+            case .zippy: return ("fixed", 300)
+            case .quick: return ("fixed", 550)
+            case .normal: return ("steady", 0)
+            case .relaxed: return ("calm", 0)
+            case .slow: return ("fixed", 1400)
+            }
+        }
+    }
+
+    enum CursorStyle: String, CaseIterable {
+        case swoop, arc, bouncy, magnetic, smart, classic
+        var name: String {
+            switch self {
+            case .swoop: return "Swoop"; case .arc: return "Arc"; case .bouncy: return "Bouncy"
+            case .magnetic: return "Magnetic"; case .smart: return "Smart"; case .classic: return "Glide"
+            }
+        }
+        var note: String {
+            switch self {
+            case .swoop: return "wide arc with a trail"
+            case .arc: return "one arc, small follow-through"
+            case .bouncy: return "lands with a soft bounce"
+            case .magnetic: return "pulled into the target"
+            case .smart: return "careful on small targets, swoops on long moves"
+            case .classic: return "smooth turning glide"
+            }
+        }
+        var cua: String {
+            switch self {
+            case .swoop: return "comet_swoop"; case .arc: return "signature_arc"; case .bouncy: return "spring_settle"
+            case .magnetic: return "magnetic"; case .smart: return "adaptive"; case .classic: return "classic"
+            }
+        }
+        /// Cua's arc size only shapes these three.
+        var drifts: Bool { self == .swoop || self == .arc || self == .bouncy }
+    }
+
+    enum Drift: String, CaseIterable {
+        case none, subtle, normal, big, wild
+        var name: String {
+            switch self {
+            case .none: return "None (straight line)"; case .subtle: return "Subtle"; case .normal: return "Normal"
+            case .big: return "Big"; case .wild: return "Wild"
+            }
+        }
+        var arc: Double {
+            switch self { case .none: return 0; case .subtle: return 0.12; case .normal: return 0.25; case .big: return 0.5; case .wild: return 0.85 }
+        }
+    }
+
+    enum ClickPause: String, CaseIterable {
+        case none, short, long
+        var name: String {
+            switch self { case .none: return "None"; case .short: return "Short"; case .long: return "Long" }
+        }
+        var ms: Double { switch self { case .none: return 0; case .short: return 80; case .long: return 350 } }
+    }
+
+    enum Personality: String, CaseIterable {
+        case playful, extra, calm, business
+        var name: String {
+            switch self {
+            case .playful: return "Playful"; case .extra: return "Extra Playful"
+            case .calm: return "Calm"; case .business: return "All Business"
+            }
+        }
+        var note: String {
+            switch self {
+            case .playful: return "warm, witty"; case .extra: return "more jokes and big reactions"
+            case .calm: return "gentle, no hype"; case .business: return "just the point"
+            }
+        }
+        /// Added to the persona (after WHO YOU ARE's rules); nil = the persona as written.
+        var prompt: String? {
+            let head = "PERSONALITY DIAL (the user set this in Ollie's menu; it shapes your tone only, never your rules, safety or reply lengths)\n- "
+            switch self {
+            case .playful: return nil
+            case .extra: return head + "Extra playful: turn the fun up. More jokes, wordplay, playful teasing and big reactions. Still short, and the job comes first."
+            case .calm: return head + "Calm: soft, steady and reassuring. Few jokes, no hype, no teasing, no exclamation-mark energy. Still warm."
+            case .business: return head + "All business: straight to the point. No reactions, jokes or flourishes; say what you did or the answer. Small talk gets one short friendly line."
+            }
+        }
+    }
+
+    enum VoiceSpeed: String, CaseIterable {
+        case slower, normal, faster, fastest
+        var name: String {
+            switch self { case .slower: return "Slower"; case .normal: return "Normal"; case .faster: return "Faster"; case .fastest: return "Fastest" }
+        }
+        /// Kokoro's `speed` and AVSpeechUtterance's `rate`.
+        var kokoro: Double { switch self { case .slower: return 0.92; case .normal: return 1.08; case .faster: return 1.22; case .fastest: return 1.38 } }
+        var system: Float { switch self { case .slower: return 0.48; case .normal: return 0.54; case .faster: return 0.58; case .fastest: return 0.62 } }
+    }
+
+    enum OrbEnergy: String, CaseIterable {
+        case calm, normal, lively
+        var name: String { switch self { case .calm: return "Calm"; case .normal: return "Normal"; case .lively: return "Lively" } }
+        var pace: Double { switch self { case .calm: return 0.6; case .normal: return 1; case .lively: return 1.6 } }
+    }
+
+    // MARK: settings
+
+    @Published var cursorSpeed: CursorSpeed { didSet { save("cursorSpeed", cursorSpeed.rawValue); writeCursor() } }
+    @Published var cursorStyle: CursorStyle { didSet { save("cursorStyle", cursorStyle.rawValue); writeCursor() } }
+    @Published var drift: Drift { didSet { save("drift", drift.rawValue); writeCursor() } }
+    @Published var clickPause: ClickPause { didSet { save("clickPause", clickPause.rawValue); writeCursor() } }
+    @Published var trail: Bool { didSet { save("trail", trail); writeCursor() } }
+    @Published var glow: Bool { didSet { save("glow", glow); writeCursor() } }
+    @Published var ripple: Bool { didSet { save("ripple", ripple); writeCursor() } }
+    @Published var squish: Bool { didSet { save("squish", squish); writeCursor() } }
+    @Published var cursorLabel: Bool { didSet { save("cursorLabel", cursorLabel); writeCursor() } }
+
+    @Published var personality: Personality {
+        didSet { save("personality", personality.rawValue); if personality != oldValue { Ollie.shared.agent.reloadPersona() } }
+    }
+    @Published var voiceSpeed: VoiceSpeed { didSet { save("voiceSpeed", voiceSpeed.rawValue) } }
+    @Published var orbEnergy: OrbEnergy { didSet { save("orbEnergy", orbEnergy.rawValue) } }
+    @Published var heardTick: Bool { didSet { save("heardTick", heardTick) } }
+    @Published var gesturePop: Bool { didSet { save("gesturePop", gesturePop) } }
+    @Published var openPop: Bool { didSet { save("openPop", openPop) } }
+    @Published var idleBuddy: Bool { didSet { save("idleBuddy", idleBuddy) } }
+    @Published var doneRing: Bool { didSet { save("doneRing", doneRing) } }
+    @Published var notchFold: Bool { didSet { save("notchFold", notchFold) } }
+
+    private var loading = true
+
+    private init() {
+        func e<T: RawRepresentable>(_ k: String, _ def: T) -> T where T.RawValue == String {
+            UserDefaults.standard.string(forKey: "ollie.pref." + k).flatMap(T.init(rawValue:)) ?? def
+        }
+        func b(_ k: String, _ def: Bool) -> Bool {
+            UserDefaults.standard.object(forKey: "ollie.pref." + k) as? Bool ?? def
+        }
+        cursorSpeed = e("cursorSpeed", CursorSpeed.normal)
+        cursorStyle = e("cursorStyle", CursorStyle.swoop)
+        drift = e("drift", Drift.normal)
+        clickPause = e("clickPause", ClickPause.short)
+        trail = b("trail", true)
+        glow = b("glow", true)
+        ripple = b("ripple", true)
+        squish = b("squish", true)
+        cursorLabel = b("cursorLabel", true)
+        personality = e("personality", Personality.playful)
+        voiceSpeed = e("voiceSpeed", VoiceSpeed.normal)
+        orbEnergy = e("orbEnergy", OrbEnergy.normal)
+        heardTick = b("heardTick", true)
+        gesturePop = b("gesturePop", true)
+        openPop = b("openPop", true)
+        idleBuddy = b("idleBuddy", true)
+        doneRing = b("doneRing", true)
+        notchFold = b("notchFold", true)
+        loading = false
+    }
+
+    private func save(_ k: String, _ v: Any) {
+        guard !loading else { return }
+        UserDefaults.standard.set(v, forKey: "ollie.pref." + k)
+    }
+
+    // MARK: the cursor file
+
+    static var cursorFile: String { Variant.dataDir + "/cursor.json" }
+    private var previewCount = 0
+    private var batching = false
+
+    /// What `set_agent_cursor_motion` gets (the proxy adds the session and idle_hide_ms 0).
+    var cursorMotion: [String: Any] {
+        let s = cursorSpeed.cua
+        func fx(_ on: Bool) -> String { on ? "on" : "off" }
+        return ["style": cursorStyle.cua, "timing": s.timing, "glide_duration_ms": s.glide,
+                "arc_size": drift.arc, "dwell_after_click_ms": clickPause.ms,
+                "effects": ["trail": fx(trail), "glow": fx(glow), "ripple": fx(ripple), "squish": fx(squish)]]
+    }
+
+    /// Write cursor.json for the proxy. Called at launch too, so the file always matches the settings.
+    func writeCursor(path: [[Double]]? = nil) {
+        guard !loading, !batching else { return }
+        var o: [String: Any] = ["motion": cursorMotion, "badge": cursorLabel, "preview": previewCount]
+        if let path { o["path"] = path }
+        guard let data = try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys]) else { return }
+        try? FileManager.default.createDirectory(atPath: Variant.dataDir, withIntermediateDirectories: true)
+        try? data.write(to: URL(fileURLWithPath: Self.cursorFile), options: .atomic)
+    }
+
+    /// Several changes, one write.
+    func batch(_ f: () -> Void) {
+        batching = true
+        f()
+        batching = false
+        writeCursor()
+    }
+
+    /// Show the current motion: the agent cursor (Cua's overlay, never the real pointer) takes a short loop around
+    /// the middle of the main screen. Needs the brain running (its MCP connection is the one Cua listens to).
+    func previewCursor() {
+        // Cua's overlay takes global screen points with the origin at the top left of the main display.
+        let f = NSScreen.screens.first?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let pts: [(Double, Double)] = [(0.30, 0.42), (0.70, 0.34), (0.62, 0.70), (0.36, 0.62), (0.50, 0.48)]
+        previewCount = max(previewCount, Int(Date().timeIntervalSince1970)) + 1
+        writeCursor(path: pts.map { [($0.0 * f.width).rounded(), ($0.1 * f.height).rounded()] })
+    }
+
+    func resetCursor() {
+        batch {
+            cursorSpeed = .normal; cursorStyle = .swoop; drift = .normal; clickPause = .short
+            trail = true; glow = true; ripple = true; squish = true; cursorLabel = true
+        }
+    }
+
+    func resetLook() {
+        personality = .playful; voiceSpeed = .normal; orbEnergy = .normal
+        heardTick = true; gesturePop = true; openPop = true; idleBuddy = true; doneRing = true; notchFold = true
+    }
+
+    // MARK: one way in (menu and /prefs)
+
+    static let enumKeys: [String: [String]] = [
+        "cursorSpeed": CursorSpeed.allCases.map(\.rawValue), "cursorStyle": CursorStyle.allCases.map(\.rawValue),
+        "drift": Drift.allCases.map(\.rawValue), "clickPause": ClickPause.allCases.map(\.rawValue),
+        "personality": Personality.allCases.map(\.rawValue), "voiceSpeed": VoiceSpeed.allCases.map(\.rawValue),
+        "orbEnergy": OrbEnergy.allCases.map(\.rawValue),
+    ]
+    static let boolKeys = ["trail", "glow", "ripple", "squish", "cursorLabel", "heardTick", "gesturePop", "openPop", "idleBuddy", "doneRing", "notchFold"]
+
+    private var boolPaths: [String: ReferenceWritableKeyPath<Prefs, Bool>] {
+        ["trail": \.trail, "glow": \.glow, "ripple": \.ripple, "squish": \.squish, "cursorLabel": \.cursorLabel,
+         "heardTick": \.heardTick, "gesturePop": \.gesturePop, "openPop": \.openPop, "idleBuddy": \.idleBuddy, "doneRing": \.doneRing,
+         "notchFold": \.notchFold]
+    }
+
+    /// Set one setting by name. Bools take on/off/true/false/1/0/toggle. Returns an error, or nil when it worked.
+    @discardableResult
+    func set(_ key: String, _ value: String) -> String? {
+        let v = value.lowercased().trimmingCharacters(in: .whitespaces)
+        if let p = boolPaths[key] {
+            switch v {
+            case "on", "true", "1", "yes": self[keyPath: p] = true
+            case "off", "false", "0", "no": self[keyPath: p] = false
+            case "toggle": self[keyPath: p].toggle()
+            default: return "\(key) takes on, off or toggle"
+            }
+            return nil
+        }
+        func pick<T: RawRepresentable & CaseIterable>(_ t: T.Type) -> T? where T.RawValue == String { T(rawValue: v) }
+        switch key {
+        case "cursorSpeed": if let x = pick(CursorSpeed.self) { cursorSpeed = x; return nil }
+        case "cursorStyle": if let x = pick(CursorStyle.self) { cursorStyle = x; return nil }
+        case "drift": if let x = pick(Drift.self) { drift = x; return nil }
+        case "clickPause": if let x = pick(ClickPause.self) { clickPause = x; return nil }
+        case "personality": if let x = pick(Personality.self) { personality = x; return nil }
+        case "voiceSpeed": if let x = pick(VoiceSpeed.self) { voiceSpeed = x; return nil }
+        case "orbEnergy": if let x = pick(OrbEnergy.self) { orbEnergy = x; return nil }
+        default: return "unknown setting \(key)"
+        }
+        return "\(key) takes " + (Self.enumKeys[key] ?? []).joined(separator: ", ")
+    }
+
+    func value(_ key: String) -> String {
+        if let p = boolPaths[key] { return self[keyPath: p] ? "on" : "off" }
+        switch key {
+        case "cursorSpeed": return cursorSpeed.rawValue
+        case "cursorStyle": return cursorStyle.rawValue
+        case "drift": return drift.rawValue
+        case "clickPause": return clickPause.rawValue
+        case "personality": return personality.rawValue
+        case "voiceSpeed": return voiceSpeed.rawValue
+        case "orbEnergy": return orbEnergy.rawValue
+        default: return ""
+        }
+    }
+
+    /// `GET /prefs` lists every setting and its choices; `?key=value&…` changes them; `?reset=cursor|look|all`;
+    /// `?preview=1` shows the cursor's motion.
+    static func http(_ q: [String: String]) -> String {
+        onMain {
+            let p = Prefs.shared
+            var errors: [String] = []
+            var changed: [String] = []
+            p.batch {
+                for (k, v) in q.sorted(by: { $0.key < $1.key }) where k != "reset" && k != "preview" {
+                    if let err = p.set(k, v) { errors.append(err) } else { changed.append("\(k)=\(p.value(k))") }
+                }
+            }
+            if let r = q["reset"] {
+                if r == "cursor" || r == "all" { p.resetCursor() }
+                if r == "look" || r == "all" { p.resetLook() }
+                changed.append("reset \(r)")
+            }
+            if q["preview"] != nil { p.previewCursor(); changed.append("cursor preview") }
+            if !changed.isEmpty { olog("prefs: " + changed.joined(separator: ", ")) }
+            if !errors.isEmpty { return "error: " + errors.joined(separator: "; ") }
+            if !changed.isEmpty { return "ok: " + changed.joined(separator: ", ") }
+            let keys = Self.enumKeys.keys.sorted() + Self.boolKeys
+            return keys.map { k in
+                "\(k)=\(p.value(k))  (" + (Self.enumKeys[k] ?? ["on", "off"]).joined(separator: "|") + ")"
+            }.joined(separator: "\n")
+        }
+    }
+}

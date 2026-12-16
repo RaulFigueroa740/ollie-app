@@ -525,6 +525,21 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   Ollie's last reply was a question. Replies like "No response requested." are never shown or spoken. "stop", "cancel",
   "never mind" and similar stop everything. A new command while Ollie works replaces the task.
   Ollie never speaks while Fn is held.
+- **Customizing (`Prefs`, in `Sources/Prefs.swift`):** how Ollie looks, moves and feels, saved in UserDefaults
+  (`ollie.pref.<key>`). Menu → **Cursor**: speed (Zippy 0.3 s · Quick 0.55 s · Normal · Relaxed · Slow 1.4 s, = Cua's
+  `timing`/`glide_duration_ms`), motion (Swoop = `comet_swoop`, the default; Arc, Bouncy, Magnetic, Smart, Glide), drift
+  (`arc_size` 0–0.85; only Swoop/Arc/Bouncy curve), effects (trail, glow, click ripple, click squish), the "Ollie" label
+  under it, pause after a click, Preview the Motion, Reset. Menu → **Look & Feel**: personality (Playful = the persona as
+  written; Extra Playful / Calm / All Business add a PERSONALITY DIAL section in `fullPrompt`, and the brain relaunches with
+  it, after the task if busy), orb energy (pace of the orb's animation), idle buddy, done ring, notch fold on desktop
+  switch, and the sounds ("heard you" tick, pop when the panel opens, gesture pop). Menu → Voice → **Speaking Speed**
+  (Kokoro `speed` 0.92–1.38, system `rate` 0.48–0.62; Normal = the old 1.08 / 0.54). The cursor settings can't be sent
+  from Ollie (Cua only takes session "Ollie" settings from the brain's own MCP connection), so Ollie writes
+  `cursor.json` in the working dir (at launch and on every change) and `cua_cursor_proxy.py` polls it (0.4 s) and sends
+  `set_agent_cursor_motion` / `set_agent_cursor_badge` on that connection, mid-task too; a higher `preview` number moves the
+  overlay cursor (never the real pointer) along `path`. `cua-driver call get_agent_cursor_state` from a shell shows a
+  different view and won't reflect them. `GET /prefs` on 127.0.0.1:8180 lists every setting; `?key=value&…` changes them,
+  `?reset=cursor|look|all`, `?preview=1`. The persona's SETTINGS line has the brain use it ("make your cursor slower").
 - **Other controls:** ⌥⌘O shows or hides Ollie. Tap the orb to talk, tap again to send. The menu bar has Model (presets, model, effort), Voice (prefers Premium/Enhanced voices; "Get a natural
   voice" opens Spoken Content settings), Mute, Mini Orb and New Chat.
 
@@ -541,6 +556,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
 - `Sources/BecomeOllie.swift`: "become Ollie" (your cursor is the orb; drag a box to ask about it).
 - `Sources/SideChat.swift`: the "sidechat" window (plain floating chat with Ollie, type box).
 - `Sources/Reporter.swift`: "reporter mode" (camera window, live captions, tags on things, graphics of what you say).
+- `Sources/Prefs.swift`: the Cursor and Look & Feel settings (`/prefs`, cursor.json for the proxy).
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
 - `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
 - `Resources/avatar/`: the 3D head (`head.js`, three.js), `welcome.html`, the talking-head page, `make_head.py`.

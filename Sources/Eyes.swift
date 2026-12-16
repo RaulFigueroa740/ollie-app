@@ -383,8 +383,10 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     /// Main queue. The soft "saw that" pop when a gesture lands.
     static func tick() {
         guard !Ollie.shared.muted else { return }
-        tickSound?.stop()
-        tickSound?.play()
+        if Prefs.shared.gesturePop {
+            tickSound?.stop()
+            tickSound?.play()
+        }
     }
 
     private func act(_ t: Double, flash text: String, icon: String, chat: Bool = true, _ job: @escaping () -> Void) {

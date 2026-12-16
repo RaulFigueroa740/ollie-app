@@ -65,7 +65,7 @@ final class NotchDash {
 
     @discardableResult
     private func collapse(slow: Double = 1) -> Bool {
-        guard !collapsed, isShown(), panel() != nil else { return false }
+        guard Prefs.shared.notchFold, !collapsed, isShown(), panel() != nil else { return false }
         collapsed = true
         let o = Ollie.shared
         o.notchOpen = false

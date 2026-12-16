@@ -585,7 +585,7 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         DispatchQueue.main.async { guard p === self.clip else { return }; self.clip = nil; self.lineEnded(gen: self.clipGen) }
     }
 
-    private func systemSpeak(_ text: String, voice: AVSpeechSynthesisVoice?, gen: Int, rate: Float = 0.54) {
+    private func systemSpeak(_ text: String, voice: AVSpeechSynthesisVoice?, gen: Int, rate: Float = Prefs.shared.voiceSpeed.system) {
         let u = AVSpeechUtterance(string: text)
         u.voice = voice
         u.rate = rate
@@ -1051,7 +1051,7 @@ final class Kokoro {
     private var pinned: [String: Data] = [:]
 
     /// Render text to WAV data. Calls back on the main queue; nil on any failure or timeout.
-    func synth(_ text: String, voice: String, speed: Double = 1.08, timeout: TimeInterval = 3, _ done: @escaping (Data?) -> Void) {
+    func synth(_ text: String, voice: String, speed: Double = Prefs.shared.voiceSpeed.kokoro, timeout: TimeInterval = 3, _ done: @escaping (Data?) -> Void) {
         guard ready else { done(nil); return }
         let key = "\(voice)|\(speed)|\(text)"
         if let hit = pinned[key] ?? cache[key] { done(hit); return }
@@ -1082,7 +1082,7 @@ final class Kokoro {
 
     /// Render these lines now and keep them, so they play the instant they're needed. One at a time
     /// (the server renders one clip at a time), so a real line never waits behind more than one of these.
-    func pin(_ lines: [String], voice: String, speed: Double = 1.08) {
+    func pin(_ lines: [String], voice: String, speed: Double = Prefs.shared.voiceSpeed.kokoro) {
         guard ready, let t = lines.first else { return }
         let rest = Array(lines.dropFirst())
         let key = "\(voice)|\(speed)|\(t)"
@@ -1332,6 +1332,9 @@ final class AgentBridge {
     switched off and only costs a failed step. Read pages with get_window_state (Safari) or get_browser_state (Chrome).
     - Never touch the window or menu bar item named Ollie. That's you.
     - Your cua-driver cursor is how the user sees you work. It's already on; never hide it. No set_agent_cursor_* calls.
+    - SETTINGS: to change how you look, move or feel ("make your cursor slower", "turn off the trail", "talk faster", \
+    "be calmer", "stop the tick sound"), run `curl -s 'localhost:8180/prefs?cursorSpeed=slow&trail=off'`; plain \
+    `curl -s localhost:8180/prefs` lists every setting and its choices. Change only what was asked, then say it in a few words.
     - Click, type and press keys in apps with cua-driver (click, type_text, press_key, hotkey), so the user sees your cursor; \
     not with osascript System Events keystrokes or clicks, even where WHAT YOU'VE LEARNED says so. \
     Opening apps and URLs with open -a / open stays as is.
@@ -1764,6 +1767,7 @@ final class AgentBridge {
     static func fullPrompt(fresh: Bool = false) -> String {
         Toolbox.prepare()
         var out = persona + "\n\n" + Toolbox.prompt()
+        if let dial = Prefs.shared.personality.prompt { out += "\n\n" + dial }
         let mem = Memory.read()
         if !mem.isEmpty {
             out += """
@@ -1790,6 +1794,12 @@ final class AgentBridge {
     func reloadMemory() {
         guard !busy, proc != nil else { return }
         relaunch()
+    }
+
+    /// A setting that changes the prompt (menu → Look & Feel → Personality): relaunch now, or once the task ends.
+    func reloadPersona() {
+        guard proc != nil else { return }
+        if busy { relaunchWhenIdle = true } else { relaunch() }
     }
 
     static func claudePath() -> String? {
@@ -3000,8 +3010,10 @@ final class Ollie: ObservableObject {
         state = .thinking
         resetStream()
         // A soft tick says "heard you" the instant the ask goes out (no spoken "On it!", by the user's choice).
-        Self.heardSound?.stop()
-        Self.heardSound?.play()
+        if Prefs.shared.heardTick {
+            Self.heardSound?.stop()
+            Self.heardSound?.play()
+        }
         olog("ask sent")
         agent.send(ask, image: image)
     }
@@ -3333,7 +3345,7 @@ struct OrbView: View {
         TimelineView(.animation) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
             let pal = state.palette
-            let speed: Double = state.busy ? 2.4 : (state == .listening ? 1.5 : (state == .speaking ? 1.2 : 0.55))
+            let speed: Double = (state.busy ? 2.4 : (state == .listening ? 1.5 : (state == .speaking ? 1.2 : 0.55))) * Prefs.shared.orbEnergy.pace
             let lvl: CGFloat = state == .speaking ? 0.3 + 0.35 * CGFloat(abs(sin(t * 7.3)) * abs(sin(t * 3.1))) : level
             let breathe = 1 + 0.035 * CGFloat(sin(t * 2)) + lvl * 0.2
 
@@ -3863,6 +3875,7 @@ struct FullView: View {
 struct NotchView: View {
     @EnvironmentObject var o: Ollie
     @ObservedObject private var themes = ThemeStore.shared
+    @ObservedObject private var prefs = Prefs.shared
     static let orbX: CGFloat = 23
     static let sideWidth: CGFloat = 46
     static let extra: CGFloat = 128  // controls, theme row and type box when open
@@ -3977,7 +3990,7 @@ struct NotchView: View {
 
     /// Idle with nothing else to say: the orb slides down into the line and plays there (`IdleBuddy`).
     var buddyOut: Bool {
-        o.display == .idle && o.fnReady && !o.notchChat && !(o.eyesOn && !o.eyesHint.isEmpty)
+        prefs.idleBuddy && o.display == .idle && o.fnReady && !o.notchChat && !(o.eyesOn && !o.eyesHint.isEmpty)
     }
 
     var body: some View {
@@ -5698,6 +5711,10 @@ final class ScreenServer {
             guard !t.isEmpty else { status = "400 Bad Request"; text = "error: put the request in the body"; break }
             DispatchQueue.main.async { olog("ask (http): \(t.prefix(60))"); Ollie.shared.typed(String(t.prefix(1000))) }
             text = "ok, asked"
+        case "/prefs":
+            // How Ollie looks, moves and feels (Sources/Prefs.swift): no query lists them; ?key=value changes them.
+            text = Prefs.http(Self.query(path))
+            if text.hasPrefix("error:") { status = "400 Bad Request" }
         case "/done":
             // The "task done" orb ring under the notch; for testing.
             DoneRing.shared.pop()
@@ -5880,6 +5897,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
 
         // Swiping to another window or desktop: the panel turns into its orb and dashes across.
+        Prefs.shared.writeCursor()   // cursor.json for cua_cursor_proxy.py, before the brain starts
         NotchDash.shared.panel = { [weak self] in self?.panel }
         NotchDash.shared.isShown = { [weak self] in self?.isShown ?? false }
         NotchDash.shared.watchSpaces()
@@ -6013,7 +6031,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         DispatchQueue.main.async {
             withAnimation(.spring(response: 0.62, dampingFraction: 0.72)) { o.revealed = true }
             o.burst += 1
-            NSSound(named: "Pop")?.play()
+            if Prefs.shared.openPop { NSSound(named: "Pop")?.play() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { o.panelShown() }
         }
     }
@@ -6182,7 +6200,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         themeItem.submenu = themeMenu
         menu.addItem(themeItem)
 
+        // Cursor: Cua's agent cursor (speed, motion, drift, effects, label). Applied live through cua_cursor_proxy.py.
+        let pf = Prefs.shared
+        func pref(_ title: String, _ key: String, _ value: String, on: Bool, in m: NSMenu) {
+            item(title, #selector(setPref(_:)), on: on, in: m, rep: "\(key)=\(value)")
+        }
+        let cursorMenu = NSMenu()
+        cursorMenu.addItem(.sectionHeader(title: "Speed"))
+        for v in Prefs.CursorSpeed.allCases {
+            pref("\(v.name)  (\(v.note))", "cursorSpeed", v.rawValue, on: pf.cursorSpeed == v, in: cursorMenu)
+        }
+        cursorMenu.addItem(.separator())
+        cursorMenu.addItem(.sectionHeader(title: "Motion"))
+        for v in Prefs.CursorStyle.allCases {
+            pref("\(v.name)  (\(v.note))", "cursorStyle", v.rawValue, on: pf.cursorStyle == v, in: cursorMenu)
+        }
+        cursorMenu.addItem(.separator())
+        cursorMenu.addItem(.sectionHeader(title: pf.cursorStyle.drifts ? "Drift (how far it curves)" : "Drift (Swoop, Arc and Bouncy only)"))
+        for v in Prefs.Drift.allCases {
+            pref(v.name, "drift", v.rawValue, on: pf.drift == v, in: cursorMenu)
+        }
+        cursorMenu.addItem(.separator())
+        cursorMenu.addItem(.sectionHeader(title: "Effects"))
+        pref("Trail", "trail", "toggle", on: pf.trail, in: cursorMenu)
+        pref("Glow (grows with speed)", "glow", "toggle", on: pf.glow, in: cursorMenu)
+        pref("Ripple on Click", "ripple", "toggle", on: pf.ripple, in: cursorMenu)
+        pref("Squish on Click", "squish", "toggle", on: pf.squish, in: cursorMenu)
+        pref("“\(Variant.cuaSession)” Label Under the Cursor", "cursorLabel", "toggle", on: pf.cursorLabel, in: cursorMenu)
+        cursorMenu.addItem(.separator())
+        cursorMenu.addItem(.sectionHeader(title: "Pause After a Click"))
+        for v in Prefs.ClickPause.allCases {
+            pref(v.name, "clickPause", v.rawValue, on: pf.clickPause == v, in: cursorMenu)
+        }
+        cursorMenu.addItem(.separator())
+        item("Preview the Motion", o.state.busy ? nil : #selector(previewCursor), in: cursorMenu)
+        item("Reset Cursor to Defaults", #selector(resetCursor), in: cursorMenu)
+        let cursorItem = NSMenuItem(title: "Cursor: \(pf.cursorSpeed.name) · \(pf.cursorStyle.name)", action: nil, keyEquivalent: "")
+        cursorItem.submenu = cursorMenu
+        menu.addItem(cursorItem)
+
+        // Look & Feel: personality, the orb's pace, sounds and animations.
+        let lookMenu = NSMenu()
+        lookMenu.addItem(.sectionHeader(title: "Personality"))
+        for v in Prefs.Personality.allCases {
+            pref("\(v.name)  (\(v.note))", "personality", v.rawValue, on: pf.personality == v, in: lookMenu)
+        }
+        lookMenu.addItem(.separator())
+        lookMenu.addItem(.sectionHeader(title: "Orb Energy"))
+        for v in Prefs.OrbEnergy.allCases {
+            pref(v.name, "orbEnergy", v.rawValue, on: pf.orbEnergy == v, in: lookMenu)
+        }
+        lookMenu.addItem(.separator())
+        lookMenu.addItem(.sectionHeader(title: "Animations"))
+        pref("Idle Buddy (the orb plays in the notch)", "idleBuddy", "toggle", on: pf.idleBuddy, in: lookMenu)
+        pref("Done Ring When a Task Finishes", "doneRing", "toggle", on: pf.doneRing, in: lookMenu)
+        pref("Fold Into the Notch on Desktop Switch", "notchFold", "toggle", on: pf.notchFold, in: lookMenu)
+        lookMenu.addItem(.separator())
+        lookMenu.addItem(.sectionHeader(title: "Sounds"))
+        pref("“Heard You” Tick", "heardTick", "toggle", on: pf.heardTick, in: lookMenu)
+        pref("Pop When the Panel Opens", "openPop", "toggle", on: pf.openPop, in: lookMenu)
+        pref("Pop When a Gesture Lands", "gesturePop", "toggle", on: pf.gesturePop, in: lookMenu)
+        lookMenu.addItem(.separator())
+        item("Reset Look & Feel", #selector(resetLook), in: lookMenu)
+        let lookItem = NSMenuItem(title: "Look & Feel", action: nil, keyEquivalent: "")
+        lookItem.submenu = lookMenu
+        menu.addItem(lookItem)
+
         let voiceMenu = NSMenu()
+        voiceMenu.addItem(.sectionHeader(title: "Speaking Speed"))
+        for v in Prefs.VoiceSpeed.allCases {
+            pref(v.name, "voiceSpeed", v.rawValue, on: pf.voiceSpeed == v, in: voiceMenu)
+        }
+        voiceMenu.addItem(.separator())
         let sel = VoiceIO.selected
         let kk = Kokoro.shared
         item(kk.installed ? "Natural — Kokoro (open source)" + (kk.ready ? "" : " · loading…") : "Natural voices: not installed", nil, in: voiceMenu)
@@ -6251,6 +6340,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func showWelcome() { Welcome.shared.show() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
     @objc func toggleMute() { Ollie.shared.muted.toggle() }
+    @objc func setPref(_ sender: NSMenuItem) {
+        guard let kv = sender.representedObject as? String, let eq = kv.firstIndex(of: "=") else { return }
+        let key = String(kv[..<eq])
+        Prefs.shared.set(key, String(kv[kv.index(after: eq)...]))
+        olog("prefs: \(key)=\(Prefs.shared.value(key))")
+        // Hear the new pace right away.
+        if key == "voiceSpeed" { Ollie.shared.io.speak("This is how fast I'll talk now.", voice: VoiceIO.selected) }
+    }
+    @objc func previewCursor() { Prefs.shared.previewCursor() }
+    @objc func resetCursor() { Prefs.shared.resetCursor() }
+    @objc func resetLook() { Prefs.shared.resetLook() }
     @objc func pickTheme(_ sender: NSMenuItem) { withAnimation { ThemeStore.shared.theme = Theme.all[sender.tag] } }
     #if !OLLIE_LOCAL
     @objc func pickSpeed(_ sender: NSMenuItem) { Ollie.shared.setBrain(preset: AgentBridge.Speed.allCases[sender.tag]) }

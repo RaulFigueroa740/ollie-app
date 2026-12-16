@@ -298,6 +298,7 @@ final class CuaClient {
         }
         var env = ProcessInfo.processInfo.environment
         env["OLLIE_CUA_SESSION"] = Variant.cuaSession
+        env["OLLIE_CURSOR_PREFS"] = Prefs.cursorFile
         p.environment = env
         let out = Pipe(), inp = Pipe()
         p.standardOutput = out
@@ -478,6 +479,10 @@ final class LocalBridge {
         system = ""
     }
 
+    /// A setting that changes the prompt (menu → Look & Feel → Personality): the next request rebuilds it.
+    private var personaStale = false
+    func reloadPersona() { personaStale = true }
+
     func send(_ text: String, image: Data? = nil, note: String? = nil) {
         guard !busy else { return }
         if !messages.isEmpty, Date().timeIntervalSince(lastActivity) > freshAfter || contextTokens > Ollama.numCtx * 3 / 4 {
@@ -506,6 +511,7 @@ final class LocalBridge {
                 return
             }
             let model = Ollama.model!
+            if self.personaStale { self.personaStale = false; self.system = "" }
             if self.system.isEmpty { self.system = Self.systemPrompt(fresh: self.messages.isEmpty) }
             var msg: [String: Any] = ["role": "user", "content": note.map { text + "\n" + $0 } ?? text]
             if let image {
