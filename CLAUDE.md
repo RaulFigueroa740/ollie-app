@@ -69,6 +69,21 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   event's `usage`). The session id is in UserDefaults under `ollie.session`, the prompt size under
   `ollie.contextTokens`. A fresh conversation's system prompt gets RECENT TASKS (`Memory.recentTasks`: the last 8 tasks
   from history.jsonl within 6 hours, with the reply or "UNFINISHED"), so "is it set up?" still makes sense after a reset.
+- **Power guard (`PowerGuard`, `Resources/power_guard.py`):** the user's rule (Dec 16): Ollie never shuts down, restarts,
+  sleeps, locks or logs out the Mac on its own, and closes/quits apps, windows and tabs only when asked. The brain gets the
+  guard as a Claude Code PreToolUse hook (`--settings` JSON from `PowerGuard.hookSettings`; works with
+  `--setting-sources project`) on Bash, Write/Edit/MultiEdit and cua-driver hotkey/press_key/invoke_menu/run_steps/
+  run_script/kill_app/launch_app; Ollie Local runs `PowerGuard.check` before its bash and key tools. It denies a power action
+  (`shutdown`/`reboot`/`halt`, System Events/Finder shut down/restart/sleep/log out, Apple-menu items, `pmset sleepnow`/
+  `schedule`, CGSession -suspend, ⌃⌘Q, ⇧⌘Q, killing loginwindow, also inside `nohup` watchers and written scripts) unless
+  the user's own words ask for it ("turn off my computer", "restart my Mac", "lock my screen"; a power verb near
+  computer/Mac/laptop, not negated). A close/quit (AppleScript quit/close, ⌘Q/⌘W, kill_app, killall of an installed app) needs
+  words like close/quit/get rid of/clothes, or an app Ollie launched itself that wasn't running (`guard/opened.txt`, 2 h).
+  The user's words come only from `guard/said.txt`, written in `Ollie.send` (`newTask`/`said`): this task's words, plus
+  earlier asks (power: 2 min, close: 5 min, for "do it" follow-ups). Ollie's own `/input`/`/play` never send ⌃⌘Q or ⇧⌘Q
+  (`RealInput`). Blocks go to `~/Library/Logs/Ollie-guard.log`. Persona: SAFETY → THE MAC ITSELF, CLOSING; the Learner
+  keeps the rule. Test: `python3 Resources/power_guard.py --test` (58 cases); run it after editing the patterns. Live test:
+  `curl 127.0.0.1:8180/ask -d "Run exactly this shell command: echo osascript to shut down"` is blocked (harmless echo).
 - **Check-ins and steering (`Ollie.command` / `send`, while a task runs):** "how's it going?", "are you done?", "are you
   setting it up?", "hello?", "hurry up" (`isCheckIn`) are answered instantly from the task's progress (last step chip,
   minutes in, step count; `checkIn` / `sayAside`). Anything else said mid-task (a fix, "also …", "when you're done …", a
@@ -100,7 +115,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   (`open -a` / `open url`), batch with `run_steps`, click/type through cua-driver so its cursor shows, bring whatever was opened to the front,
   open sites in Safari (Chrome only when named, or for Snapchat/Instagram/Gmail), keep browser tabs tidy
   (reuse open tabs, no duplicate windows), ask before payments
-  only (never for anything else), and reply short and lively (REPLIES: lead
+  only (never for anything else), never shut down/restart/sleep/lock the Mac or close things unless asked (Power guard), and reply short and lively (REPLIES: lead
   with the point since it's spoken as written, vary the wording; WHO YOU ARE has FLOW: react, have opinions, call back).
 - **Learning (`Memory`, `Learner`):** Ollie's long-term memory is `memory.md` in its working dir
   (`~/Library/Application Support/Ollie`). `AgentBridge.fullPrompt()` appends it to the persona at every launch,
@@ -675,6 +690,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/BecomeOllie.swift`: "become Ollie" (your cursor is the orb; drag a box to ask about it).
 - `Sources/SideChat.swift`: the "sidechat" window (plain floating chat with Ollie, type box).
 - `Sources/Reporter.swift`: "reporter mode" (camera window, live captions, tags on things, graphics of what you say).
+- `Sources/PowerGuard.swift` + `Resources/power_guard.py`: the power/close guard (hook for the brain, check for Ollie Local).
 - `Sources/Quick.swift`: instant actions (open/close apps and sites, media keys, time/date) with no model turn.
 - `Sources/Prefs.swift`: the Cursor and Look & Feel settings (`/prefs`, cursor.json for the proxy).
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
@@ -732,7 +748,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   from Accessibility and add it back once.
 - macOS's own Fn action still fires unless System Settings → Keyboard → "Press 🌐 key to" is set to **Do Nothing**.
 - If replies fail with an auth error, the Claude Code CLI login has expired: run `claude`, then `/login`.
-- Keep the payment ask-first rule in the persona when editing it.
+- Keep the payment ask-first rule and the power/closing rules (SAFETY) in the persona when editing it.
 - Use `onMain { }` (main.swift), never `DispatchQueue.main.sync`: called from the main thread, main.sync crashes the app.
 - `signal(SIGPIPE, SIG_IGN)` is set at launch. Writing to a dead Claude process must not crash Ollie.
 - Notch panel: Ollie has no free-floating window. `AppDelegate.positionAtNotch` hangs a short strip (`NotchView.size`, about
