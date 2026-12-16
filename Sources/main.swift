@@ -1713,6 +1713,24 @@ final class AgentBridge {
     - The reply is "ok …"/"drawn …"/"shown …" on success, or "error: …" telling you what to fix.
     - Showing something is not opening something: don't bring any app forward for it.
 
+    MAKING GAMES ("make me a game", "build a snake game", "code a game I can play")
+    - A game you make is played RIGHT ON THE USER'S SCREEN as an overlay, never in Safari, Chrome or a tab. Never `open` \
+    the file. Write ONE self-contained HTML file (inline JS/CSS, canvas or DOM, no downloads) to \
+    ~/Documents/Ollie/games/<name>.html with Write, then put it up:
+      curl -s "localhost:8180/game?file=$HOME/Documents/Ollie/games/<name>.html"
+      It fills the whole screen on a transparent window that has the keyboard and mouse at once (no click to start needed). \
+    Leave the page background transparent so the game sits on top of the user's real screen; draw the game's things \
+    (player, enemies, ball, score) with solid colors so they read over anything. If the game needs a board, give it a \
+    solid box, not a full-screen background. Size from innerWidth/innerHeight and handle resize.
+    - Include: the controls in one small line at the start, a score, game over with "press Space to play again", and \
+    focus-free input (window keydown/keyup, preventDefault on arrows and Space). Esc is taken: it closes the game. \
+    Use requestAnimationFrame with time-based movement. Keep it plain and original (no copied characters or names).
+    - The page has ollie.close() and ollie.say("text") (Ollie says it out loud once free; e.g. a new high score). \
+    Keep high scores in localStorage.
+    - Reply in one line with the controls ("Snake's up. Arrow keys, Esc to quit."). "Close the game": \
+    curl -s "localhost:8180/game?close=1"; "back to the game" after switching apps: &show=1. A change to the game: Edit \
+    the file and run the same /game call again.
+
     ANSWERS ON SCREEN (about what the user is looking at)
     - When the user asks about what's on their screen: a page, an article, an email, a doc, a chart, a form, a window     ("summarize this article", "what does this email want", "what's important here", "where do I click to…", "which one is     cheapest", "explain this", "is anything wrong here"), answer right next to it with ONE /point call, after reading it     (WHAT'S ON MY SCREEN). Don't use /show or /draw for these.
       curl -s localhost:8180/point --data-binary @- <<'JSON'
@@ -2310,6 +2328,7 @@ final class AgentBridge {
                 if cmd.contains(port + "/clear") { return ("eye.slash", "Clearing the screen") }
                 if cmd.contains(port + "/point") { return ("hand.point.up.left", "Pointing it out") }
                 if cmd.contains(port + "/show") { return ("checklist", "Showing it on screen") }
+                if cmd.contains(port + "/game") { return ("gamecontroller", "Putting the game on screen") }
                 if cmd.contains(port + "/draw") { return ("scribble.variable", "Drawing on screen") }
                 if cmd.contains(port + "/track") { return ("hand.raised", "Tracking you live") }
                 if cmd.contains(port + "/look") { return ("eye", "Looking") }
@@ -3069,6 +3088,8 @@ final class Ollie: ObservableObject {
             olog("ignored ack: \(text)")
             return
         }
+        if GameOverlay.shared.loaded, Self.gameClosePhrases.contains(norm) { GameOverlay.shared.close(); return }
+        if GameOverlay.shared.loaded, Self.gameShowPhrases.contains(norm) { GameOverlay.shared.reveal(); return }
         if Stocks.closePhrases.contains(norm) { Stocks.shared.hide(); return }
         if !agent.isRunning, let st = Stocks.spoken(norm) { stock(text, st.queries, range: st.range, add: st.add); return }
         // "How's it going?" / "are you done?" / "hello?" while working: answer, keep working.
@@ -3078,6 +3099,12 @@ final class Ollie: ObservableObject {
         if !agent.isRunning, !agent.steerPending, let q = Quick.match(text) { quick(text, q); return }
         send(text)
     }
+
+    /// "Close the game" / "back to the game" while a game Ollie made is loaded (`GameOverlay`).
+    static let gameClosePhrases: Set<String> = ["close the game", "close game", "close my game", "quit the game", "quit game",
+        "exit the game", "exit game", "end the game", "end game", "stop the game", "i'm done playing", "im done playing", "done playing"]
+    static let gameShowPhrases: Set<String> = ["back to the game", "show the game", "show me the game", "open the game",
+        "bring back the game", "bring the game back", "resume the game", "resume game", "the game"]
 
     /// Instant actions done since the brain last heard from us: told to it with the next ask, so "close it" works.
     private var quickDone: [String] = []
@@ -5947,6 +5974,39 @@ final class ScreenServer {
             let size = onMain { ScreenShow.targetScreen()?.frame.size ?? .zero }
             DispatchQueue.main.async { ScreenShow.shared.draw(html, seconds: secs) }
             text = "drawn on a \(Int(size.width))x\(Int(size.height)) screen, \(secs > 0 ? "for \(Int(secs))s" : "until cleared")"
+        case "/game":
+            // A game Ollie made, played right on the screen: transparent full-screen window that takes keys and mouse.
+            let q = Self.query(path)
+            if q["close"] == "1" { DispatchQueue.main.async { GameOverlay.shared.close() }; text = "game closed"; break }
+            if q["show"] == "1" {
+                let ok = onMain { GameOverlay.shared.loaded }
+                if ok { DispatchQueue.main.async { GameOverlay.shared.reveal() } }
+                text = ok ? "game back on screen" : "error: no game is loaded"
+                break
+            }
+            if method == "GET", q["file"] == nil {
+                let (on, t) = onMain { (GameOverlay.shared.loaded, GameOverlay.shared.title) }
+                text = on ? "playing: \(t.isEmpty ? "untitled" : t)" : "no game"
+                break
+            }
+            let html = String(decoding: body, as: UTF8.self)
+            var file: URL?
+            if let f = q["file"], !f.isEmpty {
+                let u = URL(fileURLWithPath: (f as NSString).expandingTildeInPath)
+                guard FileManager.default.fileExists(atPath: u.path) else {
+                    status = "400 Bad Request"; text = "error: no file at \(u.path)"; break
+                }
+                file = u
+            } else if html.trimmed.isEmpty {
+                status = "400 Bad Request"
+                text = "error: send the game's HTML as the body, or ?file=/path/game.html"
+                break
+            }
+            let secs = q["seconds"].flatMap(Double.init).map { max(0, $0) } ?? 0
+            let title = q["title"] ?? file?.deletingPathExtension().lastPathComponent ?? ""
+            let size = onMain { ScreenShow.targetScreen()?.frame.size ?? .zero }
+            DispatchQueue.main.async { GameOverlay.shared.open(html: file == nil ? html : nil, file: file, title: title, seconds: secs) }
+            text = "game on screen (\(Int(size.width))x\(Int(size.height)) points, whole screen), it has the keyboard and mouse; Esc or the x closes it"
         case "/track":
             let html = String(decoding: body, as: UTF8.self)
             if html.trimmed.isEmpty {
@@ -6113,13 +6173,13 @@ final class ScreenServer {
                 status = "400 Bad Request"; text = "error: \(error.localizedDescription)"
             }
         case "/clear":
-            DispatchQueue.main.async { ScreenShow.shared.clear(); Pointer.shared.clear() }
+            DispatchQueue.main.async { ScreenShow.shared.clear(); Pointer.shared.clear(); GameOverlay.shared.close() }
             text = "cleared"
         case let r where r == "/claude" || r.hasPrefix("/claude/"):
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /point, /draw, /track, /input, /play, /video, /clear, GET /look, /shot, /wait, /pick, /copy, /record, /post, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
+            text = "use POST /show, /point, /draw, /game, /track, /input, /play, /video, /clear, GET /look, /shot, /wait, /pick, /copy, /record, /post, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"

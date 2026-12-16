@@ -164,6 +164,16 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   - Everything else (labels, drawings, a stick figure waving, any animation): `POST /draw?seconds=N` with an HTML body
     the agent writes (SVG/CSS/JS). It's loaded into a transparent, click-through, full-screen `WKWebView`, with nothing
     added around it. The user wants these plain and exactly as described: no glass, gradients, glows or sparkles.
+  - Games Ollie makes (`GameOverlay`, `Sources/GameOverlay.swift`): `GET /game?file=<html>` (or `POST /game` with the HTML
+    body; `title=`, `seconds=` default 0 = until closed) puts the game on the user's real screen, never in a browser tab (the
+    user's ask: "play it on my literal screen"). A transparent full-screen **non-activating `NSPanel`** (level mainMenu+1,
+    under the notch) that takes keys and mouse: `NSApp.activate` is refused for a request-started window (Safari kept the
+    keys), but a non-activating panel becomes key without Ollie being the active app. Esc (local monitor), a small × top
+    right, "close the game", `/game?close=1` or `/clear` close it; the keyboard going to another app tucks it away
+    (`didResignKey` with no Ollie key window), "back to the game" / `&show=1` brings it back as it was. Page API:
+    `ollie.close()`, `ollie.say(text)` (→ `sayWhenFree`); base URL `~/Documents/Ollie/games` (localStorage). Persona: MAKING
+    GAMES (one HTML file in that folder, transparent background, Space to replay). Verified Dec 16: arrow key reached the
+    page over Safari, Esc closed it. Not yet run end to end from a spoken "make me a game".
   - Effects (confetti, fireworks, sparkles, hearts, snow, glow, ripple) via `/show {"effect": …}` only when the user
     names one. `POST /clear` hides everything (also `/point` notes and marks). Bad input returns `error: …`.
 - **Precise eyes and real hands (`Shot`, `InputRunner`, `Play`, in `Sources/Play.swift`):** what lets the brain play games
@@ -632,6 +642,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/Video.swift`: narrated videos (`/video`), HTML → picture, screen recording (`/record`).
 - `Sources/Post.swift`: posting to X in one call (`/post`).
 - `Resources/find_file.py`: finds files from spoken words.
+- `Sources/GameOverlay.swift`: games Ollie makes, played on screen (`/game`).
 - `Sources/Play.swift`: precise eyes and real hands (`/shot`, `/wait`, `/input`) and the `/play` reflex loop for games.
 - `Sources/Pointer.swift`: answers on screen (`/point`: note beside the window, highlights/circles/arrows on found text).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
