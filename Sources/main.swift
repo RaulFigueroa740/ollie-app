@@ -2321,6 +2321,7 @@ final class Ollie: ObservableObject {
     private static let eyesOnPhrases: Set<String> = ["eyes on", "open your eyes", "watch my hand", "watch my hands", "gesture mode", "start gestures", "sight on", "sight"]
     private static let eyesCalibratePhrases: Set<String> = ["calibrate eyes", "calibrate my hand", "learn my hand", "teach gestures", "train gestures", "recalibrate", "learn my gestures", "redo gestures", "onboarding"]
     private static let eyesOffPhrases: Set<String> = ["eyes off", "close your eyes", "stop watching", "stop gestures", "gestures off", "sight off"]
+    private static let eyesPracticePhrases: Set<String> = ["practice gestures", "practice my gestures", "gesture practice", "practice eyes", "test gestures", "test my gestures", "try gestures"]
     private static let becomeOffPhrases: Set<String> = ["become me", "stop being ollie", "stop being olly", "un become", "unbecome",
                                                         "normal cursor", "back to normal", "my cursor back", "give me my cursor back",
                                                         "exit ollie mode", "ollie mode off", "box mode off", "stop boxing", "exit box mode"]
@@ -2475,6 +2476,7 @@ final class Ollie: ObservableObject {
         if Self.eyesOnPhrases.contains(norm) { setEyes(true); return }
         if Self.eyesOffPhrases.contains(norm) { setEyes(false); return }
         if Self.eyesCalibratePhrases.contains(norm) { Eyes.shared.calibrate(); return }
+        if Self.eyesPracticePhrases.contains(norm) { Eyes.shared.practice(); return }
         if let th = Theme.spoken(norm) {
             withAnimation(.easeInOut(duration: 0.35)) { ThemeStore.shared.theme = th }
             add(ChatItem(kind: .ollie, text: "\(th.name) theme on."))
@@ -2707,7 +2709,7 @@ final class Ollie: ObservableObject {
         guard on != Eyes.shared.isOn else { return }
         if on {
             Eyes.shared.start()
-            announce("Eyes on.", chat: "Eyes on: 👍 Chrome · ✊ close all · ✋ swipe windows · ☝️ point, 🤏 click · flick ☝️ up/down")
+            announce("Eyes on.", chat: "Eyes on: 🤌→🖐 throw opens Google · ✋ swipe windows, scroll · 🤏 comments, hold + move for volume · 🤘 play/pause · ✊ close all · 🫰 off")
         } else {
             Eyes.shared.stop()
             announce("Eyes off.")
@@ -5260,15 +5262,18 @@ final class ScreenServer {
                 text = "error: \(error.localizedDescription)"
             }
         case "/eyes":
-            // ?on=1 / ?on=0 turns Ollie's eyes (camera hand gestures) on or off; no query = status.
+            // ?on=1 / ?on=0 turns Ollie's eyes (camera hand gestures) on or off; ?calibrate=1 runs the onboarding again;
+            // ?practice=1 names gestures without running them for 30 s; no query = status.
             let on = Self.query(path)["on"]
             let cal = Self.query(path)["calibrate"] != nil
+            let practice = Self.query(path)["practice"] != nil
             let now: Bool = DispatchQueue.main.sync {
                 if cal { Eyes.shared.calibrate() }
+                else if practice { Eyes.shared.practice() }
                 else if let on { Ollie.shared.setEyes(on == "1" || on == "true") }
                 return Eyes.shared.isOn
             }
-            text = now ? "eyes on: thumbs up opens Chrome, a close-up fist held 1 s closes everything, swipe sideways switches windows, swipe up/down scrolls, pinch opens or closes YouTube comments, snap turns eyes off" : "eyes off"
+            text = now ? "eyes on: fingertips together then thrown open at the screen opens Google Chrome, open hand held still then swiped sideways switches windows, swiped up/down scrolls, pinch and let go opens or closes YouTube comments, pinch and move up/down changes the volume, rock on plays/pauses, a close-up fist held 1 s closes everything, snap turns eyes off" : "eyes off"
         case "/become":
             // ?on=1 / ?on=0 turns "become Ollie" on or off (the user's cursor is Ollie; boxes ask Ollie); no query = status.
             let on = Self.query(path)["on"]
@@ -5688,6 +5693,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item(Learner.shared.running ? "Learning…" : "Learn From Recent Tasks", Learner.shared.running ? nil : #selector(learnNow))
         item("Open Ollie's Memory", #selector(openMemory))
         item("Eyes: Hand Gestures  (triple-tap \(k))", #selector(toggleEyes), on: Eyes.shared.isOn)
+        item("Teach Ollie My Gestures Again", #selector(teachEyes))
+        item("Practice Gestures  (nothing runs for 30 s)", #selector(practiceEyes))
         item("Become Ollie  (double-tap \(k))", #selector(toggleBecome), on: BecomeOllie.shared.isOn)
         item("Side Chat  (say “sidechat”)", #selector(toggleSideChat), on: SideChat.shared.isOn)
         item("Stocks  (say “Apple stock”)", #selector(toggleStocks), on: Stocks.shared.isOn)
@@ -5807,6 +5814,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         NSWorkspace.shared.open(URL(fileURLWithPath: Memory.file))
     }
     @objc func toggleEyes() { Ollie.shared.toggleEyes() }
+    @objc func teachEyes() { Eyes.shared.calibrate() }
+    @objc func practiceEyes() { Eyes.shared.practice() }
     @objc func toggleBecome() { Ollie.shared.toggleBecome() }
     @objc func toggleSideChat() { SideChat.shared.toggle() }
     @objc func toggleStocks() { Stocks.shared.toggle() }
@@ -5861,6 +5870,10 @@ if CommandLine.arguments.contains("--local-ask") {
     LocalBridge.runHeadless(a.indices.filter { a[$0] == "--local-ask" && $0 + 1 < a.count }.map { a[$0 + 1] })
 }
 #endif
+// `Ollie --eyes-selftest`: run the gesture engine, the onboarding and its self-tuning on made-up hands, then quit.
+// `Ollie --eyes-fit`: learn again from the saved onboarding recording (after the recognizer changed), then quit.
+if CommandLine.arguments.contains("--eyes-selftest") { exit(GestureTest.run() ? 0 : 1) }
+if CommandLine.arguments.contains("--eyes-fit") { exit(GestureTest.refit() ? 0 : 1) }
 if let i = CommandLine.arguments.firstIndex(of: "--theme-sheet"), i + 1 < CommandLine.arguments.count {
     let saved = ThemeStore.shared.theme
     MainActor.assumeIsolated { ThemeSheet.render(to: CommandLine.arguments[i + 1]) }
