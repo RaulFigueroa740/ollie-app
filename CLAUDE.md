@@ -227,6 +227,25 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   replies, step lines), a status line (listening / thinking / the current step), and a type box; typed text goes through
   `Ollie.typed` → `command`, so it works like speaking. A stop button shows while Ollie works. Floating, on every desktop,
   non-activating, movable by its background, resizable; its frame is saved (`OllieSideChat`). Esc, the × or "close sidechat" hides it.
+- **Reporter mode (`Reporter`, in `Sources/Reporter.swift`):** say "reporter mode" (also "go live", "news mode"; `Reporter.match`
+  in `Ollie.command`), menu → Reporter Mode, or `GET /reporter?on=1|0` on 127.0.0.1:8180, and a big 16:9 window (titled, resizable,
+  can go full screen) shows the camera mirrored (`AVCaptureVideoPreviewLayer`, aspect fill) with a plain overlay (`ReporterOverlay`):
+  a LIVE bug + timer, **live captions** of everything said (hands-free, no Fn), **tags** on things in view, and **graphics** of what
+  you talk about on the right. Captions: its own `AVCaptureSession` with the mic (`AVCaptureAudioDataOutput` → on-device
+  `SFSpeechAudioBufferRecognitionRequest`, punctuation on), a new segment after every 1.1 s pause (and every 50 s of quiet), so it
+  runs indefinitely; two lines, fade after 3.5 s. Fn speech to Ollie (`pttActive`) and Ollie's own voice (`ollieSpeaking`, set from
+  `io.onSpeakingChanged`, plus a 1.2 s tail) are dropped, not captioned. Tags: Vision 4×/s (faces, objectness saliency → each box
+  classified with `VNClassifyImageRequest` on its region, vague labels like "indoor"/"people" skipped, heads skipped; animals),
+  matched frame to frame by overlap, shown after 2 frames. Graphics: each finished segment (or every 14 words of a long run) goes to
+  `ReporterBrain`, a warm `claude -p --model haiku --tools ""` stream-json process (reply read from the assistant event; restarted
+  every 40 asks; Ollie Local uses `LocalBridge.complete`), which answers `{"g": null}` or one of photo (Wikipedia search → lead
+  image + description), map (CLGeocoder + MKMapSnapshotter, dark, red dot), stat (big number), list, stock (`Stocks.resolve/fetch`,
+  1D sparkline), name (lower third: "I'm Raul, reporting live"), label ("this is my new camera" → "New camera" pinned on the biggest
+  non-head thing in view, else under the face, 20 s). One graphic at a time (10 s, stat 7 s); topics already shown aren't repeated.
+  ~0.7–2 s per ask (longer when queued); maps take ~3 s. Said to Ollie while on: "labels off/on", "captions off/on", "clear
+  graphics". "That's a wrap" / "exit reporter mode" (on camera or to Ollie), Esc or the window's × ends it. Turning it on turns Eyes
+  off (same camera). Needs Camera, Microphone, Speech Recognition. Test without talking:
+  `curl '127.0.0.1:8180/reporter' --get --data-urlencode 'say=The Eiffel Tower is 330 meters tall'`.
 - **Stocks (`Stocks`, `StockCard`, in `Sources/Stocks.swift`):** live prices and a chart in small plain windows (340×250,
   solid dark box, green/red only for up/down), one per stock, crypto, ETF or index, stacked top-right (then a column to the left;
   up to 6). Say "Apple stock", "Apple, Tesla and Nvidia stock", "add Microsoft stock" / "also bitcoin stock" (keeps the open ones),
@@ -417,6 +436,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
 - `Sources/EyesCoach.swift`: the onboarding window (hand skeleton, progress). `Sources/GestureTest.swift`: `--eyes-selftest`.
 - `Sources/BecomeOllie.swift`: "become Ollie" (your cursor is the orb; drag a box to ask about it).
 - `Sources/SideChat.swift`: the "sidechat" window (plain floating chat with Ollie, type box).
+- `Sources/Reporter.swift`: "reporter mode" (camera window, live captions, tags on things, graphics of what you say).
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
 - `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
 - `Resources/avatar/`: the 3D head (`head.js`, three.js), `welcome.html`, the talking-head page, `make_head.py`.

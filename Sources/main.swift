@@ -2478,6 +2478,7 @@ final class Ollie: ObservableObject {
         io.onError = { [weak self] msg in self?.fail(msg) }
         io.onListeningChanged = { [weak self] on in self?.listening = on }
         io.onSpeakingChanged = { [weak self] on in
+            Reporter.shared.ollieSpeaking = on   // Ollie's own voice isn't captioned
             guard let self, !on, self.state == .speaking else { return }
             self.state = self.agent.isRunning ? (self.didWork ? .working : .thinking) : .idle
         }

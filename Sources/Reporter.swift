@@ -39,10 +39,19 @@ final class Reporter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AV
         didSet {
             guard pttActive != oldValue, isOn else { return }
             model.caption = ""
-            dropSegment = pttActive
-            if !pttActive { newSegment() }   // let go: what was said to Ollie is thrown away, captions start fresh
+            dropSegment = pttActive || quietUntil != .distantPast
+            if !pttActive && quietUntil == .distantPast { newSegment() }   // let go: what was said to Ollie is thrown away
         }
     }
+    /// Ollie is talking: that's not you, so the segment is thrown away like a Fn one (2 s tail for the room echo).
+    var ollieSpeaking = false {
+        didSet {
+            guard ollieSpeaking != oldValue, isOn else { return }
+            if ollieSpeaking { model.caption = ""; dropSegment = true; quietUntil = .distantFuture }
+            else { quietUntil = Date().addingTimeInterval(1.2) }
+        }
+    }
+    private var quietUntil = Date.distantPast
     /// The words in the recognizer now were (partly) said to Ollie with Fn: not captioned, not produced.
     private var dropSegment = false
 
@@ -204,7 +213,9 @@ final class Reporter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AV
         }
         s.commitConfiguration()
         session = s
-        DispatchQueue.main.async { self.previewView?.attach(s) }
+        // Attach the preview before starting: adding its connection while startRunning walks them crashes.
+        let on: Bool = DispatchQueue.main.sync { self.previewView?.attach(s); return self.isOn }
+        guard on else { session = nil; return }   // turned off meanwhile
         s.startRunning()
         olog("reporter: camera \(dev.localizedName) running")
     }
@@ -222,9 +233,10 @@ final class Reporter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AV
         lastVision = now
         let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
         visionQ.async {
-            let found = Self.see(pb)
+            let (found, faces) = Self.see(pb)
             DispatchQueue.main.async {
                 self.model.imageSize = CGSize(width: w, height: h)
+                self.model.faces = faces
                 self.model.update(found)
             }
             self.q.async { self.visionBusy = false }
@@ -245,14 +257,15 @@ final class Reporter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AV
         "decoration", "pattern", "games", "hand", "finger", "arm",
     ]
 
-    /// One frame → tags. Runs on visionQ.
-    private static func see(_ pb: CVPixelBuffer) -> [Seen] {
+    /// One frame → tags, and the heads in view (face box grown to cover hair and chin; screen coords). Runs on visionQ.
+    private static func see(_ pb: CVPixelBuffer) -> ([Seen], [CGRect]) {
         let handler = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up)
         let faces = VNDetectFaceRectanglesRequest()
         let salient = VNGenerateObjectnessBasedSaliencyImageRequest()
         let animals = VNRecognizeAnimalsRequest()
         try? handler.perform([faces, salient, animals])
         let faceBoxes = (faces.results ?? []).map { $0.boundingBox }
+        let heads = faceBoxes.map { $0.insetBy(dx: -$0.width * 0.5, dy: -$0.height * 0.5) }
         var out: [Seen] = []
         for a in animals.results ?? [] {
             guard let l = a.labels.first, l.confidence > 0.6 else { continue }
@@ -264,6 +277,7 @@ final class Reporter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AV
             // Skip the person: a box that's mostly the frame, or one built around a face.
             if b.width * b.height > 0.55 { continue }
             if faceBoxes.contains(where: { f in let i = f.intersection(b); return !i.isNull && i.width * i.height > 0.5 * f.width * f.height && b.width * b.height < 4 * f.width * f.height + 0.05 }) { continue }
+            if heads.contains(where: { h in let i = h.intersection(b); return !i.isNull && i.width * i.height > 0.5 * b.width * b.height }) { continue }
             if out.contains(where: { iou(screen(b), $0.box) > 0.4 }) { continue }
             let cls = VNClassifyImageRequest()
             cls.regionOfInterest = b.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
@@ -274,7 +288,7 @@ final class Reporter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AV
             let held = !faceBoxes.isEmpty && b.maxY < 0.95
             out.append(Seen(text: text, box: screen(b), held: held))
         }
-        return out
+        return (out, heads.map(screen))
     }
 
     /// Vision rect (bottom-left origin, raw camera) → top-left origin, mirrored like the preview.
@@ -356,6 +370,10 @@ final class Reporter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AV
     /// Every 0.2 s: a pause (or a long run of words) ends the segment; idle captions fade.
     private func tick() {
         guard isOn else { return }
+        if quietUntil != .distantPast, quietUntil != .distantFuture, Date() > quietUntil {
+            quietUntil = .distantPast
+            if !pttActive { dropSegment = false; model.caption = ""; newSegment() }
+        }
         let quiet = Date().timeIntervalSince(lastChange)
         if !current.isEmpty && quiet > 1.1 { endSegment(); return }
         // Long run without a pause: still give the producer the new words now and then.
@@ -369,7 +387,11 @@ final class Reporter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, AV
     private func endSegment() {
         let said = current.trimmed
         newSegment()
-        if dropSegment && !pttActive { dropSegment = false; model.caption = ""; return }
+        if dropSegment {
+            if !pttActive && quietUntil == .distantPast { dropSegment = false }
+            model.caption = ""
+            return
+        }
         guard !said.isEmpty, !pttActive else { return }
         olog("reporter: heard \"\(said.prefix(80))\"")
         let norm = said.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
@@ -520,6 +542,7 @@ final class ReporterModel: ObservableObject {
         var pinned: Bool         // said out loud ("this is my new camera")
         var seen: Int = 1
         var missed: Int = 0
+        var auto = ""            // what Vision calls it
     }
     struct Graphic: Identifiable {
         enum Kind { case photo, map, stat, list, stock }
@@ -543,6 +566,7 @@ final class ReporterModel: ObservableObject {
     @Published var showCaptions = true
     @Published var startedAt = Date()
     var shown: [String] = []
+    var faces: [CGRect] = []   // heads in view (normalized, top-left origin, mirrored)
 
     private var nextId = 0
     private var pinnedText: (text: String, until: Date)?
@@ -558,6 +582,7 @@ final class ReporterModel: ObservableObject {
     /// New Vision results: keep each tag on its object (by overlap), so labels don't flicker.
     func update(_ found: [Reporter.Seen]) {
         if let p = pinnedText, p.until < Date() { pinnedText = nil; labels.removeAll { $0.pinned } }
+        if found.isEmpty && pinnedText == nil && labels.isEmpty { return }
         guard showLabels else { if !labels.isEmpty { labels = [] }; return }
         var next: [Tag] = []
         var used = Set<Int>()
@@ -568,39 +593,51 @@ final class ReporterModel: ObservableObject {
                 t.box = f.box
                 t.seen += 1
                 t.missed = 0
-                if !t.pinned && t.text != f.text { t.text = f.text }   // the classifier changed its mind
+                t.auto = f.text
+                if !t.pinned { t.text = f.text }   // the classifier may change its mind
                 next.append(t)
             } else {
                 nextId += 1
-                next.append(Tag(id: nextId, text: f.text, box: f.box, pinned: false))
+                next.append(Tag(id: nextId, text: f.text, box: f.box, pinned: false, auto: f.text))
             }
         }
         // Lost for a moment: keep it a few frames.
         for t in labels where !used.contains(t.id) && t.missed < 3 {
             var k = t; k.missed += 1; next.append(k)
         }
-        // A spoken label sits on the thing held up (else the biggest thing in view).
+        // A spoken label sits on the thing held up: the biggest thing in view that isn't a head, else just below the face.
         if let p = pinnedText {
-            next.removeAll { $0.pinned }
-            if let i = next.indices.filter({ next[$0].missed == 0 }).max(by: { score(next[$0]) < score(next[$1]) }) {
+            next.removeAll { $0.pinned && $0.id < 0 }
+            for i in next.indices where next[i].pinned { next[i].pinned = false; next[i].seen = 2; next[i].text = next[i].auto }
+            let things = next.indices.filter { next[$0].missed == 0 && !onHead(next[$0].box) }
+            if let i = things.max(by: { area(next[$0].box) < area(next[$1].box) }) {
                 next[i].text = p.text
                 next[i].pinned = true
                 next[i].seen = 99
+            } else {
+                next.append(Tag(id: -1, text: p.text, box: heldSpot(), pinned: true, seen: 99))
             }
         }
         labels = next
     }
 
-    private func score(_ t: Tag) -> CGFloat { t.box.width * t.box.height }
+    private func area(_ r: CGRect) -> CGFloat { r.width * r.height }
+
+    private func onHead(_ r: CGRect) -> Bool {
+        faces.contains { f in let i = f.intersection(r); return !i.isNull && area(i) > 0.3 * area(r) }
+    }
+
+    /// Where something held up to the camera usually is: under the face (or the middle, with no face in view).
+    private func heldSpot() -> CGRect {
+        guard let f = faces.max(by: { area($0) < area($1) }) else { return CGRect(x: 0.36, y: 0.5, width: 0.28, height: 0.2) }
+        let w = max(f.width, 0.2), y = min(f.maxY + 0.02, 0.75)
+        return CGRect(x: min(max(f.midX - w / 2, 0.02), 0.98 - w), y: y, width: w, height: 0.2)
+    }
 
     /// "This is my new camera" → "New camera" on the thing in view for 20 s.
     func pin(_ text: String) {
         pinnedText = (text, Date().addingTimeInterval(20))
-        if !labels.contains(where: { $0.missed == 0 }) {
-            // Nothing found to stick it on: show it as a tag in the middle for now.
-            nextId += 1
-            labels.append(Tag(id: nextId, text: text, box: CGRect(x: 0.36, y: 0.52, width: 0.28, height: 0.2), pinned: true, seen: 99))
-        }
+        update([])   // shows it now; the next Vision frame moves it onto the thing
     }
 
     func show(_ g: Graphic) {
@@ -818,22 +855,25 @@ enum ReporterMedia {
 
     /// A plain dark map of the place with a dot on it.
     static func map(_ place: String, _ done: @escaping (NSImage?) -> Void) {
-        CLGeocoder().geocodeAddressString(place) { marks, _ in
-            guard let mark = marks?.first, let loc = mark.location else { return done(nil) }
+        CLGeocoder().geocodeAddressString(place) { marks, err in
+            guard let mark = marks?.first, let loc = mark.location else {
+                olog("reporter: couldn't find \"\(place)\" on the map: \(err?.localizedDescription ?? "no match")")
+                return done(nil)
+            }
             let radius = (mark.region as? CLCircularRegion)?.radius ?? 20_000
             let span = min(max(radius * 4, 3_000), 4_000_000)
             let o = MKMapSnapshotter.Options()
             o.region = MKCoordinateRegion(center: loc.coordinate, latitudinalMeters: span, longitudinalMeters: span * 4 / 3)
             o.size = NSSize(width: 640, height: 480)
             o.appearance = NSAppearance(named: .darkAqua)
-            MKMapSnapshotter(options: o).start(with: .main) { snap, _ in
-                guard let snap else { return done(nil) }
+            MKMapSnapshotter(options: o).start(with: .main) { snap, err in
+                guard let snap else { olog("reporter: map snapshot failed: \(err?.localizedDescription ?? "?")"); return done(nil) }
                 let img = snap.image
                 let out = NSImage(size: img.size)
                 out.lockFocus()
                 img.draw(at: .zero, from: .zero, operation: .copy, fraction: 1)
                 let p = snap.point(for: loc.coordinate)
-                let dot = NSRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18)
+                let dot = NSRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)
                 NSColor.white.setFill(); NSBezierPath(ovalIn: dot.insetBy(dx: -3, dy: -3)).fill()
                 NSColor(red: 0.85, green: 0.12, blue: 0.12, alpha: 1).setFill(); NSBezierPath(ovalIn: dot).fill()
                 out.unlockFocus()
