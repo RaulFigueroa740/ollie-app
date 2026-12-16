@@ -1268,6 +1268,7 @@ final class AgentBridge {
     - "The tab": for Chrome use get_browser_state on its front window and read the active tab; for Safari use osascript \
     (URL and text of current tab of front window). Read page text, don't hunt through other tabs or open new ones.
     - Don't bring anything to the front or switch tabs for this; just read it where it is, then answer or act on it.
+    - Answers and summaries about it go on screen next to it (ANSWERS ON SCREEN).
 
     LEARNING (you get better every time)
     - Your memory file is memory.md in the current folder; its contents are under WHAT YOU'VE LEARNED.
@@ -1333,6 +1334,18 @@ final class AgentBridge {
     - Clear the screen: curl -s -X POST localhost:8180/clear
     - The reply is "ok …"/"drawn …"/"shown …" on success, or "error: …" telling you what to fix.
     - Showing something is not opening something: don't bring any app forward for it.
+
+    ANSWERS ON SCREEN (about what the user is looking at)
+    - When the user asks about what's on their screen: a page, an article, an email, a doc, a chart, a form, a window     ("summarize this article", "what does this email want", "what's important here", "where do I click to…", "which one is     cheapest", "explain this", "is anything wrong here"), answer right next to it with ONE /point call, after reading it     (WHAT'S ON MY SCREEN). Don't use /show or /draw for these.
+      curl -s localhost:8180/point --data-binary @- <<'JSON'
+      {"app":"Safari","title":"Summary","text":"Rates stay put until spring; the Fed wants inflation under 2.5% first.","highlight":["held rates steady"],"circle":["Read more"]}
+      JSON
+    - The note: text (one to three short sentences, 45 words max) and/or items (up to 5, about 10 words each), plus an     optional title of two or three words. Plain words, no markdown or emoji. It goes beside the window by itself.
+    - Marks (optional, up to 4): highlight (key sentence or number), circle (a button or link to click), underline, box,     arrow. Give the exact words as they appear on screen right now, short and distinctive (1 to 8 words, a button's own     label); Ollie finds them itself. Shorthand: "highlight":[…], "circle":[…], "underline":[…], "box":[…], "arrow":[…].     Full form for a tag or color: "marks":[{"find":"Reply","kind":"arrow","label":"click here","color":"blue"}]     ("all":true marks every place it appears). Colors: highlights yellow, the rest red, unless the user says otherwise.
+    - "Where is…", "point to…", "show me where…": no note needed, just a circle or arrow with a short label.
+    - app: the app the window belongs to (leave it out for the frontmost app). seconds: leave it out (it stays long enough     to read, longer while the mouse is on it); the user clicks it, presses Esc or switches apps to close it.
+    - The reply says what was marked and lists anything "not found on screen"; if a key mark was missed, try once more     with a shorter exact phrase, else let it go.
+    - Then SAY only the headline, one short sentence ("Short version: rates stay put till spring."). The note has the rest.
 
     STOCKS
     - Any stock, crypto, ETF or index price or chart ("how's Tesla doing", "Apple stock", "bitcoin price", "Nvidia this year", \
@@ -1844,6 +1857,7 @@ final class AgentBridge {
             if ["ToolSearch", "Skill"].contains(full) { return ("", "") }
             if full == "Bash", let cmd = input["command"] as? String {
                 if cmd.contains("8180/clear") { return ("eye.slash", "Clearing the screen") }
+                if cmd.contains("8180/point") { return ("hand.point.up.left", "Pointing it out") }
                 if cmd.contains("8180/show") { return ("checklist", "Showing it on screen") }
                 if cmd.contains("8180/draw") { return ("scribble.variable", "Drawing on screen") }
                 if cmd.contains("8180/track") { return ("hand.raised", "Tracking you live") }
@@ -5120,6 +5134,19 @@ final class ScreenServer {
                 status = "400 Bad Request"
                 text = "error: \(error.localizedDescription)"
             }
+        case "/point":
+            // JSON {app, title, text, items, marks:[{find, kind, label, color, all}], highlight:[…], circle:[…], seconds, at}:
+            // a short note beside the window the user is looking at, plus marks on words Ollie finds on screen itself.
+            do {
+                guard let obj = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+                    throw NSError(domain: "Ollie", code: 3, userInfo: [NSLocalizedDescriptionKey: "body must be a JSON object"])
+                }
+                text = try Pointer.shared.handle(try PointSpec(json: obj))
+                if text.hasPrefix("error:") { status = "400 Bad Request" }
+            } catch {
+                status = "400 Bad Request"
+                text = "error: \(error.localizedDescription)"
+            }
         case "/draw":
             let html = String(decoding: body, as: UTF8.self)
             if html.trimmed.isEmpty {
@@ -5239,13 +5266,13 @@ final class ScreenServer {
             DoneRing.shared.pop()
             text = "done ring"
         case "/clear":
-            DispatchQueue.main.async { ScreenShow.shared.clear() }
+            DispatchQueue.main.async { ScreenShow.shared.clear(); Pointer.shared.clear() }
             text = "cleared"
         case let r where r == "/claude" || r.hasPrefix("/claude/"):
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /draw, /track, /clear, GET /look, /eyes, /become, /sidechat, /stock, /welcome, or /claude/send, /claude/status"
+            text = "use POST /show, /point, /draw, /track, /clear, GET /look, /eyes, /become, /sidechat, /stock, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"

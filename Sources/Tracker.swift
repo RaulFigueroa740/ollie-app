@@ -76,7 +76,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
 
     // MARK: finding what to watch (call off the main thread)
 
-    private static func content() throws -> SCShareableContent {
+    static func content() throws -> SCShareableContent {
         let sem = DispatchSemaphore(value: 0)
         var out: SCShareableContent?, err: Error?
         SCShareableContent.getExcludingDesktopWindows(true, onScreenWindowsOnly: true) { c, e in
@@ -97,7 +97,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     /// The NSScreen holding a global top-left rect's center.
-    private static func screen(for r: CGRect) -> NSScreen? {
+    static func screen(for r: CGRect) -> NSScreen? {
         DispatchQueue.main.sync {
             let ph = NSScreen.screens.first?.frame.height ?? 0
             let c = CGPoint(x: r.midX, y: r.midY)

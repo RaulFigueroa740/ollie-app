@@ -132,7 +132,19 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
     the agent writes (SVG/CSS/JS). It's loaded into a transparent, click-through, full-screen `WKWebView`, with nothing
     added around it. The user wants these plain and exactly as described: no glass, gradients, glows or sparkles.
   - Effects (confetti, fireworks, sparkles, hearts, snow, glow, ripple) via `/show {"effect": …}` only when the user
-    names one. `POST /clear` hides everything. Bad input returns `error: …`.
+    names one. `POST /clear` hides everything (also `/point` notes and marks). Bad input returns `error: …`.
+- **Answers on screen (`Pointer`, in `Sources/Pointer.swift`):** questions about what the user is looking at ("summarize
+  this article", "what does this email want", "where do I click") are answered right next to it. `POST /point` JSON
+  `{app, title, text, items, highlight:[…], circle:[…], underline:[…], box:[…], arrow:[…], marks:[{find, kind, label, color,
+  all}], seconds, at}`. Ollie finds the `find` words itself: it captures what's visible in the window's area (ScreenCaptureKit,
+  display filter minus Ollie's windows, so full-screen apps work) and runs Vision text recognition (`.accurate`, ~0.5–0.8 s);
+  `locate` matches case/punctuation/line-break-insensitively, word-start only, falling back to the first/last 6 words of a long
+  phrase. Marks: yellow marker highlight (sweeps in), red circle/box (draw on), underline, arrow with an optional dark label tag;
+  full-screen click-through window. The note is a plain dark box (300 pt, narrower down to 220 to fit beside the window), placed
+  right/left of the window, else inside it in the first corner that covers no mark (`place`); next to the mark when there's one
+  short note about one thing. It closes after reading time (4 s + words/3, 7–90 s; held while the mouse is on it), on a click,
+  Esc, or switching apps; scrolling fades the marks. The reply lists what was marked and "not found on screen" phrases.
+  Persona: ANSWERS ON SCREEN (read it, one /point call, speak only the headline). Needs **Screen Recording** for marks.
 - **Seeing and tracking (`Tracker`, in `Sources/Tracker.swift`):** the agent can watch a window live (Photo Booth for the
   camera, or any app, or `app=screen` for the whole display) and draw things that follow the user. ScreenCaptureKit captures
   only that window (so Ollie's overlay isn't in the picture) at up to 30 fps, ≤1280 px; Apple Vision finds hands (21 joints,
@@ -356,6 +368,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
 - `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
 - `Resources/avatar/`: the 3D head (`head.js`, three.js), `welcome.html`, the talking-head page, `make_head.py`.
+- `Sources/Pointer.swift`: answers on screen (`/point`: note beside the window, highlights/circles/arrows on found text).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/IdleBuddy.swift`: the idle orb with a face that plays in the line under the notch.
 - `Sources/DoneRing.swift`: the "task done" orb ring pop-up under the notch.
