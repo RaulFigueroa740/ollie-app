@@ -5,7 +5,7 @@ It's push-to-talk: hold Fn and talk, let go to send. Ollie drives the Mac with a
 cursor labeled "Ollie". Task replies are about 8 words; small talk and reports up to three short sentences
 (24 words). Spoken: the first sentence (cut at 18 words), then more while it fits in 26 words / 3 sentences
 (`Ollie.budget`, `spokenParts`). Ollie has a personality (warm, upbeat, playful, conversational flow). Pressing Fn
-while Ollie talks or works cuts it off; talking while it works doesn't (see Check-ins below).
+while Ollie talks or works cuts it off; talking while it works doesn't: the words go into the running task (see Check-ins and steering below).
 
 **Talking back instantly** (release → "heard you" tick at once, real answer ~1.5–2.5 s):
 - *Heard-you tick* (`Ollie.heardSound`): the moment a request goes to the brain, a soft "Tink" plays (half volume).
@@ -48,18 +48,31 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   - Leave MCP tool search on, so tools load on demand. Loading every Cua tool up front
     cost about 117k tokens per request instead of about 16k, and wasn't faster.
 
-  Stop or a barge-in mid-task kills the process and relaunches it with `--resume <session_id>`,
-  so context is kept. A new ask that cuts in is prefixed with `[I cut in while you were still working on: "<old ask>" …]`
-  so the brain answers and finishes the old task when the new words are about it. The next request starts a fresh conversation after 15 minutes idle, or once
+  Stop kills the process and relaunches it with `--resume <session_id>` (the stopped turn's session id is kept even
+  for a brand-new conversation, `pendingSession`), so context is kept. Words said mid-task don't stop it: see
+  Check-ins and steering below. The next request starts a fresh conversation after 15 minutes idle, or once
   the last model call's prompt passed 60k tokens (`freshAboveTokens`, read from each assistant
   event's `usage`). The session id is in UserDefaults under `ollie.session`, the prompt size under
   `ollie.contextTokens`. A fresh conversation's system prompt gets RECENT TASKS (`Memory.recentTasks`: the last 8 tasks
   from history.jsonl within 6 hours, with the reply or "UNFINISHED"), so "is it set up?" still makes sense after a reset.
-- **Check-ins and follow-ups (`Ollie.command`, while a task runs):** "how's it going?", "are you done?", "are you setting
-  it up?", "hello?", "hurry up" (`isCheckIn`) are answered instantly from the task's progress (last step chip, minutes in,
-  step count; `checkIn` / `sayAside`) and the task keeps going. "Also …", "after that …", "when you're done …"
-  (`isFollowUp`) are queued and sent when the task finishes (`sendQueued`, prefixed "[You said you'd do this next…]").
-  Anything else still replaces the task (with the cut-in note above). Stop clears the queue.
+- **Check-ins and steering (`Ollie.command` / `send`, while a task runs):** "how's it going?", "are you done?", "are you
+  setting it up?", "hello?", "hurry up" (`isCheckIn`) are answered instantly from the task's progress (last step chip,
+  minutes in, step count; `checkIn` / `sayAside`). Anything else said mid-task (a fix, "also …", "when you're done …", a
+  question, a new ask) is **steered** into the running task, not a restart: `AgentBridge.steer` writes it to the CLI's stdin
+  as `[Said mid-task, while you work on: "<ask>", then you said "…". See STAY ON TRACK.] <words>`. The CLI hands a message
+  that arrives mid-turn to the model right after the running tool's result (same turn, one `result`), and echoes it back
+  then (`--replay-user-messages` → `steerTaken`, log `steer taken`); one that arrives after the reply runs as the next turn
+  (`.steered(newTurn: true)`, a new episode). Ollie keeps the **mission** (`mission` = the ask that started the task,
+  `missionSaid` = everything said since) for those notes. If a long step holds a steer back (a tool running > 8 s, or 25 s
+  in all; `watchSteer`), it's withdrawn and sent the old way: the task is stopped and the ask goes out with a cut-in note
+  built from the mission (`cutInNote`; it used to quote the previous ask, note and all, so a second cut-in nested the first
+  and cut the newest words off at 300 chars). Bare acks ("okay", "amen") mid-task are ignored unless Ollie just asked
+  something. The persona's STAY ON TRACK says what to do with them: a question → one spoken sentence, keep going; a fix or
+  addition → fold it in, don't start over; a quick unrelated ask → do it, then finish the task; "forget that / instead" →
+  drop it. history.jsonl keeps the words under `said`, and RECENT TASKS shows them ("then added: …"). Tested Dec 16 with
+  `/ask` pairs: "also do Pictures" taken 1.1 s later mid-task; "forget that" said as the reply ended ran as the next turn;
+  a 30 s step fell back to the cut-in after 8 s and the brain did both. Ollie Local does the same in its own loop
+  (`LocalBridge.steer`, taken before the next model call).
 - **Owner vs. other Macs:** `AgentBridge.ownerPersona` and `Memory.ownerSeed` are written for Raul (his name, school portal +
   grades, Vega, Atlas, family chat names, his Chrome profile). On any other account (`isOwner` = `NSUserName()` is
   `yourname`), `forOthers` swaps those for neutral text using the Mac account's own name, drops the portal/Vega lines, and
