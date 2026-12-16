@@ -623,6 +623,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Pick one with the theme row's → arrow in the open notch panel (tap the row to step, right-click for the list), menu → Theme,
   or by voice ("Christmas theme", "next theme"). Stored as `ollie.theme`. `Ollie --theme-sheet out.png` renders every
   theme's open panel and orbs into one image and quits (NSView parts like the text field show as placeholders there).
+  The iPhone app has the same themes (`ios/OlliePhone/Themes.swift`: keep its list in step with Theme.swift): the theme
+  button in the header (its symbol) or Settings → Look picks one; "Same as Mac" (the default) follows the Mac's theme
+  (`themeId` in every `/phone/events` reply, remembered as `macTheme`). The choice is saved on the phone (`theme`).
+  It colors the backdrop (black → the theme's color, its particles), the orb (+ Santa hat), the accent, your chat bubbles
+  and the round buttons; Liquid Glass uses real `glassEffect` (iOS 26+, a material before) over slow color blobs.
 - **Commands (`Ollie.command`):** filler-only input ("um") is ignored, and so is a bare "okay"/"yeah" unless
   Ollie's last reply was a question. Replies like "No response requested." are never shown or spoken.
   **Stop is instant and never steered** (`Ollie.isStop`): "stop", "Ollie stop", "okay stop it now", "stop stop stop",

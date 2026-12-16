@@ -9,6 +9,10 @@ lock on) and the Mac's screen fills the phone. The orb stays in the corner, so y
 for hands-free. What you're saying, what Ollie's doing and its answer show as a caption at the bottom; the keyboard
 button types instead; pinch to zoom. The top-right button (or turning the phone upright) goes back to the chat.
 
+**Themes:** the button left of the screen button (it shows the theme's symbol) picks a look, one at a time: Same as
+Mac (the default, follows the Mac's theme), Aurora, Christmas (snow, Santa hat), Liquid Glass, Sunset, Ocean, Forest,
+Neon, Halloween, Midnight, Candy, Gold, Yellow. Also in Settings → Look. The choice is kept when the app is reopened.
+
 The Mac side is `Sources/PhoneLink.swift` (asking, chat, voice) and `Sources/PhoneScreen.swift` (the live screen).
 
 ## One-time setup

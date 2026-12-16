@@ -460,6 +460,7 @@ final class PhoneLink {
             "busy": o.agent.isRunning,
             "step": o.agent.isRunning ? (o.lastAction ?? "") : "",
             "theme": Self.themeColors(),
+            "themeId": Theme.current.id,
             "lines": new.map { ["seq": $0.seq, "id": $0.id.uuidString, "kind": $0.kind, "text": $0.text, "icon": $0.icon] },
         ]
     }

@@ -19,6 +19,8 @@ struct ContentView: View {
     @Environment(\.verticalSizeClass) private var vSize
     @State private var captionShown = false
     @State private var captionToken = 0
+    @ObservedObject private var themes = ThemeStore.shared
+    private var th: Theme { themes.theme }
 
     /// The phone is sideways: the Mac's screen fills it, with the talk controls on top.
     private var landscape: Bool { vSize == .compact }
@@ -29,8 +31,9 @@ struct ContentView: View {
             else if landscape && showScreen { stage }
             else { main }
         }
-        .background(Color.black.ignoresSafeArea())
-        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(mac) }
+        .background(ThemedBackground(theme: th, particles: !(landscape && showScreen)))
+        .tint(th.accentColor)
+        .sheet(isPresented: $showSettings) { SettingsView().environmentObject(mac).tint(th.accentColor) }
         .onAppear(perform: updateFeed)
         .onChange(of: landscape) { _, _ in
             // Turned mid-hold: the orb that was held is gone, so keep listening hands-free (tap the orb to send).
@@ -80,18 +83,30 @@ struct ContentView: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            Menu {
+                ThemeChoices()
+            } label: {
+                Image(systemName: th.symbol)
+                    .font(.system(size: 17)).foregroundStyle(th.accentColor)
+                    .frame(width: 38, height: 38)
+                    .themedSurface(th, in: Circle(), fill: .clear)
+            }
+            .accessibilityLabel("Look: \(th.name)")
             Button { showScreen.toggle() } label: {
                 Image(systemName: "display")
-                    .font(.system(size: 18)).foregroundStyle(showScreen ? Color.primary : Color.secondary)
+                    .font(.system(size: 17)).foregroundStyle(showScreen ? Color.primary : Color.secondary)
+                    .frame(width: 38, height: 38)
+                    .themedSurface(th, in: Circle(), fill: .clear)
             }
-            .padding(.trailing, 10)
             .accessibilityLabel(showScreen ? "Hide your Mac's screen" : "Show your Mac's screen")
             Button { showSettings = true } label: {
-                Image(systemName: "gearshape").font(.system(size: 18)).foregroundStyle(.secondary)
+                Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(.secondary)
+                    .frame(width: 38, height: 38)
+                    .themedSurface(th, in: Circle(), fill: .clear)
             }
             .accessibilityLabel("Settings")
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 6)
     }
 
     // MARK: landscape
@@ -110,7 +125,7 @@ struct ContentView: View {
                             .foregroundStyle(c.color)
                             .lineLimit(3)
                             .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 10))
+                            .themedSurface(th, in: RoundedRectangle(cornerRadius: 10), fill: Color.black.opacity(0.78))
                             .frame(maxWidth: 520, alignment: .leading)
                             .allowsHitTesting(false)
                             .transition(.opacity)
@@ -122,7 +137,7 @@ struct ContentView: View {
                                 .submitLabel(.send)
                                 .onSubmit(sendDraft)
                                 .padding(10)
-                                .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 10))
+                                .themedSurface(th, in: RoundedRectangle(cornerRadius: 10), fill: Color(white: 0.12))
                             Button(action: sendDraft) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)) }
                                 .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
                         }
@@ -138,16 +153,16 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard")
                             .font(.system(size: 16)).frame(width: 40, height: 40)
-                            .background(Circle().fill(Color.black.opacity(0.6)))
-                            .overlay(Circle().stroke(Color(white: 0.4)))
+                            .themedSurface(th, in: Circle(), fill: Color.black.opacity(0.6))
+                            .overlay(Circle().stroke(Color(white: 0.4)).opacity(th.glass ? 0 : 1))
                     }
                     .foregroundStyle(.white)
                     .accessibilityLabel(typing ? "Hide keyboard" : "Type instead")
                     if mac.busy || mac.speaker.speaking {
                         Button { mac.stop() } label: {
                             Image(systemName: "stop.fill").font(.system(size: 15)).frame(width: 40, height: 40)
-                                .background(Circle().fill(Color.black.opacity(0.6)))
-                                .overlay(Circle().stroke(Color(white: 0.4)))
+                                .themedSurface(th, in: Circle(), fill: Color.black.opacity(0.6))
+                                .overlay(Circle().stroke(Color(white: 0.4)).opacity(th.glass ? 0 : 1))
                         }
                         .foregroundStyle(.white)
                         .accessibilityLabel("Stop")
@@ -191,9 +206,9 @@ struct ContentView: View {
                             .font(.subheadline).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity).padding(.top, 40)
                     }
-                    ForEach(mac.lines) { LineView(line: $0) }
+                    ForEach(mac.lines) { LineView(line: $0, theme: th) }
                     if let p = mac.pending {
-                        LineView(line: .init(id: "pending", seq: 0, kind: "you", text: p, icon: "")).opacity(0.5)
+                        LineView(line: .init(id: "pending", seq: 0, kind: "you", text: p, icon: ""), theme: th).opacity(0.5)
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
@@ -237,7 +252,7 @@ struct ContentView: View {
                         .submitLabel(.send)
                         .onSubmit(sendDraft)
                         .padding(10)
-                        .background(Color(white: 0.12), in: RoundedRectangle(cornerRadius: 10))
+                        .themedSurface(th, in: RoundedRectangle(cornerRadius: 10), fill: Color(white: 0.12))
                     Button(action: sendDraft) { Image(systemName: "arrow.up.circle.fill").font(.system(size: 30)) }
                         .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -250,6 +265,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: typing ? "keyboard.chevron.compact.down" : "keyboard")
                         .font(.system(size: 20)).frame(width: 52, height: 52)
+                        .themedSurface(th, in: Circle(), fill: .clear)
                 }
                 .foregroundStyle(.secondary)
                 .accessibilityLabel(typing ? "Hide keyboard" : "Type instead")
@@ -258,7 +274,8 @@ struct ContentView: View {
                 Spacer()
                 Button { mac.stop() } label: {
                     Image(systemName: "stop.fill").font(.system(size: 18)).frame(width: 52, height: 52)
-                        .background(Circle().stroke(Color(white: 0.35)))
+                        .themedSurface(th, in: Circle(), fill: .clear)
+                        .overlay(Circle().stroke(Color(white: 0.35)).opacity(th.glass ? 0 : 1))
                 }
                 .foregroundStyle(.primary)
                 .opacity(mac.busy || mac.speaker.speaking ? 1 : 0)
@@ -282,8 +299,15 @@ struct ContentView: View {
 
     private var talkButton: some View { talkButton(size: 80) }
 
+    /// The theme's orb colors; a Mac theme this phone doesn't know yet uses the colors the Mac sent.
+    private var orbPalette: [Color] {
+        if themes.following, Theme.named(themes.macTheme) == nil, let p = mac.theme[orbState] { return p }
+        return th.palette(orbState)
+    }
+
     private func talkButton(size: CGFloat) -> some View {
-        OrbView(state: orbState, level: CGFloat(rec.level), palette: mac.theme[orbState] ?? [], size: size)
+        OrbView(state: orbState, level: CGFloat(rec.level), palette: orbPalette, size: size)
+            .overlay { if th.hat { SantaHat(size: size) } }
             .frame(width: size * 1.3, height: size * 1.3)
             .contentShape(Circle())
             .gesture(
@@ -357,6 +381,7 @@ struct ContentView: View {
 /// A chat line: yours on the right, Ollie's on the left, steps and notes small and gray.
 struct LineView: View {
     let line: MacLink.Line
+    var theme: Theme = ThemeStore.shared.theme
 
     var body: some View {
         switch line.kind {
@@ -365,7 +390,8 @@ struct LineView: View {
                 Spacer(minLength: 50)
                 Text(line.text)
                     .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(Color(white: 0.2), in: RoundedRectangle(cornerRadius: 14))
+                    .themedSurface(theme, in: RoundedRectangle(cornerRadius: 14),
+                                   fill: theme.id == "aurora" ? Color(white: 0.2) : theme.accentColor.opacity(0.24))
             }
         case "ollie":
             Text(line.text).frame(maxWidth: .infinity, alignment: .leading).padding(.trailing, 40)
@@ -432,6 +458,13 @@ struct SettingsView: View {
                     Text(mac.paired ? "Your Mac: \(mac.macName)" : "Your Mac")
                 } footer: {
                     Text("Scanning the pairing code on your Mac fills these in.")
+                }
+                Section {
+                    ThemeChoices().pickerStyle(.navigationLink)
+                } header: {
+                    Text("Look")
+                } footer: {
+                    Text("Same as Mac follows the theme your Mac has on.")
                 }
                 Section {
                     Toggle("Speak Ollie's replies", isOn: $mac.speakReplies)

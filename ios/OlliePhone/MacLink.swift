@@ -133,6 +133,7 @@ final class MacLink: ObservableObject {
             let t = th.mapValues { $0.compactMap { UInt32($0, radix: 16) }.map { Color(hex: $0) } }
             if t != theme { theme = t }
         }
+        if let id = o["themeId"] as? String { ThemeStore.shared.macSays(id) }
         let new = (o["lines"] as? [[String: Any]]) ?? []
         for l in new {
             let line = Line(id: l["id"] as? String ?? UUID().uuidString, seq: l["seq"] as? Int ?? 0,
