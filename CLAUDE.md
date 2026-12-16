@@ -16,7 +16,21 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - *No wait for `result`*: the CLI writes a `post_turn_summary` ~1.5 s after every reply before its `result` event
   (can't be turned off). `AgentBridge` ends the turn at the reply's `message_delta` (stop_reason not `tool_use`) and
   swallows the late `result` (`drainingResults`).
-- Test without speaking: `curl 127.0.0.1:8180/ask -d "open calculator"` (handled as if said). The log has ms
+- *Instant actions* (`Quick`, `Sources/Quick.swift`, checked in `Ollie.command` right before the brain, only while no task
+  runs): an ask that is *only* "pull up / open / go to <app or site>", "close / quit <app or site>", pause / play / next /
+  previous, volume up/down, or "what time / day is it" is done right there in ~10–300 ms, no model turn (a model step is
+  1.5–4 s; "pull up X" took 2–21 s and was often said 2–4 times). Any extra words ("pull up X and make a post") go to the
+  brain. Sites open in Safari reusing an open tab for them (AppleScript), Chrome for Gmail/Instagram/Snapchat or "in
+  Chrome"; apps through NSWorkspace (an index of the Applications folders + `appAliases`: camera = Photo Booth, messages,
+  settings…). Logged to history.jsonl (`"quick": true`) and passed to the brain with the next ask as a
+  "[Done instantly by Ollie's quick path …]" note (`quickDone`), so "close it" still knows "it". Owner-only sites (school
+  portal, Vega) are skipped on other Macs. `Ollie --quick-test` checks the matching (nothing is run).
+- *No cold brain when you speak*: a conversation that passed 60k tokens is replaced 1.5 s after its reply, and an idle one
+  after 15 minutes (`freshenWhenIdle`), not at the next ask (that cost seconds, once 14 s+, re-reading a long uncached
+  prompt). `ollie.lastActivity` is saved, so a launch after a long break starts fresh too.
+- The persona's OPENING THINGS says: open is one step, then reply (no sleep, front-app check or screenshot after it).
+- Test without speaking: `curl 127.0.0.1:8180/ask -d "open calculator"` (handled as if said; careful: while a task runs it
+  is steered into that task). The log has ms
   timestamps and a `voice: "…"` line when each clip starts.
 
 ## How it works
@@ -580,6 +594,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/BecomeOllie.swift`: "become Ollie" (your cursor is the orb; drag a box to ask about it).
 - `Sources/SideChat.swift`: the "sidechat" window (plain floating chat with Ollie, type box).
 - `Sources/Reporter.swift`: "reporter mode" (camera window, live captions, tags on things, graphics of what you say).
+- `Sources/Quick.swift`: instant actions (open/close apps and sites, media keys, time/date) with no model turn.
 - `Sources/Prefs.swift`: the Cursor and Look & Feel settings (`/prefs`, cursor.json for the proxy).
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
 - `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
