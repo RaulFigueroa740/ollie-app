@@ -65,7 +65,11 @@ Different:
 - **Controlling the Mac** goes through `bash` plus six small tools that wrap Cua Driver (`list_windows`,
   `read_window`, `click`, `type_text`, `press_keys`, `scroll`). Cua's full tool list is far too big for a small
   model, so `run_steps`, menus and the browser tools aren't offered; the model uses shell commands, AppleScript
-  and keyboard shortcuts instead.
+  and keyboard shortcuts instead. `read_window` finds the window itself (the front one, or a named app's), and
+  the acting tools default to the window read last, so the model never handles window ids.
+- **Act, don't promise**: small models sometimes answer "I'll pull up X!" without doing anything. For a
+  "do something" ask, Ollie Local holds a reply that used no tool (it isn't spoken) and nudges the model once
+  to really do it.
 - **Handing work to the Claude app** ("have Claude…", "read this Claude chat and set it up") is turned off in
   the local brain, since it's a Claude feature.
 - **Quality**: a local model is less reliable than Claude on long multi-step jobs. Bigger models do better.
@@ -75,6 +79,7 @@ Different:
 ```bash
 ~/Applications/Ollie\ Local.app/Contents/MacOS/OllieLocal --local-ask "how much free disk space do I have"
 ```
-Runs asks through the local brain (add more `--local-ask "…"` for a conversation) and prints each step with
-timings. `--persona-local` prints the system prompt the model gets. With the app open,
+Runs asks through the local brain (add more `--local-ask "…"` for a conversation) and prints each step, each
+tool's result and per-round timings. Test runs aren't saved to the task history (so the Learner never learns
+their answers). `--persona-local` prints the system prompt the model gets. With the app open,
 `curl 127.0.0.1:8190/ask -d "open calculator"` works like Ollie's 8180 one.

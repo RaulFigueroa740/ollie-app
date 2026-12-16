@@ -2145,7 +2145,9 @@ final class Learner {
         let input = "CURRENT MEMORY FILE:\n\(Memory.read())\n\nRECENT TASKS (oldest first, JSON lines):\n\(log)"
         olog("learner: learning from \(fresh) new tasks")
         #if OLLIE_LOCAL
-        LocalBridge.complete(system: Self.prompt, user: input) { [weak self] text in
+        let rule = "\n- Never store answers or results (dates, counts, sizes, what was on screen, what a reply said): they go stale. "
+            + "Store only how to do things and facts about the user.\n- Keep every fact from the current memory file unless the log proves it wrong."
+        LocalBridge.complete(system: Self.prompt + rule, user: input) { [weak self] text in
             DispatchQueue.main.async { self?.apply(text ?? "", upTo: upTo) }
         }
         #else
@@ -2190,6 +2192,13 @@ final class Learner {
             olog("learner: no usable result (\(result.prefix(120)))")
             return
         }
+        #if OLLIE_LOCAL
+        // A small model sometimes drops most of the file; keep the old one then.
+        if mem.count < Memory.read().count * 6 / 10 {
+            olog("learner: result dropped too much (\(mem.count) of \(Memory.read().count) chars), kept the old memory")
+            return
+        }
+        #endif
         Memory.write(mem)
         self.learnedUpTo = upTo
         olog("learner: memory updated (\(mem.count) chars)")

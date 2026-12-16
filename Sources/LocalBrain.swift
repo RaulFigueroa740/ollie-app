@@ -436,6 +436,11 @@ final class LocalBridge {
     private var episode: [String: Any]?
     private var episodeStart = Date()
     private var problemShown = false
+    /// This request ran a tool / already got the "you only promised" nudge.
+    private var usedTool = false
+    /// The app read last (read_window), so click/type/keys/scroll go there when the model leaves pid out.
+    private var lastPid: Int?
+    private var nudged = false
 
     // MARK: public surface (same as AgentBridge)
 
@@ -486,6 +491,8 @@ final class LocalBridge {
         turn += 1
         let my = turn
         rounds = 0
+        usedTool = false
+        nudged = false
         lastActivity = Date()
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
@@ -540,6 +547,10 @@ final class LocalBridge {
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         onEvent?(.messageStart)
+        // A "do something" ask should start with a tool call. If the model writes words instead, hold them (don't
+        // speak them yet): it may only be promising ("I'll pull up X!"), and then it gets nudged to really do it.
+        let ask = episode?["ask"] as? String ?? ""
+        let hold = !usedTool && !nudged && Self.isActionable(ask)
         var raw = ""          // everything the model wrote this round
         var spoken = 0        // chars of the visible text already sent as deltas
         var calls: [[String: Any]] = []
@@ -551,7 +562,7 @@ final class LocalBridge {
                 if let c = m["content"] as? String, !c.isEmpty {
                     raw += c
                     let vis = Self.visible(raw)
-                    if !Self.looksLikeToolText(vis), vis.count > spoken {
+                    if !hold, !Self.looksLikeToolText(vis), vis.count > spoken {
                         self.onEvent?(.delta(String(vis.dropFirst(spoken))))
                         spoken = vis.count
                     }
@@ -575,6 +586,7 @@ final class LocalBridge {
                 return self.endTurn(reply: Self.friendly(err, model: model), isErr: true)
             }
             var text = Self.visible(raw).trimmed
+            if text.isEmpty, calls.isEmpty, !raw.isEmpty { olog("local: no text and no tool call; raw: \(raw.prefix(200).replacingOccurrences(of: "\n", with: " "))") }
             if calls.isEmpty, let parsed = Self.toolCallsInText(text) {   // the model wrote the call as text
                 calls = parsed
                 text = ""
@@ -582,6 +594,13 @@ final class LocalBridge {
             var assistant: [String: Any] = ["role": "assistant", "content": text]
             if !calls.isEmpty { assistant["tool_calls"] = calls }
             self.messages.append(assistant)
+            if calls.isEmpty, hold, !text.hasSuffix("?") {
+                // Talked about doing it without doing it: one nudge, silently.
+                olog("local: replied without acting (\(text.prefix(60))), nudging")
+                self.nudged = true
+                self.messages.append(["role": "user", "content": Self.nudge])
+                return self.round(my)
+            }
             if calls.isEmpty { return self.endTurn(reply: text, isErr: false) }
             self.runTools(calls, my) { self.round(my) }
         }
@@ -598,6 +617,7 @@ final class LocalBridge {
         if let s = fn["arguments"] as? String, let d = s.data(using: .utf8),
            let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { args = o }
 
+        usedTool = true
         let (claudeName, claudeInput) = Self.asClaudeTool(name, args)
         noteTool(claudeName, claudeInput)
         let (icon, label) = AgentBridge.describe(claudeName, claudeInput)
@@ -608,6 +628,7 @@ final class LocalBridge {
         execute(name, args) { [weak self] text, isErr, images in
             guard let self, self.turn == my, self.busy else { return }
             if isErr { self.noteError(name, text) }
+            if Self.headless { print("        \(name)(\(args)) → \(isErr ? "ERROR " : "")\(text.prefix(400).replacingOccurrences(of: "\n", with: " | "))") }
             self.messages.append(["role": "tool", "tool_name": name, "content": text.isEmpty ? "(no output)" : text])
             // A vision model gets the window's picture right after (as a user turn, which every template supports).
             if let img = images.first, let m = Ollama.model, Ollama.caps(m).contains("vision") {
@@ -621,6 +642,11 @@ final class LocalBridge {
         func cua(_ tool: String, _ args: [String: Any]) {
             var args = args.filter { !($0.value is NSNull) }
             args["session"] = Variant.cuaSession
+            // Acting tools: no (or a made-up 0) pid → the window read last, else the frontmost app.
+            if tool != "list_windows", tool != "get_window_state", ((args["pid"] as? NSNumber)?.intValue ?? 0) <= 0 {
+                if let p = lastPid ?? Self.frontPid() { args["pid"] = p } else { args["pid"] = nil }
+            }
+            if ((args["window_id"] as? NSNumber)?.intValue ?? 1) <= 0 { args["window_id"] = nil }
             CuaClient.shared.call(tool, args) { t, e, i in done(Self.clip(t, 7000), e, i) }
         }
         switch name {
@@ -633,11 +659,41 @@ final class LocalBridge {
             if let app = a["app"] as? String, !app.isEmpty { args["app"] = app }
             cua("list_windows", args)
         case "read_window":
-            var args = a
+            // Find the window ourselves (front window, or the named app's), so the model needs no ids.
             let vision = Ollama.model.map { Ollama.caps($0).contains("vision") } ?? false
-            args["include_screenshot"] = vision
-            if vision { args["max_image_dimension"] = 800 }
-            cua("get_window_state", args)
+            let app = (a["app"] as? String)?.trimmed ?? ""
+            let givenPid = (a["pid"] as? NSNumber)?.intValue ?? 0, givenWid = (a["window_id"] as? NSNumber)?.intValue ?? 0
+            let read = { [weak self] (pid: Int, wid: Int, header: String) in
+                self?.lastPid = pid
+                var args: [String: Any] = ["pid": pid, "window_id": wid, "include_screenshot": vision, "session": Variant.cuaSession]
+                if vision { args["max_image_dimension"] = 800 }
+                if let q = a["query"] as? String, !q.trimmed.isEmpty { args["query"] = q }
+                CuaClient.shared.call("get_window_state", args) { t, e, i in
+                    // A query that matched nothing (small models search for "screen", "page"…): read it all instead.
+                    guard args["query"] != nil, t.range(of: #"\b0 of \d+ elements mat"#, options: .regularExpression) != nil else {
+                        return done(Self.clip(header + t, 7000), e, i)
+                    }
+                    args["query"] = nil
+                    CuaClient.shared.call("get_window_state", args) { t2, e2, i2 in
+                        done(Self.clip(header + "(nothing matched \"\(a["query"] ?? "")\", so here's the whole window)\n" + t2, 7000), e2, i2)
+                    }
+                }
+            }
+            if givenPid > 0, givenWid > 0, app.isEmpty { return read(givenPid, givenWid, "") }
+            CuaClient.shared.call("list_windows", ["on_screen_only": true, "session": Variant.cuaSession]) { t, e, _ in
+                let wins = Self.parseWindows(t)
+                let front = Self.frontPid()
+                let named = app.isEmpty ? nil : wins.first { $0.app.lowercased().contains(app.lowercased()) }
+                let pick = named ?? (wins.first { $0.pid == front } ?? wins.first)
+                // A named app with no window (often a guess): read the front window instead, and say so.
+                let note = !app.isEmpty && named == nil ? "\(app) has no open window, so this is the front window instead.\n" : ""
+                guard let w = pick else {
+                    let list = wins.map { $0.app }.joined(separator: ", ")
+                    return done(e ? t : "No window found\(app.isEmpty ? "" : " for \(app)"). Open windows: \(list.isEmpty ? "none" : list)."
+                                + (app.isEmpty ? "" : " Open it first (open -a \"\(app)\")."), true, [])
+                }
+                read(w.pid, w.wid, note + "Window: \(w.app) \"\(w.title)\" (pid \(w.pid), window_id \(w.wid))\n")
+            }
         case "click":
             cua("click", a)
         case "type_text":
@@ -696,6 +752,24 @@ final class LocalBridge {
         }
     }
 
+    /// The frontmost app that isn't us.
+    static func frontPid() -> Int? {
+        guard let f = NSWorkspace.shared.frontmostApplication, f.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            return nil
+        }
+        return Int(f.processIdentifier)
+    }
+
+    /// list_windows lines: `- Safari (pid 54544) "(10) Home / X" [window_id: 10068]`.
+    static func parseWindows(_ t: String) -> [(app: String, pid: Int, title: String, wid: Int)] {
+        let re = try! NSRegularExpression(pattern: #"^- (.+?) \(pid (\d+)\) "(.*)" \[window_id: (\d+)\]"#, options: .anchorsMatchLines)
+        let ns = t as NSString
+        return re.matches(in: t, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+            guard let pid = Int(ns.substring(with: m.range(at: 2))), let wid = Int(ns.substring(with: m.range(at: 4))) else { return nil }
+            return (ns.substring(with: m.range(at: 1)), pid, ns.substring(with: m.range(at: 3)), wid)
+        }
+    }
+
     // MARK: turn bookkeeping
 
     private func stopWork() {
@@ -730,7 +804,7 @@ final class LocalBridge {
         if error { e["failed"] = true }
         if stopped { e["stopped"] = true }
         e["model"] = Ollama.model ?? "?"
-        Memory.record(e)
+        if !Self.headless { Memory.record(e) }   // test runs stay out of the history the Learner and RECENT TASKS read
     }
 
     private func noteTool(_ full: String, _ input: [String: Any]) {
@@ -826,6 +900,32 @@ final class LocalBridge {
         dispatchMain()
     }
 
+    static let nudge = "[Note from Ollie's app, not the user: you answered without using a tool. If the request needs anything "
+        + "done or checked on the Mac, call the tool now instead of describing it. If it truly needs no tool, reply again in one short line.]"
+
+    /// Does this ask want something done or checked on the Mac (so the first move should be a tool call)?
+    static func isActionable(_ ask: String) -> Bool {
+        var a = ask.lowercased().replacingOccurrences(of: #"[^a-z0-9' ]"#, with: " ", options: .regularExpression)
+        if a.hasPrefix("[") { return false }
+        for lead in ["hey ", "ollie ", "olly ", "okay ", "ok ", "yo ", "please ", "can you ", "could you ", "would you ", "will you ",
+                     "go ahead and ", "i want you to ", "i need you to ", "i'd like you to ", "just ", "now "] {
+            while a.trimmed.hasPrefix(lead.trimmed + " ") { a = String(a.trimmed.dropFirst(lead.count)) }
+        }
+        let first = a.trimmed.split(separator: " ").first.map(String.init) ?? ""
+        let verbs: Set<String> = ["open", "pull", "launch", "start", "play", "pause", "resume", "skip", "close", "quit", "show",
+                                  "check", "text", "message", "send", "email", "call", "search", "google", "look", "find",
+                                  "remind", "set", "turn", "make", "add", "delete", "remove", "put", "go", "take", "draw",
+                                  "read", "write", "type", "click", "scroll", "switch", "mute", "unmute", "clear", "run",
+                                  "install", "download", "summarize", "save", "move", "rename", "copy", "paste", "lock",
+                                  "screenshot", "volume", "minimize", "hide", "organize", "tidy", "bring", "navigate"]
+        if verbs.contains(first) { return true }
+        // Questions about the Mac's current state need a fresh look, not memory.
+        let state = ["free space", "disk space", "storage", "battery", "windows open", "window open", "tabs open", "apps open",
+                     "my messages", "my texts", "my email", "my gmail", "my to do", "my todo", "my list", "on my screen",
+                     "what's playing", "wifi", "my calendar", "downloads folder", "desktop"]
+        return state.contains { a.contains($0) }
+    }
+
     // MARK: text helpers
 
     /// What the model wrote, minus any <think>…</think> (an unclosed one hides the rest).
@@ -907,29 +1007,28 @@ final class LocalBridge {
             ["type": "function", "function": ["name": name, "description": desc,
                                               "parameters": ["type": "object", "properties": props, "required": req]]]
         }
-        let pid: [String: Any] = ["type": "integer", "description": "Process id, from list_windows"]
-        let wid: [String: Any] = ["type": "integer", "description": "Window id, from list_windows"]
         let token: [String: Any] = ["type": "string", "description": "element_token from read_window, like \"12:7\""]
         return [
             fn("bash", "Run a shell command on this Mac (bash). Use it for most things: open -a \"App\", open \"https://…\", "
                + "osascript, curl to Ollie's screen server, files. Returns the output.",
                ["command": ["type": "string", "description": "The command"],
                 "timeout_seconds": ["type": "integer", "description": "Default 120, max 600"]], ["command"]),
-            fn("list_windows", "List open windows with their pid and window_id.",
+            fn("list_windows", "List the open windows (which apps have windows open, and their titles).",
                ["app": ["type": "string", "description": "App name, e.g. Safari (optional)"]], []),
-            fn("read_window", "Read a window's contents (accessibility tree). Each row has an element_token to act on.",
-               ["pid": pid, "window_id": wid,
-                "query": ["type": "string", "description": "Only rows matching these words (keeps it short)"]], ["pid", "window_id"]),
-            fn("click", "Click an element (element_token), or a point (x, y in the window) when there's no element.",
-               ["element_token": token, "pid": pid, "window_id": wid,
-                "x": ["type": "number"], "y": ["type": "number"]], ["pid"]),
+            fn("read_window", "Read what's in a window: the front window, or the named app's. Use it for \"what's on my screen\", "
+               + "\"this page\", \"this email\". Rows have element_tokens to click or type into.",
+               ["app": ["type": "string", "description": "App name, e.g. Safari (leave out for the front window)"],
+                "query": ["type": "string", "description": "Only rows matching these words (keeps it short)"]], []),
+            fn("click", "Click an element (element_token from read_window), or a point (x, y in the window) when there's no element. "
+               + "Acts in the window read last.",
+               ["element_token": token, "x": ["type": "number"], "y": ["type": "number"]], []),
             fn("type_text", "Type text into an element (element_token) or whatever is focused in the app.",
-               ["text": ["type": "string"], "element_token": token, "pid": pid], ["text", "pid"]),
+               ["text": ["type": "string"], "element_token": token], ["text"]),
             fn("press_keys", "Press a key or shortcut in an app: [\"return\"], [\"cmd\",\"t\"], [\"cmd\",\"shift\",\"n\"].",
-               ["keys": ["type": "array", "items": ["type": "string"]], "pid": pid], ["keys", "pid"]),
+               ["keys": ["type": "array", "items": ["type": "string"]]], ["keys"]),
             fn("scroll", "Scroll a window up or down.",
-               ["pid": pid, "direction": ["type": "string", "enum": ["up", "down", "left", "right"]],
-                "element_token": token, "amount": ["type": "integer", "description": "Lines, default 5"]], ["pid", "direction"]),
+               ["direction": ["type": "string", "enum": ["up", "down", "left", "right"]],
+                "element_token": token, "amount": ["type": "integer", "description": "Lines, default 5"]], ["direction"]),
         ]
     }()
 
@@ -962,6 +1061,7 @@ final class LocalBridge {
              "read_window {pid, window_id}"),
             ("get_window_state", "read_window"),
             ("use bring_to_front", "use open -a \"App\""),
+            ("Then list_windows for that app and read_window on its front window", "Then read_window (app: the app they named, if any)"),
             ("Bash", "bash"),
             ("Give Ollie Full Disk Access", "Give \(Variant.name) Full Disk Access"),
             ("Allow Ollie screen recording", "Allow \(Variant.name) screen recording"),
@@ -979,8 +1079,27 @@ final class LocalBridge {
         TOOLS (you run on a local model on this Mac)
         - Today is \(df.string(from: now)). Your shell's folder is \(Variant.dataDir) (memory.md lives here).
         - bash runs any shell command: most requests are ONE bash call (open -a "App", open "url", osascript, curl).
-        - To work inside a window: list_windows (app name) → pid and window_id; read_window with a query → rows with \
-        element_tokens; then click / type_text / press_keys / scroll with that pid and element_token. Check once at the end.
+        - To see or work inside a window: read_window (nothing = the front window; app: "Safari" for another app's) gives \
+        its text and rows with element_tokens; then click / type_text / press_keys / scroll act in that same window. \
+        "What's on my screen" = read_window, then answer from it. Check once at the end.
+        - ACT, DON'T PROMISE. When the user asks you to open, do, check, show, find or send anything, your FIRST move is a \
+        tool call. Never reply "I'll…", "Opening…" or "Done" without having run the tool in this turn.
+        - Things that change (disk space, windows, apps, files, messages, prices, the to-do list) are never answered from \
+        memory, RECENT TASKS or earlier messages: check again with a tool every time.
+        - Websites by name open in Safari: X or Twitter = https://x.com, YouTube = https://youtube.com, Reddit, Amazon, \
+        Netflix = https://<name>.com. Apps by name: open -a "Name" (Spotify, Messages, Notes, Calculator, Finder…). \
+        Unsure if it's an app or a site? ls /Applications | grep -i name; no app → open the site.
+        - Examples of a first move (bash):
+          "pull up x" → open -a Safari "https://x.com"
+          "open spotify" → open -a Spotify
+          "play some music" → osascript -e 'tell application "Music" to play'
+          "how much free space do I have" → df -h / | tail -1
+          "close Safari" → osascript -e 'quit app "Safari"'
+          "turn it up" → osascript -e 'set volume output volume ((output volume of (get volume settings)) + 15)'
+          "what do I have today" / "what's on my to do list" → ONE bash call that reads the "To do" note and posts its \
+        tasks as a /show card titled "Today" (see TO-DO LIST), then say how many there are
+          "pull up x" done → reply in the past tense: "X is up."
+          "remind me in 10 minutes to stretch" → nohup sh -c 'sleep 600; curl -s localhost:\(Variant.port)/say --data-binary "Time to stretch."' >/dev/null 2>&1 &
         - Use the tool interface to call tools. Never write a tool call, JSON or code as your reply.
         - \(vision ? "You can see images: read_window shows you the window's picture, and [BOX] requests come with one."
                    : "This model can't see images. For questions only a picture answers (what am I holding, what's in this box), say so in a few words and suggest a vision model from the Model menu.")

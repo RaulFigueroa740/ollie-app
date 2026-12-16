@@ -330,7 +330,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   `AgentBridge.fullPrompt` adapted by `LocalBridge.systemPrompt` (CLAUDE / CLAUDE CHATS sections dropped, Cua advice
   rewritten, port 8190, date + TOOLS section). Thinking is switched off where possible (`Ollama.think`); always-thinking
   models (template opens <think> with no switch, e.g. qwen3:4b) get think on so the reasoning stays out of the reply.
-  Emoji are stripped. Model: menu → Model (installed tool models, `ollie.localModel`), notch chip cycles; default
+  Emoji are stripped. `read_window` resolves the window itself (front window, or `app`; a named app with no window falls
+  back to the front one; a `query` matching nothing re-reads the whole window); click/type/keys/scroll default to the pid
+  read last. "Act, don't promise": for an actionable ask (`isActionable`) a no-tool reply is held unspoken and the model is
+  nudged once. Measured on qwen3:8b (M5 Max): first prompt ~2–3 s (8k tokens, then cached ~0.3 s), most asks 1.5–4 s.
+  The local Learner gets an extra "never store answers" rule and keeps the old memory if the new one shrinks below 60%. Model: menu → Model (installed tool models, `ollie.localModel`), notch chip cycles; default
   `qwen3:8b`. Missing Ollama/model → `LocalSetup` card with steps (and starts Ollama if installed). The Learner uses
   `LocalBridge.complete`. Test headless: `OllieLocal --local-ask "…"` (prints steps + per-round timings);
   `--persona-local` prints the prompt. Both apps listen to Fn: run one at a time or change one's Talk Key.
