@@ -313,6 +313,14 @@ while Ollie talks or works cuts it off; talking while it works doesn't (see Chec
   by itself. `AgentBridge.send(_:image:)` puts the PNG in front of a "[BOX] …" text (rect + file path); the persona's BOXES section
   lets that reply run to 30 words, shown in a bubble next to the box (`BecomeOllie.answer`). Esc, right-click, switching apps,
   double-tap again, or "become me" / "back to normal" / "stop being Ollie" leaves. Needs **Screen Recording**.
+- **Whisper mode (`WhisperMode`, in `Sources/WhisperMode.swift`):** voice typing only, like a dictation app. Say "whisper
+  mode" (also "voice typing mode", "dictation mode"), menu → Whisper Mode, or `GET /whisper?on=1|0` on 127.0.0.1:8180. While
+  on, every hold of the talk key is transcribed (Whisper, Apple's recognizer if Whisper is off) and pasted where the keyboard
+  is in the front app (clipboard put back after); no brain, no reply, no tick. It's the first check in `Ollie.command`, so
+  everything said is typed except "whisper mode off" / "exit whisper mode" / "Ollie mode" / "normal mode". Over Accessibility
+  it reads the character before the cursor: a space is added when continuing text, and the first word is lowercased
+  mid-sentence. The notch line shows "Whisper mode · hold Fn to type" or "✎ <last typed>" (the idle buddy stays away).
+  Saved as `ollie.whisperMode`. `/whisper?type=<words>` types as if said (it pastes into the front app: careful testing).
 - **Side chat (`SideChat`, in `Sources/SideChat.swift`):** say "sidechat" (also "side chat", "chat window", "open side chat";
   matched in `Ollie.command` via `SideChat.match`, a leading "hey"/"Ollie" is dropped), menu → Side Chat, or
   `GET /sidechat?on=1|0` on 127.0.0.1:8180, and a small plain chat window (340×460, solid dark box, no theme/gradients/glow)
