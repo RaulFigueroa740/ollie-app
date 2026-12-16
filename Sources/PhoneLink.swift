@@ -4,6 +4,7 @@ import CoreImage
 import IOKit.ps
 import IOKit.pwr_mgt
 import Network
+import ServiceManagement
 import SwiftUI
 
 /// Ollie on your iPhone: the phone app (`ios/`) talks to Ollie here from anywhere, through Tailscale.
@@ -21,8 +22,16 @@ import SwiftUI
 ///    given to the phone once by the pairing QR code (menu → iPhone App → Pair iPhone…). "Unpair Phones" makes a new key.
 ///    Wrong keys are logged; 5 in a minute from one address shut that address out for the rest of the minute.
 ///
-/// Port: the screen server's + 1 (8181 for Ollie, 8191 for Ollie Local). While on AC power the Mac is kept from idle
-/// sleep (the display still sleeps), so it's there when you call. A locked screen still blocks clicking around.
+/// Port: the screen server's + 1 (8181 for Ollie, 8191 for Ollie Local). Staying reachable (Dec 16 audit, "make sure
+/// Ollie doesn't lose its connection to my phone"):
+///  - The Mac is kept from idle sleep, plugged in or on battery down to 20% (the display still sleeps). Closing the lid
+///    still sleeps it: macOS doesn't let an app stop that.
+///  - The listener heals itself: a failed or dead listener (after sleep, a network change, or the port still held by an
+///    Ollie that was quitting) is rebuilt, and every 30 s Ollie connects to its own port to check it answers.
+///  - TCP keepalive on every connection, so a phone that vanished (lost signal) is noticed and its screen stream dropped.
+///  - Ollie opens at login (`ServiceManagement`, menu → iPhone App → Open Ollie at Login), so a restart doesn't cut it.
+///  - After a crash a small watchdog reopens Ollie (`Watchdog`).
+/// A locked screen still blocks clicking around.
 /// On/off: menu → iPhone App (`ollie.phone`, on by default). Test: `curl -H "Authorization: Bearer $(…key…)"
 /// 127.0.0.1:8181/phone/hello`, or `Ollie --phone-test` (the address filter and WAV reader).
 final class PhoneLink {
@@ -43,14 +52,25 @@ final class PhoneLink {
         listen()
         follow()
         keepAwake()
+        LoginItem.ensure()
+        if wakeObserver == nil {
+            // After sleep the network comes back with new routes; make sure the listener still answers.
+            wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                olog("phone: Mac woke, checking the listener")
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self?.checkListener() }
+            }
+        }
     }
+
+    private var wakeObserver: NSObjectProtocol?
 
     func set(_ on: Bool) {
         isOn = on
         UserDefaults.standard.set(on, forKey: "ollie.phone")
         olog("phone: \(on ? "on" : "off")")
         if on { start() } else {
-            listener?.cancel(); listener = nil
+            let l = listener; listener = nil; l?.cancel()
             subs = []
             awakeTimer?.invalidate(); awakeTimer = nil
             allowSleep()
@@ -165,9 +185,18 @@ final class PhoneLink {
 
     // MARK: the server
 
+    private var listenFailures = 0
+    private var probing = false
+
     private func listen() {
-        guard listener == nil else { return }
-        let params = NWParameters.tcp
+        guard listener == nil, isOn else { return }
+        // Keepalive: a phone that dropped off the network (no FIN) is noticed in ~25 s instead of never.
+        let tcp = NWProtocolTCP.Options()
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 15
+        tcp.keepaliveInterval = 5
+        tcp.keepaliveCount = 2
+        let params = NWParameters(tls: nil, tcp: tcp)
         params.allowLocalEndpointReuse = true
         do {
             let l = try NWListener(using: params, on: NWEndpoint.Port(rawValue: Self.port)!)
@@ -182,10 +211,17 @@ final class PhoneLink {
                 c.start(queue: self.q)
                 self.receive(c, Data(), from: from)
             }
-            l.stateUpdateHandler = { s in
+            l.stateUpdateHandler = { [weak self, weak l] s in
                 switch s {
-                case .ready: olog("phone: listening on port \(Self.port) (Tailscale \(Self.tailscaleIP() ?? "not running"))")
-                case .failed(let e): olog("phone: listener failed: \(e)")
+                case .ready:
+                    self?.listenFailures = 0
+                    olog("phone: listening on port \(Self.port) (Tailscale \(Self.tailscaleIP() ?? "not running"))")
+                case .failed(let e):
+                    olog("phone: listener failed: \(e)")
+                    DispatchQueue.main.async { self?.relisten(l) }
+                case .cancelled:
+                    // Cancelled by us when turned off (listener is nil then); anything else, rebuild it.
+                    DispatchQueue.main.async { if let self, let l, self.listener === l { self.relisten(l) } }
                 default: break
                 }
             }
@@ -193,7 +229,59 @@ final class PhoneLink {
             listener = l
         } catch {
             olog("phone: couldn't listen on \(Self.port): \(error)")
+            relisten(nil)
         }
+    }
+
+    /// Throw away a dead listener and make a new one after a short wait (1, 2, 4 … 30 s). Main thread.
+    private func relisten(_ dead: NWListener?) {
+        guard isOn else { return }
+        if let dead {
+            guard listener === dead else { return }   // already replaced
+            listener = nil
+            dead.stateUpdateHandler = nil
+            dead.cancel()
+        }
+        listenFailures += 1
+        let wait = min(30, pow(2, Double(min(listenFailures - 1, 5))))
+        olog("phone: listening again in \(Int(wait)) s")
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self, self.isOn, self.listener == nil else { return }
+            self.listen()
+        }
+    }
+
+    /// Connect to our own port: if nothing answers in 3 s, the listener is rebuilt. Main thread.
+    private func checkListener() {
+        guard isOn, !probing else { return }
+        guard let l = listener else { listen(); return }
+        if case .failed = l.state { relisten(l); return }
+        guard case .ready = l.state else { return }
+        probing = true
+        let c = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: Self.port)!, using: .tcp)
+        var settled = false
+        let finish: (Bool) -> Void = { [weak self] ok in
+            DispatchQueue.main.async {
+                guard let self, !settled else { return }
+                settled = true
+                self.probing = false
+                c.cancel()
+                if !ok, let l = self.listener {
+                    olog("phone: listener isn't answering, rebuilding it")
+                    self.listenFailures = 0
+                    self.relisten(l)
+                }
+            }
+        }
+        c.stateUpdateHandler = { s in
+            switch s {
+            case .ready: finish(true)
+            case .failed, .waiting: finish(false)
+            default: break
+            }
+        }
+        c.start(queue: q)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish(false) }
     }
 
     struct Request {
@@ -286,6 +374,19 @@ final class PhoneLink {
         case ("GET", "/phone/screen"):
             // The Mac's screen, live (PhoneScreen.swift): ?width=1200&fps=8.
             PhoneScreen.shared.add(c, width: Int(r.query["width"] ?? "") ?? 1200, fps: Int(r.query["fps"] ?? "") ?? 8)
+        case ("GET", "/phone/settings"):
+            // Model, effort, theme, sound and the Cursor / Look & Feel settings (PhoneSettings.swift).
+            onMain { self.reply(c, 200, json: PhoneSettings.snapshot()) }
+        case ("POST", "/phone/settings"):
+            guard let q = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any] else {
+                reply(c, 400, text: "send JSON like {\"model\":\"opus\"}"); return
+            }
+            onMain {
+                let err = PhoneSettings.apply(q)
+                var s = PhoneSettings.snapshot()
+                if let err { s["error"] = err }
+                self.reply(c, 200, json: s)
+            }
         case ("POST", "/phone/stop"):
             onMain { olog("phone: stop"); Ollie.shared.stop() }
             reply(c, 200, json: ["ok": true])
@@ -497,31 +598,55 @@ final class PhoneLink {
     private var assertion: IOPMAssertionID = 0
     private var awakeTimer: Timer?
 
-    /// While on AC power, keep the Mac from idle sleep so the phone can reach it (the display may still sleep).
+    static let batteryFloor = 20   // on battery, below this the Mac may sleep again (better asleep than dead)
+
+    /// Keep the Mac from idle sleep so the phone can reach it (the display may still sleep): plugged in, or on battery
+    /// above `batteryFloor`%. Checked every 30 s, with the listener.
     private func keepAwake() {
         guard awakeTimer == nil else { return }
         checkPower()
-        awakeTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.checkPower() }
-    }
-
-    private func checkPower() {
-        let src = IOPSGetProvidingPowerSourceType(nil)?.takeRetainedValue() as String?
-        let onAC = src == nil || src == kIOPMACPowerKey
-        if onAC, assertion == 0 {
-            let r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
-                                                IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                                "Ollie: reachable from your iPhone" as CFString, &assertion)
-            if r == kIOReturnSuccess { olog("phone: keeping the Mac awake while plugged in") } else { assertion = 0 }
-        } else if !onAC {
-            allowSleep()
+        awakeTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            self?.checkPower()
+            self?.checkListener()
         }
     }
 
-    private func allowSleep() {
+    /// (on AC power, battery percent or nil when there's no battery)
+    static func power() -> (ac: Bool, percent: Int?) {
+        let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue()
+        let src = IOPSGetProvidingPowerSourceType(info)?.takeRetainedValue() as String?
+        var percent: Int?
+        if let info, let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] {
+            for ps in list {
+                guard let d = IOPSGetPowerSourceDescription(info, ps)?.takeUnretainedValue() as? [String: Any],
+                      d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+                      let cur = d[kIOPSCurrentCapacityKey] as? Int, let max = d[kIOPSMaxCapacityKey] as? Int, max > 0 else { continue }
+                percent = cur * 100 / max
+            }
+        }
+        return (src == nil || src == kIOPMACPowerKey, percent)
+    }
+
+    private func checkPower() {
+        let (ac, percent) = Self.power()
+        let stay = ac || (percent ?? 100) >= Self.batteryFloor
+        if stay, assertion == 0 {
+            let r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+                                                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                                "Ollie: reachable from your iPhone" as CFString, &assertion)
+            if r == kIOReturnSuccess {
+                olog("phone: keeping the Mac awake (\(ac ? "plugged in" : "battery \(percent ?? 0)%"))")
+            } else { assertion = 0 }
+        } else if !stay {
+            allowSleep(why: "battery \(percent ?? 0)%")
+        }
+    }
+
+    private func allowSleep(why: String = "") {
         guard assertion != 0 else { return }
         IOPMAssertionRelease(assertion)
         assertion = 0
-        olog("phone: Mac may sleep again")
+        olog("phone: Mac may sleep again\(why.isEmpty ? "" : " (\(why))")")
     }
 
     // MARK: pairing
@@ -568,6 +693,8 @@ final class PhoneLink {
 
     @objc func toggle() { set(!isOn) }
 
+    @objc func toggleLogin() { LoginItem.set(!LoginItem.isOn) }
+
     /// Menu → iPhone App ▸ (on/off, pair, unpair).
     func menuItem() -> NSMenuItem {
         let m = NSMenu()
@@ -580,6 +707,7 @@ final class PhoneLink {
         add("Talk to Ollie From the iPhone App", #selector(toggle), on: isOn)
         add("Pair iPhone…", #selector(showPairing))
         add("Unpair Phones (new key)", #selector(unpair))
+        add("Open \(Variant.name) at Login", #selector(toggleLogin), on: LoginItem.isOn)
         let ts = Self.tailscaleIP()
         add(ts.map { "Tailscale: \($0)" } ?? "Tailscale isn't running on this Mac", nil)
         let top = NSMenuItem(title: "iPhone App", action: nil, keyEquivalent: "")
@@ -667,5 +795,74 @@ private struct PairView: View {
         }
         .padding(20)
         .frame(width: 380)
+    }
+}
+
+/// Ollie opens at login, so after a restart the phone can still reach it (the Mac restarted twice on Dec 16 and Ollie
+/// stayed closed until opened by hand). On by default for Ollie, off for Ollie Local (both listen to Fn).
+/// `ollie.openAtLogin`; menu → iPhone App → Open Ollie at Login.
+enum LoginItem {
+    static let key = "ollie.openAtLogin"
+    static var isOn: Bool {
+        #if OLLIE_LOCAL
+        let def = false
+        #else
+        let def = true
+        #endif
+        return (UserDefaults.standard.object(forKey: key) as? Bool) ?? def
+    }
+
+    static func set(_ on: Bool) {
+        UserDefaults.standard.set(on, forKey: key)
+        ensure()
+    }
+
+    /// Make the system's login item match the setting. Only from an installed app (not a test run from build/).
+    static func ensure() {
+        guard Bundle.main.bundlePath.hasSuffix(".app"), !Bundle.main.bundlePath.contains("/build/") else { return }
+        let app = SMAppService.mainApp
+        do {
+            if isOn, app.status != .enabled {
+                try app.register()
+                olog("login item: \(Variant.name) opens at login (\(app.status == .requiresApproval ? "needs approval in System Settings → General → Login Items" : "on"))")
+            } else if !isOn, app.status == .enabled {
+                try app.unregister()
+                olog("login item: off")
+            }
+        } catch {
+            olog("login item: couldn't change it: \(error.localizedDescription)")
+        }
+    }
+}
+
+/// Reopens Ollie after a crash, so the phone link comes back by itself. A tiny shell process waits for this Ollie to
+/// exit; if a new crash report for it appeared (not a quit, a rebuild or a shutdown, which leave none) and Ollie
+/// had been up for at least 90 s (no crash loops) and isn't already back, it opens the app again.
+enum Watchdog {
+    static func start() {
+        let app = Bundle.main.bundlePath
+        guard app.hasSuffix(".app"), !app.contains("/build/"),
+              let name = Bundle.main.executableURL?.lastPathComponent else { return }
+        let script = #"""
+        pid="$1"; app="$2"; name="$3"; started="$4"; log="$5"
+        while kill -0 "$pid" 2>/dev/null; do sleep 2; done
+        sleep 8
+        now=$(date +%s)
+        [ $((now - started)) -ge 90 ] || exit 0
+        pgrep -x "$name" >/dev/null 2>&1 && exit 0
+        r=$(ls -t "$HOME/Library/Logs/DiagnosticReports/$name"-*.ips 2>/dev/null | head -1)
+        [ -n "$r" ] || exit 0
+        [ "$(stat -f %m "$r")" -ge "$started" ] || exit 0
+        echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) watchdog: $name crashed ($(basename "$r")), reopening it" >> "$log"
+        open "$app"
+        """#
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", script, "ollie-watchdog", "\(getpid())", app, name,
+                       "\(Int(Date().timeIntervalSince1970))", Variant.logFile]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { olog("watchdog: couldn't start: \(error)") }
     }
 }

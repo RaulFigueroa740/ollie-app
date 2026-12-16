@@ -1458,6 +1458,9 @@ final class AgentBridge {
     - SETTINGS: to change how you look, move or feel ("make your cursor slower", "turn off the trail", "talk faster", \
     "be calmer", "stop the tick sound"), run `curl -s 'localhost:8180/prefs?cursorSpeed=slow&trail=off'`; plain \
     `curl -s localhost:8180/prefs` lists every setting and its choices. Change only what was asked, then say it in a few words.
+    Your themes ("modes") are a setting too: "Christmas mode", "liquid glass", "Halloween theme" → \
+    `curl -s 'localhost:8180/prefs?theme=christmas'` (aurora = default, christmas, glass = Liquid Glass, sunset, ocean, forest, \
+    neon, halloween, midnight, candy, gold, yellow). They color your notch, orb and cards, and the iPhone app follows.
     - Click, type and press keys in apps with cua-driver (click, type_text, press_key, hotkey), so the user sees your cursor; \
     not with osascript System Events keystrokes or clicks, even where WHAT YOU'VE LEARNED says so. \
     Opening apps and URLs with open -a / open stays as is.
@@ -6356,6 +6359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let o = Ollie.shared
         Texts.shared.start()        // texts you send yourself from your iPhone → Ollie
         PhoneLink.shared.start()    // the iPhone app (ios/) talks to Ollie here, over Tailscale
+        Watchdog.start()            // reopens Ollie after a crash, so the phone link comes back (PhoneLink.swift)
         olog("launch; accessibility trusted=\(FnKeyWatcher.trusted), input monitoring=\(CGPreflightListenEventAccess())")
 
         panel = OlliePanel(contentRect: NSRect(origin: .zero, size: fullSize),

@@ -251,8 +251,30 @@ final class Prefs: ObservableObject {
         "cursorSpeed": CursorSpeed.allCases.map(\.rawValue), "cursorStyle": CursorStyle.allCases.map(\.rawValue),
         "drift": Drift.allCases.map(\.rawValue), "clickPause": ClickPause.allCases.map(\.rawValue),
         "personality": Personality.allCases.map(\.rawValue), "voiceSpeed": VoiceSpeed.allCases.map(\.rawValue),
-        "orbEnergy": OrbEnergy.allCases.map(\.rawValue),
+        "orbEnergy": OrbEnergy.allCases.map(\.rawValue), "theme": Theme.all.map(\.id),
     ]
+    /// Display names, for the iPhone app's settings (PhoneSettings).
+    static let titles: [String: String] = [
+        "cursorSpeed": "Cursor speed", "cursorStyle": "Cursor motion", "drift": "Drift", "clickPause": "Pause after a click",
+        "trail": "Trail", "glow": "Glow", "ripple": "Click ripple", "squish": "Click squish", "cursorLabel": "\"Ollie\" label",
+        "personality": "Personality", "voiceSpeed": "Speaking speed", "orbEnergy": "Orb energy", "theme": "Theme",
+        "heardTick": "\"Heard you\" tick", "gesturePop": "Gesture pop", "openPop": "Panel pop", "idleBuddy": "Idle buddy",
+        "doneRing": "Done ring", "notchFold": "Fold on desktop switch",
+    ]
+    static func choiceName(_ key: String, _ raw: String) -> String {
+        func n<T: RawRepresentable>(_ t: T.Type, _ f: (T) -> String) -> String where T.RawValue == String { T(rawValue: raw).map(f) ?? raw }
+        switch key {
+        case "cursorSpeed": return n(CursorSpeed.self, \.name)
+        case "cursorStyle": return n(CursorStyle.self, \.name)
+        case "drift": return n(Drift.self, \.name)
+        case "clickPause": return n(ClickPause.self, \.name)
+        case "personality": return n(Personality.self, \.name)
+        case "voiceSpeed": return n(VoiceSpeed.self, \.name)
+        case "orbEnergy": return n(OrbEnergy.self, \.name)
+        case "theme": return Theme.all.first { $0.id == raw }?.name ?? raw
+        default: return raw
+        }
+    }
     static let boolKeys = ["trail", "glow", "ripple", "squish", "cursorLabel", "heardTick", "gesturePop", "openPop", "idleBuddy", "doneRing", "notchFold"]
 
     private var boolPaths: [String: ReferenceWritableKeyPath<Prefs, Bool>] {
@@ -283,6 +305,11 @@ final class Prefs: ObservableObject {
         case "personality": if let x = pick(Personality.self) { personality = x; return nil }
         case "voiceSpeed": if let x = pick(VoiceSpeed.self) { voiceSpeed = x; return nil }
         case "orbEnergy": if let x = pick(OrbEnergy.self) { orbEnergy = x; return nil }
+        case "theme":
+            if let t = Theme.all.first(where: { $0.id == v || $0.name.lowercased() == v }) ?? Theme.spoken(v + " theme") {
+                withAnimation(.easeInOut(duration: 0.35)) { ThemeStore.shared.theme = t }
+                return nil
+            }
         default: return "unknown setting \(key)"
         }
         return "\(key) takes " + (Self.enumKeys[key] ?? []).joined(separator: ", ")
@@ -298,6 +325,7 @@ final class Prefs: ObservableObject {
         case "personality": return personality.rawValue
         case "voiceSpeed": return voiceSpeed.rawValue
         case "orbEnergy": return orbEnergy.rawValue
+        case "theme": return Theme.current.id
         default: return ""
         }
     }

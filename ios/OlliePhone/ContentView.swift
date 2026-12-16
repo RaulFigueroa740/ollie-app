@@ -459,12 +459,25 @@ struct SettingsView: View {
                 } footer: {
                     Text("Scanning the pairing code on your Mac fills these in.")
                 }
+                if mac.paired {
+                    Section {
+                        NavigationLink {
+                            MacSettingsView().environmentObject(mac)
+                        } label: {
+                            Label("Model, theme and settings", systemImage: "slider.horizontal.3")
+                        }
+                    } header: {
+                        Text("Ollie on \(mac.macName)")
+                    } footer: {
+                        Text("Change Ollie's model and effort, its theme on the Mac, its voice, cursor and personality.")
+                    }
+                }
                 Section {
                     ThemeChoices().pickerStyle(.navigationLink)
                 } header: {
                     Text("Look")
                 } footer: {
-                    Text("Same as Mac follows the theme your Mac has on.")
+                    Text("This phone's look. Same as Mac follows the theme your Mac has on.")
                 }
                 Section {
                     Toggle("Speak Ollie's replies", isOn: $mac.speakReplies)

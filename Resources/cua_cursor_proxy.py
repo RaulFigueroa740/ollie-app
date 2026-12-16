@@ -19,6 +19,7 @@ Usage: cua_cursor_proxy.py <cua-driver path> [args for cua-driver...]
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -31,6 +32,108 @@ SETUP = [
 ]
 PREFS = os.environ.get("OLLIE_CURSOR_PREFS",
                        os.path.expanduser("~/Library/Application Support/Ollie/cursor.json"))
+
+
+# The power guard for clicks (Dec 16 audit). The brain's PreToolUse hook (power_guard.py) sees every Bash command,
+# key and menu path, but a click names only an element token ("s00000010:4"), so clicking the Apple menu's Sleep,
+# Restart…, Shut Down…, Lock Screen or Log Out… got past it. This proxy sees every accessibility tree Cua sends back,
+# so it remembers which tokens are those menu items and refuses a click on one unless the user's own words for the
+# task (the guard's said-file) ask for it.
+SAID = os.environ.get("OLLIE_GUARD_SAID", os.path.join(os.path.dirname(PREFS), "guard", "said.txt"))
+POWER_ITEMS = [("sleep", r"sleep"), ("restart", r"restart"), ("shutdown", r"shut down"),
+               ("lock", r"lock screen"), ("logout", r"log out\b.*")]
+TOKEN = re.compile(r"^s\d+:\d+$")
+ITEM = re.compile(r'\[(\d+)\] AXMenuItem "([^"\n]*)"')
+power_tokens = {}  # element token -> kind ("sleep", …), from trees Cua returned
+
+
+def item_kind(label):
+    t = label.strip().lower().rstrip(".…").strip()
+    for kind, pat in POWER_ITEMS:
+        if re.fullmatch(pat, t):
+            return kind
+    return None
+
+
+def strings(o, depth=0):
+    """Every string in a JSON value, opening strings that are JSON themselves (Cua's results are text-wrapped JSON)."""
+    if depth > 6:
+        return
+    if isinstance(o, str):
+        yield o
+        if o[:1] in "{[" and len(o) < 8_000_000:
+            try:
+                yield from strings(json.loads(o), depth + 1)
+            except ValueError:
+                pass
+    elif isinstance(o, dict):
+        for v in o.values():
+            yield from strings(v, depth + 1)
+    elif isinstance(o, list):
+        for v in o:
+            yield from strings(v, depth + 1)
+
+
+def note_trees(msg):
+    """Remember the tokens of power menu items in any tree in this reply."""
+    def walk(o, depth=0):
+        if depth > 8:
+            return
+        if isinstance(o, str) and o[:1] == "{" and "AXMenuItem" in o:
+            try:
+                o = json.loads(o)
+            except ValueError:
+                return
+        if isinstance(o, dict):
+            snap = o.get("snapshot_id")
+            tree = o.get("tree_markdown")
+            if isinstance(snap, str) and isinstance(tree, str) and "AXMenuItem" in tree:
+                for n, label in ITEM.findall(tree):
+                    kind = item_kind(label)
+                    if kind:
+                        power_tokens[f"{snap}:{n}"] = kind
+            for v in o.values():
+                walk(v, depth + 1)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, depth + 1)
+    walk(msg)
+    if len(power_tokens) > 400:
+        for k in list(power_tokens)[:200]:
+            del power_tokens[k]
+
+
+def guard_click(msg):
+    """None = pass it on; else the reason a click on a power menu item is refused."""
+    if not power_tokens or msg.get("method") != "tools/call":
+        return None
+    params = msg.get("params") or {}
+    if params.get("name") not in ("click", "double_click", "right_click", "run_steps", "run_script", "set_value"):
+        return None
+    kinds = {power_tokens[s] for s in strings(params.get("arguments")) if TOKEN.match(s) and s in power_tokens}
+    if not kinds:
+        return None
+    said = ""
+    try:
+        import power_guard
+        said = power_guard.read_said(SAID)[0]
+        allowed = all(power_guard.permits(k, said) for k in kinds)
+    except Exception as e:  # no said-file or no guard: a power click is refused
+        log(f"guard: {e!r}")
+        allowed = False
+    if allowed:
+        return None
+    kind = sorted(kinds)[0]
+    what = {"shutdown": "shut down the Mac", "restart": "restart the Mac", "sleep": "put the Mac to sleep",
+            "lock": "lock the Mac", "logout": "log the user out"}[kind]
+    try:
+        with open(os.path.expanduser("~/Library/Logs/Ollie-guard.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%dT%H:%M:%S") + f" blocked click on a {kind} menu item: " +
+                    json.dumps(params)[:300] + "\n")
+    except OSError:
+        pass
+    return (f"Blocked by Ollie's guard: that menu item would {what}, and the user didn't ask for that. Ollie never "
+            "shuts down, restarts, sleeps, locks or logs out the Mac on its own. Don't try another way.")
 
 
 def log(msg):
@@ -77,6 +180,7 @@ def read_prefs():
 def main():
     child = subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     out = sys.stdout.buffer
+    out_lock = threading.Lock()
     lock = threading.Lock()
     waiting = {}  # id of one of our own calls -> Event set when its reply comes
     counter = [0]
@@ -115,8 +219,14 @@ def main():
                         continue
                 except ValueError:
                     pass
-            out.write(line)
-            out.flush()
+            if b"AXMenuItem" in line:
+                try:
+                    note_trees(json.loads(line))
+                except (ValueError, RecursionError):
+                    pass
+            with out_lock:
+                out.write(line)
+                out.flush()
 
     reader = threading.Thread(target=pump_out, daemon=True)
     reader.start()
@@ -167,6 +277,19 @@ def main():
     try:
         for line in sys.stdin.buffer:
             line = fix_batch(line)
+            if power_tokens and b"tools/call" in line:
+                try:
+                    msg = json.loads(line)
+                    why = guard_click(msg)
+                except (ValueError, AttributeError, TypeError):
+                    why = None
+                if why:
+                    reply = {"jsonrpc": "2.0", "id": msg.get("id"),
+                             "result": {"content": [{"type": "text", "text": why}], "isError": True}}
+                    with out_lock:
+                        out.write((json.dumps(reply) + "\n").encode())
+                        out.flush()
+                    continue
             send_child(line)
             if b"notifications/initialized" in line:
                 for tool, args in SETUP:

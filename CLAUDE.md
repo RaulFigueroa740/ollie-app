@@ -510,6 +510,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   words include Mac, iPhone, Tailscale; `GET /phone/events?after=N&wait=25`
   (long poll: chat lines from `Ollie.items` via Combine, state, busy, current step, the theme's orb colors); `POST
   /phone/stop` (`Ollie.stop`); `POST /phone/tts` (Kokoro WAV in the selected voice; the phone falls back to its own voice);
+  `GET/POST /phone/settings` (`PhoneSettings`, `Sources/PhoneSettings.swift`): the brain's model, effort and presets
+  (Ollie Local: its Ollama models), the Mac's theme, muted, New chat, and every `Prefs` setting with display names
+  (`Prefs.titles`/`choiceName`); POST `{model, effort, preset, theme, muted, newChat, prefs:{key:value}}` applies through
+  `Ollie.setBrain` / `Prefs.set` and returns the new state (+ `error`). The phone's Settings → "Ollie on <Mac>" → Model,
+  theme and settings (`ios/OlliePhone/MacSettings.swift`) shows them as pickers and toggles, each change sent at once.
+  Verified Dec 16 in the Simulator (loads the Mac's values; a toggle reached the Mac's /prefs and back);
   `GET /phone/screen?width=1200&fps=8` (`PhoneScreen`: one ScreenCaptureKit stream of the main display with the cursor,
   JPEG frames as 4-byte length + bytes on one long response, only when the screen changed, frames skipped for a viewer
   still sending; stops when the last viewer leaves). While on AC power an IOPM assertion keeps the Mac from idle sleep.
@@ -636,7 +642,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Themes: Aurora (default, the original colors), Christmas (red/green/gold, snow, a Santa hat on every orb), Liquid Glass
   (real `glassEffect` on macOS 26+, blur fallback), Sunset, Ocean, Forest, Neon, Halloween, Midnight, Candy, Gold, Yellow (all yellow, no particles).
   Pick one with the theme row's → arrow in the open notch panel (tap the row to step, right-click for the list), menu → Theme,
-  or by voice ("Christmas theme", "next theme"). Stored as `ollie.theme`. `Ollie --theme-sheet out.png` renders every
+  or by voice ("Christmas theme", "next theme", also "switch to Christmas mode", "liquid glass mode": with "mode" only a
+  theme's name counts; `Theme.spoken`, no model turn). The brain and the phone set it with `/prefs?theme=<id>` (persona
+  SETTINGS lists the ids). Stored as `ollie.theme`. `Ollie --theme-sheet out.png` renders every
   theme's open panel and orbs into one image and quits (NSView parts like the text field show as placeholders there).
   The iPhone app has the same themes (`ios/OlliePhone/Themes.swift`: keep its list in step with Theme.swift): the theme
   button in the header (its symbol) or Settings → Look picks one; "Same as Mac" (the default) follows the Mac's theme
@@ -718,6 +726,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `build.sh`: compiles, builds the icon, signs, installs to `~/Applications/Ollie.app`. If Ollie was running, it reopens it right after
   installing (so the iPhone app only drops for a few seconds); no need to `open` it again. `build_local.sh` does the same for Ollie Local.
 - `build_local.sh`: the same for Ollie Local (`-D OLLIE_LOCAL`, `~/Applications/Ollie Local.app`). Setup notes: `LOCAL.md`.
+- `Sources/PhoneSettings.swift`: the settings the iPhone app reads and changes (`/phone/settings`).
 - `Sources/PhoneLink.swift`: the iPhone app's link (Tailscale-only listener, pairing key + QR, ask/events/stop/voice). `Sources/PhoneScreen.swift`: the live screen for it.
 - `ios/`: the iPhone app (Xcode project, SwiftUI). Setup: `ios/README.md`.
 - `Sources/Variant.swift`: what differs between Ollie and Ollie Local (name, data folder, port, log). `Sources/LocalBrain.swift`:

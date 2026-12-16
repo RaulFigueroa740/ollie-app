@@ -200,6 +200,22 @@ final class MacLink: ObservableObject {
         return d
     }
 
+    /// Ollie's settings on the Mac (`/phone/settings`): read them (nil) or change some (`["model": "opus"]`), and get
+    /// them all back. Throws with a plain-words message.
+    func macSettings(_ change: [String: Any]? = nil) async throws -> [String: Any] {
+        let body = try change.map { try JSONSerialization.data(withJSONObject: $0) }
+        let (d, code) = try await request("/phone/settings", method: change == nil ? "GET" : "POST", body: body,
+                                          headers: change == nil ? [:] : ["Content-Type": "application/json"], timeout: 15)
+        guard code == 200, let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
+            throw LinkError.http(code, code == 404 ? "Update Ollie on your Mac to change its settings from here." : Self.message(d))
+        }
+        if let id = o["theme"] as? String { ThemeStore.shared.macSays(id) }
+        return o
+    }
+
+    /// Plain words for a failed call.
+    static func describe(_ e: Error) -> String { explain(e) }
+
     /// The live screen's request (ScreenFeed keeps it open).
     func screenRequest(width: Int, fps: Int = 8) -> URLRequest? {
         guard paired else { return nil }

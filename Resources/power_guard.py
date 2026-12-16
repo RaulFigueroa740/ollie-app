@@ -270,9 +270,18 @@ def scan(text, where):
 
 # ---------------------------------------------------------------------------------------- what the user asked for
 
-TARGET = r"(?:computer|mac|macbook|laptop|pc|machine|system|back|device|desktop)"   # "my back" = "my Mac" (Whisper)
+# The Mac itself has to be what the verb acts on: "shut down my Mac", not "shut down Chrome on my computer" or
+# "close the tabs on my computer" (both used to count). Only a few little words may sit between verb and machine.
+DET = r"(?:(?:my|the|this|that|your|our|ur|whole|entire|raul'?s)\s+){0,2}"
+MACHINE = r"(?:computer|macbook(?:\s+(?:pro|air))?|mac|laptop|pc|machine|system|device)"
+# Not when the machine word only owns the real object: "turn off my computer's wifi", "restart the system settings".
+PARTS = r"settings|preferences|app|apps|audio|sound|volume|wi-?fi|bluetooth|updates?|camera|mic|microphone|keyboard|" \
+        r"mouse|trackpad|fans?|notifications?|lights?|brightness|music|clock|time|font|fonts|files?|folder|tabs?|windows?"
+END = r"\b(?!'s\b|\s+(?:" + PARTS + r"|screen|display)\b)"
+TARGET = r"(?:" + DET + MACHINE + r"|my\s+back)" + END   # "my back" = "my Mac" (Whisper)
+LOCK_TARGET = r"(?:" + DET + r"(?:(?:computer|macbook|mac|laptop)\s+)?screen\b|" + DET + MACHINE + r"\b(?!'s\b|\s+(?:" + PARTS + r")\b)|my\s+back\b)"
+LOGOUT_TARGET = r"(?:of\s+)?(?:" + DET + r"(?:account|user|" + MACHINE[3:] + r"|my\s+back)" + END
 NEG = r"(?:don'?t|do not|never|not|no|won'?t|stop|without|avoid|nobody|shouldn'?t|can'?t)"
-GAP = r"(?:\W+\w+){0,3}?\W+"
 VERBS = {
     "shutdown": r"(?:shut\s*(?:it\s+)?down|shutdown|turn\s+off|power\s+(?:off|down)|switch\s+off)",
     "restart": r"(?:re-?start|reboot|re-?boot)",
@@ -280,15 +289,16 @@ VERBS = {
     "lock": r"(?:lock)",
     "logout": r"(?:log\s*(?:me\s+)?out|sign\s*(?:me\s+)?out|logout)",
 }
+# "Mac, shut down", "my computer needs to restart": machine first, a few little words, the verb, then nothing more.
+FILLER = r"(?:(?:to|go|now|please|just|can|could|would|you|and|then|needs?|should|will|gonna|must|ollie|time|it's)\W+){0,3}"
+AFTER = r"\b(?=\W*$|\W+(?:now|please|right|ollie|completely|fully|immediately|asap|okay|ok|thanks|thank|tonight|already)\b)"
 SPLIT = {   # "turn my computer off", "put my Mac to sleep", "shut my laptop down"
-    "shutdown": r"(?:turn|shut|power|switch)\W+(?:\w+\W+){0,2}?" + TARGET + r"\W+(?:off|down)\b",
-    "restart": r"\b(?:start)\W+(?:\w+\W+){0,2}?" + TARGET + r"\W+(?:again|over)\b",
-    "sleep": r"\bput\W+(?:\w+\W+){0,2}?" + TARGET + r"\W+to\W+sleep\b",
-    "lock": r"\block\W+(?:\w+\W+){0,2}?(?:screen|" + TARGET[3:],
-    "logout": r"\blog\W+(?:\w+\W+){0,2}?(?:account|user|" + TARGET[3:] + r"\W+out\b",
+    "shutdown": r"\b(?:turn|shut|power|switch)\W+" + TARGET + r"\W+(?:off|down)\b",
+    "restart": r"\b(?:start)\W+" + TARGET + r"\W+(?:again|over)\b",
+    "sleep": r"\bput\W+" + TARGET + r"\W+to\W+sleep\b|\bclose\W+(?:the\W+|my\W+)?lid\b",
+    "lock": r"\block\W+" + LOCK_TARGET + r"\W+up\b",
+    "logout": r"\blog\W+" + LOGOUT_TARGET + r"\W+out\b",
 }
-LOCK_TARGET = r"(?:screen|" + TARGET[3:]
-LOGOUT_TARGET = r"(?:account|user|" + TARGET[3:]
 # Words that mean the user is asking to close something (any app, window, tab, game or overlay).
 CLOSE_WORDS = (r"\b(?:clos\w*|cloth\w*|still\s+(?:open|up|there|running)|quit\w*|exit\w*|kill\w*|shut\w*|stop\w*|end|clear\w*|clean\w*|tid\w*|rid|hide|remove|"
                r"turn\w*\s+(?:\w+\s+)?off|take\s+(?:\w+\s+)?(?:off|down|away)|get\s+\w+\s+off|off\s+(?:my|the)\s+screen|"
@@ -305,8 +315,8 @@ def permits(kind, said):
     kinds = ["shutdown", "restart", "sleep", "lock", "logout"] if kind == "power" else [kind]
     for k in kinds:
         target = {"lock": LOCK_TARGET, "logout": LOGOUT_TARGET}.get(k, TARGET)
-        pats = [VERBS[k] + GAP + r"(?:\w+\W+)?" + target + r"\b",   # "shut down my Mac", "turn off the computer"
-                target + r"\W+(?:\w+\W+){0,2}?" + VERBS[k] + r"\b",  # "Mac, shut down", "computer to sleep"
+        pats = [r"\b" + VERBS[k] + r"\W+" + target,                  # "shut down my Mac", "turn off the computer"
+                r"\b(?:" + DET + MACHINE + r")\b\W+" + FILLER + VERBS[k] + AFTER,   # "Mac, shut down", "computer to sleep"
                 SPLIT[k]]
         for line in s.splitlines():
             for sentence in re.split(r"[.!?;]+", line):
@@ -505,6 +515,27 @@ def selftest():
         (("Read", {"file_path": "/x"}), "", False),
         (B("osascript -e 'tell application \"Safari\" to quit'"), "Clothes safari.", False),
         (B("pkill -x DriftWin; nohup ./DriftWin &"), "make the drift game faster", False),
+        # Only the Mac itself as the object asks for a power action (Dec 16 audit: these all used to pass).
+        (B("osascript -e 'tell app \"System Events\" to shut down'"), "shut down chrome on my computer", True),
+        (B("osascript -e 'tell app \"System Events\" to shut down'"), "turn off the music on my computer", True),
+        (B("osascript -e 'tell app \"System Events\" to shut down'"), "turn off my computer's wifi", True),
+        (B("osascript -e 'tell app \"System Events\" to shut down'"), "turn off dark mode on my mac", True),
+        (B("osascript -e 'tell app \"System Events\" to shut down'"), "Mac, shut down", False),
+        (B("osascript -e 'tell app \"System Events\" to shut down'"), "turn my computer off", False),
+        (B("osascript -e 'tell app \"System Events\" to restart'"), "restart the game on my computer", True),
+        (B("osascript -e 'tell app \"System Events\" to restart'"), "my computer is slow, restart the app", True),
+        (B("osascript -e 'tell app \"System Events\" to restart'"), "restart the system settings", True),
+        (B("osascript -e 'tell app \"System Events\" to restart'"), "my computer needs to restart", False),
+        (B("pmset sleepnow"), "close the tabs on my computer", True),
+        (B("pmset sleepnow"), "close everything on my desktop", True),
+        (B("pmset sleepnow"), "close it and come back", True),
+        (B("pmset sleepnow"), "I want to go back to sleep", True),
+        (B("pmset sleepnow"), "close my laptop", False),
+        (B("pmset sleepnow"), "never let Ollie close my computer", True),
+        (B("/System/Library/CoreServices/Menu\\ Extras/User.menu/Contents/Resources/CGSession -suspend"), "lock in, finish the desktop app", True),
+        (B("/System/Library/CoreServices/Menu\\ Extras/User.menu/Contents/Resources/CGSession -suspend"), "can you lock the screen", False),
+        (B("launchctl bootout gui/501"), "log out of twitter on my computer", True),
+        (B("launchctl bootout gui/501"), "log me out of my mac", False),
         (B("killall Terminal"), "open terminal and run ls", True),
     ]
     bad = 0

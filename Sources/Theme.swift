@@ -108,16 +108,22 @@ struct Theme: Identifiable, Equatable {
     ]
 
     /// "christmas theme", "theme ocean", "switch to the liquid glass theme" → that theme.
+    /// "Christmas theme", "next theme", "switch to Christmas mode", "liquid glass mode".
+    /// With "mode" (no "theme") only a theme's own name counts, so "normal mode" or "x mode" stay theirs.
     static func spoken(_ norm: String) -> Theme? {
-        guard norm.contains("theme") else { return nil }
         let words = norm.split(whereSeparator: { !$0.isLetter }).map(String.init)
-        guard words.count <= 6 else { return nil }
-        let rest = words.filter { !["theme", "switch", "to", "the", "use", "set", "change", "make", "it", "ollie", "mode", "please"].contains($0) }
-        let said = rest.joined(separator: " ")
-        if said == "next" || said == "another" { return ThemeStore.shared.neighbor(1) }
-        if said == "glass" || said == "liquid" { return all.first { $0.glass } }
-        if said == "xmas" || said == "holiday" || said == "santa" { return all.first { $0.id == "christmas" } }
-        if said == "default" || said == "normal" || said == "original" { return all[0] }
+        let themeWord = words.contains("theme") || words.contains("themes")
+        guard themeWord || words.contains("mode"), words.count <= 7 else { return nil }
+        let filler: Set<String> = ["theme", "themes", "switch", "to", "the", "use", "set", "change", "make", "it", "ollie",
+                                   "mode", "please", "turn", "on", "go", "put", "into", "in", "a", "my", "your",
+                                   "hey", "okay", "ok", "can", "you", "i", "want", "lets", "let", "s", "do", "now", "enable"]
+        let said = words.filter { !filler.contains($0) }.joined(separator: " ")
+        if themeWord {
+            if said == "next" || said == "another" || said == "new" { return ThemeStore.shared.neighbor(1) }
+            if said == "default" || said == "normal" || said == "original" { return all[0] }
+        }
+        if said == "glass" || said == "liquid" || said == "liquid glass" { return all.first { $0.glass } }
+        if ["xmas", "holiday", "santa", "christmas", "christmasy", "festive"].contains(said) { return all.first { $0.id == "christmas" } }
         return all.first { $0.name.lowercased() == said || $0.id == said }
     }
 }
