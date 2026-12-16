@@ -431,6 +431,18 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   full first-person prompt (fixing speech slips, adding what "this" is) and reply "Sent to Claude." without waiting.
   The sidebar's chat status and the open chat's title (first heading in "Primary pane") come from `ClaudeApp.projects()` /
   `currentChat()`; a transcript's title is its last `customTitle` (`ClaudeWatcher.title(of:)`).
+  **Claude stays in the background** (it sits full screen on its own desktop, and bringing it forward swiped the user
+  over there): `/claude/send` opens Claude only if it isn't running (`ClaudeApp.open(activate: false)`), clicks the
+  sidebar over AX, and `ClaudeApp.send` sets the prompt box's AXValue and presses Send over AX (`sendQuietly`; no keys,
+  no clipboard). Only if the text doesn't land does it fall back to bringing Claude forward and pasting (log: `claude app:
+  sent in the background` vs `background send didn't take`). If Claude is the front app, the chat that was on screen is
+  put back after sending. Instead, **`ClaudeCard`** (`Sources/ClaudeCard.swift`) shows a small plain dark window at the
+  top right: the prompt as sent (a chat bubble, "Show full prompt" when long), project · chat, file chips, and a live
+  status (sending → working · time / running <tool> → replied with the start of the reply, needs you, or not sent with
+  why). It slides away after reading time (held while hovered) and comes back by itself when Claude replies or asks;
+  "Open in Claude" goes to that chat. Project mode sends the same way (no swipe, card per message); plain Claude mode
+  still brings Claude forward. `Ollie --claude-card-sheet out.png` renders every state. Verified Dec 16 with Claude
+  frontmost (2 sends, ~2 s each, chat put back, reply card); not yet with Claude's window hidden on another desktop.
 - **Watching chats you started (`ClaudeJobs.watch`):** "let me know when Claude replies" (handled locally in
   `ClaudeJobs.handle`, no model) or `GET /claude/watch[?chat=current|<title words>]`: with no chat, every sidebar chat whose
   status is Running/Needs…, else the open chat. Each is adopted as a job, so Ollie says "Claude's done. …" when it finishes;
@@ -491,7 +503,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `Ollie --claude-probe` (via `open -n -W ~/Applications/Ollie.app --args --claude-probe`) logs what it reads, then quits.
 - **Project mode (`ClaudeMode` with `projectMode`, `ProjectIntent` in `Sources/ClaudeMode.swift`):** "Ollie, let's work on
   project Vega options bot" (also "work on X", "I want to work on X"; `ClaudeMode.workTrigger`, only filler words may come
-  before "work on") opens Claude's Code tab, finds the project (fuzzy, plus `ClaudeMode.aliases`: Vega / options bot →
+  before "work on") finds the project in Claude's Code tab without bringing Claude forward (fuzzy, plus `ClaudeMode.aliases`: Vega / options bot →
   `options-trading-bot`), always starts a new chat there, and says "Okay, <project>. What are we doing?". Then each thing
   you say is sorted by `ProjectIntent.classify` (per sentence; any sentence asking for a change wins): a **change** is sent as
   "Change: …", a **question** as "Question (just answer, don't edit any files): …". The first message also tells Claude it's
@@ -618,6 +630,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/IdleBuddy.swift`: the idle orb with a face that plays in the line under the notch.
 - `Sources/DoneRing.swift`: the "task done" orb ring pop-up under the notch.
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
+- `Sources/ClaudeCard.swift`: the "Sent to Claude" window (the prompt that went out, then Claude's progress and reply).
 - `Sources/ClaudeJobs.swift`: jobs handed to the Claude app (`/claude/*` endpoints, background follow-up, spoken status).
 - `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.
 - `Sources/Addressee.swift`: in Claude mode, is what you said for Claude or for Ollie ("open Spotify", "text mom")?
