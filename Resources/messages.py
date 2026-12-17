@@ -9,6 +9,8 @@ Needs Full Disk Access for Ollie (the agent runs as Ollie's child process). With
 starting with "error: Full Disk Access" so the agent can fall back to reading the Messages window.
 
   messages.py [--hours 24] [--chat "Mama"] [--unread] [--max 12]
+  messages.py --follow [--chat "Mama"] [--context 4]   (for Ollie's watchers: runs until stopped and prints ONE line
+      per new incoming message as it arrives, with the last few messages of that chat for context)
 """
 import argparse
 import glob
@@ -98,12 +100,88 @@ def when(apple_ns):
     return time.strftime("%a %-I:%M %p", t)
 
 
+def chat_names(db, names):
+    """chat ROWID → (shown name, people)"""
+    members = {}
+    for chat_id, hid in db.execute(
+            "SELECT chj.chat_id, h.id FROM chat_handle_join chj JOIN handle h ON h.ROWID = chj.handle_id"):
+        members.setdefault(chat_id, []).append(who(hid, names))
+    out = {}
+    for chat_id, display, ident in db.execute("SELECT ROWID, display_name, chat_identifier FROM chat"):
+        people = members.get(chat_id, [])
+        out[chat_id] = (display or (", ".join(people) if people else who(ident, names)), people)
+    return out
+
+
+def follow(db, names, want, context, poll):
+    """Print one line per new message someone else sends (in chats matching `want`), as it arrives. Stdout lines are
+    events for Ollie's watcher, so status goes to stderr. Ends when Ollie (the parent) is gone."""
+    last = db.execute("SELECT MAX(ROWID) FROM message").fetchone()[0] or 0
+    chats = chat_names(db, names)
+    print(f"following new messages (after row {last})" + (f" in chats matching '{' '.join(want)}'" if want else ""),
+          file=sys.stderr, flush=True)
+    while True:
+        if os.getppid() == 1:
+            return 0
+        time.sleep(poll)
+        try:
+            rows = db.execute("""
+                SELECT m.ROWID, cmj.chat_id, m.is_from_me, h.id, m.text, m.attributedBody,
+                       m.associated_message_type, m.cache_has_attachments
+                FROM message m
+                JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+                LEFT JOIN handle h ON h.ROWID = m.handle_id
+                WHERE m.ROWID > ? ORDER BY m.ROWID
+            """, (last,)).fetchall()
+        except sqlite3.Error as e:
+            print(f"read failed: {e}", file=sys.stderr, flush=True)
+            time.sleep(3)
+            continue
+        for rowid, chat_id, mine, hid, text, attr, assoc, attach in rows:
+            last = max(last, rowid)
+            if mine or (assoc and assoc != 0):
+                continue
+            if chat_id not in chats:
+                chats = chat_names(db, names)
+            name, people = chats.get(chat_id, ("?", []))
+            hay = (name + " " + " ".join(people)).lower()
+            if want and not all(w in hay for w in want):
+                continue
+            t = body_text(text, attr).replace("\ufffc", "").strip() or ("[attachment]" if attach else "")
+            if not t:
+                continue
+            earlier = []
+            if context > 0:
+                for m2, h2, tx2, at2, as2 in db.execute("""
+                        SELECT m.is_from_me, h.id, m.text, m.attributedBody, m.associated_message_type
+                        FROM message m JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
+                        LEFT JOIN handle h ON h.ROWID = m.handle_id
+                        WHERE cmj.chat_id = ? AND m.ROWID < ? ORDER BY m.ROWID DESC LIMIT ?""",
+                        (chat_id, rowid, context * 2)):
+                    if as2 and as2 != 0:
+                        continue
+                    b = body_text(tx2, at2).replace("\ufffc", "").strip()
+                    if b:
+                        earlier.append(f'{"Me" if m2 else who(h2, names)}: "{b[:160]}"')
+                    if len(earlier) >= context:
+                        break
+            sender = who(hid, names)
+            group = f" in {name}" if len(people) > 1 else ""
+            line = f'New text from {sender}{group}: "{t[:400]}"'
+            if earlier:
+                line += " | earlier, oldest first: " + " / ".join(reversed(earlier))
+            print(line.replace("\n", " "), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--hours", type=float, default=24)
     ap.add_argument("--chat", default="", help="only conversations whose name/people contain these words")
     ap.add_argument("--unread", action="store_true", help="only conversations with unread messages")
     ap.add_argument("--max", type=int, default=12, help="messages per conversation")
+    ap.add_argument("--follow", action="store_true", help="keep running; one line per new incoming message")
+    ap.add_argument("--context", type=int, default=4, help="with --follow: earlier messages shown with each new one")
+    ap.add_argument("--poll", type=float, default=1.0, help="with --follow: seconds between checks")
     a = ap.parse_args()
 
     try:
@@ -118,6 +196,8 @@ def main():
         return 1
 
     names = contacts()
+    if a.follow:
+        return follow(db, names, a.chat.lower().split(), a.context, max(0.3, a.poll))
     since = (time.time() - APPLE_EPOCH - a.hours * 3600) * 1e9
     rows = db.execute("""
         SELECT c.ROWID, c.display_name, c.chat_identifier, m.is_from_me, m.is_read, m.date, h.id,

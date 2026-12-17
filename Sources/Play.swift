@@ -377,12 +377,17 @@ enum Shot {
         return buf
     }
 
+    /// Bumped when the brain is stopped or relaunched: its waits end (a 30 min wait mustn't outlive the task).
+    private(set) static var waitGen = 0
+    static func cancelWaits() { waitGen &+= 1 }
+
     /// GET /wait: until the window (or region) changes by at least `min` of its pixels, then holds still for `settle` s.
     /// stable=1: only wait until it holds still. Call off the main thread.
     static func wait(_ q: [String: String]) throws -> String {
         let t = try Tracker.resolve(q["app"] ?? "", wait: 3, title: q["window"])
         let region = parseRect(q["region"])
-        let timeout = max(0.5, min(110, Double(q["timeout"] ?? "") ?? 60))
+        // Up to 30 min: long jobs wait for downloads, builds, an opponent. Give Bash a timeout a little longer.
+        let timeout = max(0.5, min(1800, Double(q["timeout"] ?? "") ?? 60))
         let need = max(0.0005, min(0.9, Double(q["min"] ?? "") ?? 0.01))
         let settle = max(0, min(5, Double(q["settle"] ?? "") ?? 0.4))
         let stableOnly = q["stable"] == "1"
@@ -406,8 +411,11 @@ enum Shot {
         var changedAt: Date?
         var changeBox = CGRect.zero, changeFrac = 0.0
         var last = base, lastMove = Date()
+        let gen = waitGen
         while Date().timeIntervalSince(start) < timeout {
-            usleep(120_000)
+            // 8 looks a second at first; a long wait slows to 2 a second after the first minute.
+            usleep(Date().timeIntervalSince(start) > 60 ? 500_000 : 120_000)
+            if waitGen != gen { return "cancelled: the task that was waiting was stopped" }
             let (now, nw, nh, _) = try grab()
             if nw != w || nh != h { base = now; last = now; w = nw; h = nh; lastMove = Date(); continue }   // resized
             let (moving, _) = diff(last, now, w)
@@ -971,8 +979,9 @@ final class Play: NSObject, SCStreamOutput, SCStreamDelegate {
             if q["shot"] != nil { return ("200 OK", try shared.shot(app: q["app"], width: Int(q["width"] ?? "") ?? 320, window: q["window"])) }
             if q["wait"] != nil {
                 // Block until the run ends (time's up, done, stopped) or the timeout, then report. Replaces sleep loops.
-                let limit = Date().addingTimeInterval(max(1, min(110, Double(q["timeout"] ?? "") ?? 100)))
-                while shared.isRunning && Date() < limit { usleep(250_000) }
+                let limit = Date().addingTimeInterval(max(1, min(1800, Double(q["timeout"] ?? "") ?? 100)))
+                let gen = Shot.waitGen
+                while shared.isRunning && Date() < limit && Shot.waitGen == gen { usleep(250_000) }
                 return ("200 OK", (shared.isRunning ? "still playing (wait again): " : "") + shared.status())
             }
             let js = String(decoding: body, as: UTF8.self)

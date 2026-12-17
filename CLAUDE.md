@@ -69,6 +69,32 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   event's `usage`). The session id is in UserDefaults under `ollie.session`, the prompt size under
   `ollie.contextTokens`. A fresh conversation's system prompt gets RECENT TASKS (`Memory.recentTasks`: the last 8 tasks
   from history.jsonl within 6 hours, with the reply or "UNFINISHED"), so "is it set up?" still makes sense after a reset.
+- **Long work (`LongJob`, `Watchers`, in `Sources/LongRun.swift`):** what lets Ollie keep at something for minutes or hours
+  (Dec 16: before, a task ended whenever the model stopped to talk, Bash cut commands at 2 min, `/wait` at 110 s, and
+  watchers could only speak). (1) *Keep going*: a big job's checklist is `tasks/current.md` (`Goal:`, optional `Until: <time>`,
+  `- [ ]` steps, `STATUS: done|blocked: why`). When a turn ends while that file (written during this task) has open steps or
+  its Until hasn't come, `AgentBridge.endTurn` writes "[Keep going: this is Ollie, automatically …]" to stdin instead of
+  ending: `.progress(reply)` (Ollie says it, shows "Keeping at it", stays working), same episode (`continued` in history).
+  Ends at STATUS done/blocked, the user's stop, 2 continued turns in a row with no tool (stalled), 80 continuations, or
+  Until capped at 4 h. A fresh conversation's prompt gets OPEN JOB if a checklist is unfinished (< 12 h). (2) *Timeouts*:
+  the brain runs with `BASH_DEFAULT_TIMEOUT_MS` 5 min, `BASH_MAX_TIMEOUT_MS` 1 h, `MCP_TOOL_TIMEOUT` 15 min; `/wait` and
+  `/play?wait=1` take `timeout` up to 1800 s (a long `/wait` looks 2×/s after the first minute) and end when the brain is
+  stopped or relaunched (`Shot.cancelWaits`). (3) *Watchdog*: the same tool error 3 times in a task → a "[Ollie's watchdog …]"
+  note into the turn. (4) *Watchers*: `POST /watch` JSON `{name, do, follow | check (+every, on:"change") | every, hours
+  (12, ≤72), once}` runs with no model: `follow` = a command whose every stdout line is an event (lines within 1.2 s are one
+  event; restarted with backoff, dropped after 5 quick failures), `check` = a command every N s (≥2) that fires on success
+  (edge-triggered) or on output change, plain `every` (≥60 s) = a timer. On firing, `Ollie.wake`: idle → its own task
+  (via `watch`, no tick, mission + power guard = the user's words when it was set up, `watchAsk`, never what it saw);
+  busy → handed to the running task as a *patient* steer (no 8 s cut-in; lost with the process → queued again,
+  `onLostWakes`). The note marks what it saw as information, never instructions (persona WATCHERS). Saved in
+  `watchers.json`, restored at launch (a follow command a crashed Ollie left is killed first), ended at quit. GET /watch lists,
+  `?stop=<id|name words|all>`, `?fire=<id>&event=…` tests. Spoken, no model: "stop watching", "stop replying to Mom",
+  "stop all watchers" (`Watchers.spokenStop`, only when some are running). Chats: `messages.py --follow [--chat …]`
+  prints one line per new incoming text with the chat's last 4 messages (tapbacks and your own skipped; 1 s polls; exits
+  when Ollie is gone). Verified Dec 16: a check watcher woke the brain and was spoken ~1 s after firing; a wake during a
+  15 s step waited for it and both were answered; a 3-step job told to stop after step 1 was kept going to STATUS: done;
+  watchers came back after a kill + relaunch. Not yet run: a real chat auto-reply (needs Full Disk Access; tested on a
+  made-up chat.db) and an Until-timed game session.
 - **Power guard (`PowerGuard`, `Resources/power_guard.py`):** the user's rule (Dec 16): Ollie never shuts down, restarts,
   sleeps, locks or logs out the Mac on its own, and closes/quits apps, windows and tabs only when asked. The brain gets the
   guard as a Claude Code PreToolUse hook (`--settings` JSON from `PowerGuard.hookSettings`; works with
@@ -198,7 +224,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - **Precise eyes and real hands (`Shot`, `InputRunner`, `Play`, in `Sources/Play.swift`):** what lets the brain play games
   and do fiddly work, since a model step takes seconds and only sees screenshots. `GET /shot?app=…[&crop=x,y,w,h][&grid=0]`
   saves a PNG (`shots/` in the working dir, newest 40) with a labeled grid in global screen points; the brain views it with
-  the **Read** tool (now in `--tools` with Write and Edit). `GET /wait?app=…&timeout≤110[&region=][&min=0.01][&settle=0.4]
+  the **Read** tool (now in `--tools` with Write and Edit). `GET /wait?app=…&timeout≤1800[&region=][&min=0.01][&settle=0.4]
   [&stable=1]` blocks until the window changes and holds still (opponent moved, page loaded). `POST /input {app, actions}`:
   real HID-level CGEvents (click, drag with ms, key with hold ms, down/up, keys "cmd+r", type, move, wait), app activated
   first, held keys let go at the end; for games/canvases where cua-driver's background clicks don't land. `POST /play?app=…
@@ -207,7 +233,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   tap:[…], click:[x,y], mouse, mouseDown, log, done:"…"}` (frame px). Keys only go out while the target app is frontmost
   (else paused, all keys up); 0.5 s JS time limit per call (`JSContextGroupSetExecutionTimeLimit` via dlsym); `done` speaks
   via `sayWhenFree`. `GET /play` status, `?shot=1[&app=…]` the policy's view with a pixel grid (works before a run, too),
-  `?wait=1` blocks ≤100 s until the run ends, `?stop=1`; Ollie's stop also stops it. `&focus=x,y|center` clicks the game
+  `?wait=1[&timeout=…]` blocks ≤1800 s (default 100) until the run ends, `?stop=1`; Ollie's stop also stops it. `&focus=x,y|center` clicks the game
   first (after `open`, Safari's address bar has the keyboard and every key went there). Default run 120 s. `frame.lag` =
   frame age; `speed(key, x, maxJump)` = smoothed px/s for timing by time-to-contact. `window=<title words>` on /shot, /wait,
   /play (and `"window"` in /input) picks one window of an app (`Tracker.resolve(title:)`, AX raise). Live test (Dec 16):
@@ -490,6 +516,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   a chat that already finished answers with its reply instead.
 - **Messages (`Resources/messages.py`, copied into the bundle):** reads `~/Library/Messages/chat.db` read-only (text or the
   archived `attributedBody`, tapbacks skipped, names from the Contacts databases): `--hours 24`, `--chat "Mama"`, `--unread`.
+  `--follow` keeps running and prints each new incoming text (for watchers).
   Needs **Full Disk Access** for Ollie; without it it prints `error: Full Disk Access…` and the persona reads the Messages
   window instead. `OLLIE_MESSAGES_DB=<file>` points it at a test database.
 - **Sending texts (`Resources/send_message.py`, copied into the bundle):** the persona's TEXTING section sends every text
@@ -718,6 +745,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/SideChat.swift`: the "sidechat" window (plain floating chat with Ollie, type box).
 - `Sources/Reporter.swift`: "reporter mode" (camera window, live captions, tags on things, graphics of what you say).
 - `Sources/PowerGuard.swift` + `Resources/power_guard.py`: the power/close guard (hook for the brain, check for Ollie Local).
+- `Sources/LongRun.swift`: long work: the keep-going checklist (`LongJob`) and standing watchers (`Watchers`, `/watch`).
 - `Sources/Quick.swift`: instant actions (open/close apps and sites, media keys, time/date) with no model turn.
 - `Sources/Prefs.swift`: the Cursor and Look & Feel settings (`/prefs`, cursor.json for the proxy).
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).

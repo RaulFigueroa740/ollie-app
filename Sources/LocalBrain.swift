@@ -420,23 +420,26 @@ final class LocalBridge {
     var stepCount: Int { (episode?["tools"] as? [String])?.count ?? 0 }
 
     /// Words said mid-task (`steer`), added to the conversation before the next model call.
-    private var steers: [(sent: String, words: String, at: Date)] = []
-    var steerPending: Bool { !steers.isEmpty }
-    var oldestSteer: Date? { steers.first?.at }
+    private var steers: [(sent: String, words: String, at: Date, wake: Int?)] = []
+    var steerPending: Bool { steers.contains { $0.wake == nil } }
+    var oldestSteer: Date? { steers.first { $0.wake == nil }?.at }
+    /// Watcher wakes (`Ollie.wake`): taken by the model / lost when the task stopped (they go back to Ollie).
+    var onWakesTaken: (([Int]) -> Void)?
+    var onLostWakes: (([Int]) -> Void)?
     /// A tool is running (a long one holds a steer back; Ollie then cuts in instead).
     private(set) var toolRunning = false
 
     /// Hand `words` to the task in flight: the model sees `sent` before its next call.
-    func steer(_ sent: String, words: String) -> Bool {
+    func steer(_ sent: String, words: String, wake: Int? = nil) -> Bool {
         guard busy else { return false }
-        steers.append((sent, words, Date()))
+        steers.append((sent, words, Date(), wake))
         lastActivity = Date()
         return true
     }
 
     func withdrawSteers() -> [String] {
-        let w = steers.map(\.words)
-        steers = []
+        let w = steers.filter { $0.wake == nil }.map(\.words)
+        steers.removeAll { $0.wake == nil }
         return w
     }
 
@@ -446,6 +449,8 @@ final class LocalBridge {
         let taken = steers
         steers = []
         for s in taken { messages.append(["role": "user", "content": s.sent]) }
+        let wakes = taken.compactMap(\.wake)
+        if !wakes.isEmpty { onWakesTaken?(wakes) }
         if var e = episode {
             e["said"] = ((e["said"] as? [String]) ?? []) + taken.map(\.words)
             episode = e
@@ -831,6 +836,9 @@ final class LocalBridge {
     private func stopWork() {
         turn += 1
         busy = false
+        let lost = steers.compactMap(\.wake)
+        if !lost.isEmpty { DispatchQueue.main.async { self.onLostWakes?(lost) } }
+        Shot.cancelWaits()
         steers = []
         toolRunning = false
         stream?.cancel()
@@ -850,6 +858,8 @@ final class LocalBridge {
         guard busy else { return }
         finishEpisode(reply: reply, error: isErr, stopped: false)
         busy = false
+        let lost = steers.compactMap(\.wake)   // arrived as the model finished: run them as their own task
+        if !lost.isEmpty { DispatchQueue.main.async { self.onLostWakes?(lost) } }
         steers = []
         toolRunning = false
         lastActivity = Date()
@@ -946,6 +956,7 @@ final class LocalBridge {
             case .text(let t): print("\(ts()) TEXT \(t)")
             case .action(_, let l): print("\(ts()) STEP \(l)")
             case .steered(let w, _): print("\(ts()) TOOK \(w)")
+            case .progress(let r): print("\(ts()) MORE \(r ?? "")")
             case .done(let r, let err):
                 print("\(ts()) \(err ? "ERR " : "DONE") \(r ?? "")\n")
                 fflush(stdout)

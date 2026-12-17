@@ -28,11 +28,15 @@ Two small runner games (`Block Runner`, fixed blocks; `Dash Runner`, random bloc
 - Still seen: the brain copies what it did earlier in the same conversation more than it follows new instructions; its
   policies don't return `done` on a win, so a run continues after it's won.
 
+## Long work (built Dec 16)
+`Sources/LongRun.swift`: jobs with a checklist keep going after the model stops to talk (`LongJob`), longer Bash/wait
+timeouts, the repeated-error watchdog (part of item 2 below), OPEN JOB in a fresh prompt (part of item 3), and watchers
+(`/watch`) that wake the brain to act: chat auto-replies, pages, downloads, timers. See CLAUDE.md "Long work".
+
 ## Next
 1. **Auto "deep mode".** Hard asks (beat/play a game, set up, build, fill out, research) switch the brain to a stronger
    model and effort for that task, then back (relaunch with `--resume`, like `setBrain`). Today it stays on Sonnet medium.
-2. **Watchdog.** AgentBridge sees every tool error. On the same error 3 times, or no progress for N minutes, stop the turn and
-   send "[Watchdog: you repeated X 3 times. Try a different approach.]" to the resumed session.
+2. **Watchdog.** Done: the same error 3 times sends a note into the turn. Still open: "no progress for N minutes".
 3. **Auto-resume.** When a task is cut off by a crash, or a fresh conversation starts with an open `tasks/current.md`,
    offer to pick it back up.
 4. **Game kit.** Ready-made solvers in `~/Documents/Ollie/games/` (Stockfish wrapper, sudoku, 2048 expectimax,
