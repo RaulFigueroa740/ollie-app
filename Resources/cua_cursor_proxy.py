@@ -42,6 +42,7 @@ SETUP = [
     ("set_agent_cursor_enabled", {"session": SESSION, "enabled": True}),
     ("set_agent_cursor_motion", {"session": SESSION, "idle_hide_ms": 0}),
 ]
+KEEPALIVE = float(os.environ.get("OLLIE_CUA_KEEPALIVE", "120"))  # seconds of quiet before a keep-alive read
 PREFS = os.environ.get("OLLIE_CURSOR_PREFS",
                        os.path.expanduser("~/Library/Application Support/Ollie/cursor.json"))
 
@@ -313,6 +314,7 @@ def main():
     meta = {}  # the brain's request `_meta` (protocol version, client), copied onto our own calls
     asked = {}  # id of a brain tools/call -> [request line, retries]
     counter = [0]
+    active = [time.time()]  # when the session last did something (a brain call, or our keep-alive)
 
     def send_child(data: bytes):
         with lock:
@@ -496,6 +498,12 @@ def main():
         stamp = None
         while child.poll() is None:
             time.sleep(0.4)
+            # Cua ends a session that did nothing for five minutes, and the brain's next call then failed with
+            # "session 'Ollie' has ended" (and its own start_session with "not available to this transport"): 100+
+            # failed steps on Dec 16-17, each a wasted model step. A cheap read every two minutes keeps it alive.
+            if time.time() - active[0] > KEEPALIVE:
+                active[0] = time.time()
+                call("get_agent_cursor_state", {"session": SESSION})
             try:
                 st = os.stat(PREFS)
                 now = (st.st_mtime_ns, st.st_size)
@@ -539,6 +547,7 @@ def main():
         for line in sys.stdin.buffer:
             line = fix_batch(line)
             if b'"tools/call"' in line:
+                active[0] = time.time()
                 try:
                     m = json.loads(line)
                     if m.get("id") is not None and (m.get("params") or {}).get("name") != "ToolSearch":
