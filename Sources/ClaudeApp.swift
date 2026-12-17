@@ -43,22 +43,71 @@ enum ClaudeApp {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { done(false); return }
         let cfg = NSWorkspace.OpenConfiguration()
         cfg.activates = activate
-        func ready() {
+        // Claude running with no usable window (closed by "close everything", minimized, hidden) can't be read,
+        // and `open -g` doesn't make Electron build a new one. Then: unhide/unminimize (still background), and if
+        // that isn't enough after a few seconds, reopen it for real (that makes a window), then hand the keyboard
+        // back to whatever app was in front. Failing to send was worse than a brief swipe.
+        func ready(escalated: Bool) {
             let start = Date()
+            var unhid = false
             func check() {
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let ok = !snapshot().isEmpty && sidebarReady()
+                    let ok = sidebarReady()
+                    if !ok && !unhid { unhid = true; wakeWindows() }
                     DispatchQueue.main.async {
-                        if ok { done(true) }
-                        else if Date().timeIntervalSince(start) > 15 { done(false) }
-                        else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: check) }
+                        let waited = Date().timeIntervalSince(start)
+                        if ok {
+                            if escalated { olog("claude app: readable after reopening (\(String(format: "%.1f", waited)) s)") }
+                            done(true)
+                        } else if !escalated && waited > 3.5 {
+                            olog("claude app: can't read it in the background (\(windowReport())); reopening it")
+                            let front = NSWorkspace.shared.frontmostApplication
+                            let c = NSWorkspace.OpenConfiguration()
+                            c.activates = true
+                            NSWorkspace.shared.openApplication(at: url, configuration: c) { _, _ in
+                                DispatchQueue.main.async {
+                                    ready(escalated: true)
+                                    // Give the keyboard back once Claude has made its window.
+                                    if let front, front.bundleIdentifier != bundleID, front.processIdentifier != getpid() {
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { front.activate() }
+                                    }
+                                }
+                            }
+                        } else if waited > 15 {
+                            olog("claude app: still can't read it (\(windowReport()))")
+                            done(false)
+                        } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: check) }
                     }
                 }
             }
             check()
         }
-        if !activate, running != nil { DispatchQueue.main.async { ready() }; return }
-        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in ready() }
+        if !activate, running != nil { DispatchQueue.main.async { ready(escalated: false) }; return }
+        NSWorkspace.shared.openApplication(at: url, configuration: cfg) { _, _ in
+            DispatchQueue.main.async { ready(escalated: activate) }
+        }
+    }
+
+    /// Unhide Claude and unminimize its windows, without bringing it forward.
+    private static func wakeWindows() {
+        if running?.isHidden == true { _ = running?.unhide() }
+        guard let app = appElement(), let ws = attr(app, kAXWindowsAttribute) as? [AXUIElement] else { return }
+        for w in ws where (attr(w, kAXMinimizedAttribute) as? Bool) == true {
+            AXUIElementSetAttributeValue(w, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+        }
+    }
+
+    /// For the log: what Claude's windows look like when it can't be read.
+    private static func windowReport() -> String {
+        guard let r = running else { return "not running" }
+        guard let app = appElement() else { return "no AX" }
+        let ws = attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+        let list = ws.map { w -> String in
+            let t = (attr(w, kAXTitleAttribute) as? String) ?? ""
+            let m = (attr(w, kAXMinimizedAttribute) as? Bool) == true ? " minimized" : ""
+            return "\"\(t.prefix(30))\"\(m)"
+        }
+        return "hidden \(r.isHidden), \(ws.count) window(s) \(list.joined(separator: ", "))"
     }
 
     static func activate() {
