@@ -1,7 +1,10 @@
 # Install package for family Macs
 
 `dist/make_package.sh` → `~/Desktop/Ollie.zip` (Ollie.app from `~/Applications`, `Set Up Ollie.command`,
-`Start Here - Ollie Guide.pdf` rendered from `guide.html` with headless Chrome). Run `./build.sh` first.
+`Start Here - Ollie Guide.pdf` rendered from `guide.html` with headless Chrome, and `ONBOARDING-FOR-CHATGPT.md`,
+a file to paste into ChatGPT for someone who sets up with its help: it says Ollie's brain is Claude Code, there is
+no ChatGPT/OpenAI connection or key, and the Claude sign-in is typed by the person). Run `./build.sh` first.
+`OLLIE_OUT=~/Desktop/Ollie-for-Jamie.zip ./make_package.sh` names the zip.
 
 - `Set Up Ollie.command`: copies the app to /Applications (else ~/Applications), clears quarantine, installs
   Claude Code (`claude.ai/install.sh`) and signs in (`claude auth login`), installs Cua Driver (`cua.ai/driver/install.sh`)

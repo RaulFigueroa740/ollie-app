@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 APP="$HOME/Applications/Ollie.app"
-OUT="$HOME/Desktop/Ollie.zip"
+OUT="${OLLIE_OUT:-$HOME/Desktop/Ollie.zip}"   # OLLIE_OUT=<zip path> for a named package
 STAGE=$(mktemp -d)/Ollie
 mkdir -p "$STAGE"
 
@@ -18,6 +18,8 @@ codesign -v "$STAGE/Ollie.app"
 echo "==> setup script"
 cp "Set Up Ollie.command" "$STAGE/"
 chmod +x "$STAGE/Set Up Ollie.command"
+# For someone who sets up with ChatGPT's help: a file to paste into it (it says Ollie's brain is Claude, not ChatGPT).
+cp ONBOARDING-FOR-CHATGPT.md "$STAGE/"
 
 echo "==> whisper (portable server + model)"
 W="$HOME/Library/Application Support/Ollie/whisper"
