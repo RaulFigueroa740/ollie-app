@@ -15,6 +15,18 @@ It also fixes one slip the agent keeps making: putting `session` inside a run_st
 of on run_steps itself. Cua rejects the whole batch for that ("session differs from the batch's session"),
 which cost a wasted step each time, so the label is moved to where Cua wants it.
 
+Clicks that miss are retried here, so the brain never spends a model step (1.5-4 s) on them (Dec 16):
+- "session 'Ollie' has ended": Cua never revives an ended name by itself, and that error cost 60+ failed steps in
+  the log. The session is started again (cursor settings re-applied) and the call re-sent.
+- "element_token is stale": the window was read again since. The element is found again by its line in the old tree
+  (role, label, id) in a fresh read of the same window, and the call is re-sent with the new token.
+- In a run_steps batch, a click followed by another click on an element already known skips Cua's 300 ms wait for
+  a new window (`post_action_wait: none`): that wait was a third of every click.
+
+Ollie itself can move this cursor (its /click and /notify endpoints press things over Accessibility, and the user
+should still see Ollie's cursor go there): a UDP datagram `{"x":…, "y":…}` (screen points, top-left origin) to the
+port written in cursor.port next to cursor.json moves the overlay, never the real pointer.
+
 Usage: cua_cursor_proxy.py <cua-driver path> [args for cua-driver...]
 """
 import json
@@ -42,7 +54,7 @@ PREFS = os.environ.get("OLLIE_CURSOR_PREFS",
 SAID = os.environ.get("OLLIE_GUARD_SAID", os.path.join(os.path.dirname(PREFS), "guard", "said.txt"))
 POWER_ITEMS = [("sleep", r"sleep"), ("restart", r"restart"), ("shutdown", r"shut down"),
                ("lock", r"lock screen"), ("logout", r"log out\b.*")]
-TOKEN = re.compile(r"^s\d+:\d+$")
+TOKEN = re.compile(r"^s[0-9a-f]+:\d+$")  # Cua snapshot ids are hex (s0000008c:6)
 ITEM = re.compile(r'\[(\d+)\] AXMenuItem "([^"\n]*)"')
 power_tokens = {}  # element token -> kind ("sleep", …), from trees Cua returned
 
@@ -154,7 +166,7 @@ def fix_batch(line: bytes) -> bytes:
         steps = args.get("steps") if isinstance(args, dict) else None
         if not isinstance(steps, list):
             return line
-        changed = False
+        changed = speed_batch(msg)
         if not args.get("session"):
             args["session"] = SESSION
             changed = True
@@ -166,6 +178,120 @@ def fix_batch(line: bytes) -> bytes:
         return (json.dumps(msg) + "\n").encode() if changed else line
     except (ValueError, AttributeError, TypeError):
         return line
+
+
+LINE = re.compile(r"^\s*- \[(\d+)\] (.*)$")
+snapshots = {}  # snapshot id -> {"pid", "window_id", "lines": {row: signature}}
+
+
+def signature(rest):
+    """A tree line without its row number and the parts that change between reads (values, focus, selection)."""
+    rest = re.sub(r"\b(value|focused|selected|ui_tree_revision)=(\"[^\"]*\"|\S+)", "", rest)
+    return re.sub(r"\s+", " ", rest).strip()
+
+
+def note_snapshot(msg):
+    """Remember each window read's rows, so a stale token can be found again in a newer read. Returns its id."""
+    found = []
+
+    def walk(o, depth=0):
+        if depth > 8:
+            return
+        if isinstance(o, str) and o[:1] == "{" and "tree_markdown" in o:
+            try:
+                o = json.loads(o)
+            except ValueError:
+                return
+        if isinstance(o, dict):
+            snap, tree = o.get("snapshot_id"), o.get("tree_markdown")
+            if isinstance(snap, str) and isinstance(tree, str) and o.get("pid"):
+                rows = {}
+                for ln in tree.split("\n"):
+                    m = LINE.match(ln)
+                    if m:
+                        rows[int(m.group(1))] = signature(m.group(2))
+                snapshots[snap] = {"pid": o.get("pid"), "window_id": o.get("window_id"), "lines": rows}
+                found.append(snap)
+            for v in o.values():
+                walk(v, depth + 1)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, depth + 1)
+    walk(msg)
+    if len(snapshots) > 120:
+        for k in list(snapshots)[:60]:
+            del snapshots[k]
+    return found[0] if found else None
+
+
+ID = re.compile(rb'"id"\s*:\s*(-?\d+|"[^"]{0,80}")')
+
+
+def reply_id(line):
+    """The JSON-RPC id of a reply without parsing a line that can be megabytes (screenshots)."""
+    m = ID.search(line[:160]) or ID.search(line[-160:])
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except ValueError:
+        return None
+
+
+def tokens_in(o):
+    return {s for s in strings(o) if TOKEN.match(s)} if o is not None else set()
+
+
+def remap(args, mapping):
+    """Swap every old token string in a JSON value for its new one."""
+    if isinstance(args, str):
+        return mapping.get(args, args)
+    if isinstance(args, dict):
+        return {k: remap(v, mapping) for k, v in args.items()}
+    if isinstance(args, list):
+        return [remap(v, mapping) for v in args]
+    return args
+
+
+def match_rows(old_rows, wanted, new_rows):
+    """old row numbers -> new row numbers, by line signature (the k-th line with that signature in each)."""
+    def nth(rows, row):
+        sig = rows.get(row)
+        if sig is None:
+            return None, 0
+        k = sum(1 for r, s in rows.items() if s == sig and r < row)
+        return sig, k
+    out = {}
+    for row in wanted:
+        sig, k = nth(old_rows, row)
+        if not sig:
+            continue
+        same = sorted(r for r, s in new_rows.items() if s == sig)
+        if len(same) > k:
+            out[row] = same[k]
+        elif len(same) == 1:
+            out[row] = same[0]
+    return out
+
+
+def speed_batch(msg):
+    """In run_steps, a click followed by a click on an element already read needn't wait 300 ms for a new window."""
+    params = msg.get("params") or {}
+    if msg.get("method") != "tools/call" or params.get("name") != "run_steps":
+        return False
+    steps = (params.get("arguments") or {}).get("steps")
+    if not isinstance(steps, list):
+        return False
+    changed = False
+    for a, b in zip(steps, steps[1:]):
+        if not (isinstance(a, dict) and isinstance(b, dict)) or a.get("tool") != "click" or b.get("tool") != "click":
+            continue
+        aa, ba = a.get("args"), b.get("args")
+        if isinstance(aa, dict) and isinstance(ba, dict) and "post_action_wait" not in aa \
+                and aa.get("element_token") and ba.get("element_token"):
+            aa["post_action_wait"] = "none"
+            changed = True
+    return changed
 
 
 def read_prefs():
@@ -183,6 +309,9 @@ def main():
     out_lock = threading.Lock()
     lock = threading.Lock()
     waiting = {}  # id of one of our own calls -> Event set when its reply comes
+    replies = {}  # id of one of our own calls -> its reply
+    meta = {}  # the brain's request `_meta` (protocol version, client), copied onto our own calls
+    asked = {}  # id of a brain tools/call -> [request line, retries]
     counter = [0]
 
     def send_child(data: bytes):
@@ -196,13 +325,109 @@ def main():
         rid = f"ollie-cursor-{counter[0]}"
         ev = threading.Event()
         waiting[rid] = ev
-        req = {"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": {"name": tool, "arguments": args}}
+        params = {"name": tool, "arguments": args}
+        if meta:
+            params["_meta"] = meta  # the 2026 MCP era: every request says its protocol version and client
+        req = {"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": params}
         try:
             send_child((json.dumps(req) + "\n").encode())
         except (BrokenPipeError, OSError):
             return
         if wait:
             ev.wait(wait)
+            return replies.pop(rid, None)
+
+    def result_text(msg):
+        """A reply's text and whether it's an error."""
+        res = msg.get("result") or {}
+        text = " ".join(c.get("text", "") for c in res.get("content") or [] if isinstance(c, dict))
+        if "error" in msg:
+            text += " " + json.dumps(msg["error"])
+        return text, bool(res.get("isError")) or "error" in msg
+
+    def revive():
+        """Start session Ollie again and put its cursor back as it was."""
+        r = call("start_session", {"session": SESSION}, wait=5)
+        for tool, args in SETUP:
+            call(tool, args)
+        apply_prefs(read_prefs() or {}, None)
+        log("session ended: started it again" + ("" if r else " (no reply)"))
+
+    def refresh_tokens(req):
+        """New tokens for the stale ones in this request, from a fresh read of each window. {} = none found."""
+        params = req.get("params") or {}
+        old = tokens_in(params.get("arguments"))
+        mapping = {}
+        by_snap = {}
+        for t in old:
+            snap, row = t.split(":")
+            by_snap.setdefault(snap, set()).add(int(row))
+        for snap, rows in by_snap.items():
+            info = snapshots.get(snap)
+            if not info or not info.get("pid"):
+                continue
+            args = {"pid": info["pid"], "session": SESSION, "include_screenshot": False}
+            if info.get("window_id"):
+                args["window_id"] = info["window_id"]
+            r = call("get_window_state", args, wait=8)
+            if r and f"session '{SESSION}' has ended" in result_text(r)[0]:
+                revive()
+                r = call("get_window_state", args, wait=8)
+            if not r:
+                continue
+            text, err = result_text(r)
+            fresh = note_snapshot(r)
+            if err or not fresh or fresh not in snapshots:
+                log(f"re-read failed: {text[:200]!r}")
+                continue
+            for a, b in match_rows(info["lines"], rows, snapshots[fresh]["lines"]).items():
+                mapping[f"{snap}:{a}"] = f"{fresh}:{b}"
+        return mapping
+
+    def recover(rid, kind):
+        """Fix what went wrong with a brain call and send it again (same id), or pass the first reply on."""
+        line, first = asked[rid][0], asked[rid][2]
+        try:
+            req = json.loads(line)
+            if kind == "session":
+                revive()
+            else:
+                mapping = refresh_tokens(req)
+                if not mapping:
+                    raise ValueError("element not found again")
+                params = req["params"]
+                params["arguments"] = remap(params.get("arguments"), mapping)
+                log(f"stale token: re-found {len(mapping)} element(s), retrying {params.get('name')}")
+                line = (json.dumps(req) + "\n").encode()
+            send_child(line)
+        except Exception as e:  # anything goes wrong: the brain gets the original error, as before
+            log(f"recover {kind}: {e!r}")
+            asked.pop(rid, None)
+            with out_lock:
+                out.write(first)
+                out.flush()
+
+    def needs_recovery(line):
+        """'session' / 'stale' when this brain reply is an error the proxy can fix, else None."""
+        if b"has ended" not in line and b"stale" not in line:
+            return None, None
+        if reply_id(line) not in asked:
+            return None, None
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return None, None
+        rid = msg.get("id")
+        if rid not in asked:
+            return None, None
+        done = asked[rid][1]
+        text, err = result_text(msg)
+        if f"session '{SESSION}' has ended" in text and "session" not in done:
+            return rid, "session"
+        if "element_token is stale" in text and "stale" not in done \
+                and ("0 step(s) ran before it" in text or "run_steps" not in text):
+            return rid, "stale"
+        return None, None
 
     def pump_out():
         for line in child.stdout:
@@ -213,17 +438,31 @@ def main():
                     if isinstance(rid, str) and rid.startswith("ollie-cursor-"):
                         if "error" in msg or '"isError":true' in line.decode("utf-8", "replace").replace(" ", ""):
                             log(f"{rid}: {line[:300]!r}")
+                        replies[rid] = msg
                         ev = waiting.pop(rid, None)
                         if ev:
                             ev.set()
+                        else:
+                            replies.pop(rid, None)
                         continue
                 except ValueError:
                     pass
-            if b"AXMenuItem" in line:
+            if b"tree_markdown" in line:
                 try:
-                    note_trees(json.loads(line))
+                    msg = json.loads(line)
+                    note_snapshot(msg)
+                    if b"AXMenuItem" in line:
+                        note_trees(msg)
                 except (ValueError, RecursionError):
                     pass
+            rid, kind = needs_recovery(line) if asked else (None, None)
+            if rid is not None:
+                asked[rid][1].add(kind)
+                asked[rid][2] = line
+                threading.Thread(target=recover, args=(rid, kind), daemon=True).start()
+                continue
+            if asked:
+                asked.pop(reply_id(line), None)
             with out_lock:
                 out.write(line)
                 out.flush()
@@ -274,9 +513,41 @@ def main():
                 threading.Thread(target=preview, args=(p["path"],), daemon=True).start()
             seen_preview = n if isinstance(n, (int, float)) else seen_preview
 
+    def mover():
+        """Ollie's own presses (/click, /notify) move this cursor too: UDP {"x","y"} → move_cursor (overlay only)."""
+        import socket
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.bind(("127.0.0.1", 0))
+            port_file = os.path.join(os.path.dirname(PREFS), "cursor.port")
+            with open(port_file + ".tmp", "w") as f:
+                f.write(str(sock.getsockname()[1]))
+            os.replace(port_file + ".tmp", port_file)
+        except OSError as e:
+            log(f"mover: {e!r}")
+            return
+        while child.poll() is None:
+            try:
+                data, _ = sock.recvfrom(2048)
+                o = json.loads(data)
+                call("move_cursor", {"session": SESSION, "x": float(o["x"]), "y": float(o["y"])})
+            except (ValueError, KeyError, TypeError, OSError):
+                continue
+
+    started = [False]
     try:
         for line in sys.stdin.buffer:
             line = fix_batch(line)
+            if b'"tools/call"' in line:
+                try:
+                    m = json.loads(line)
+                    if m.get("id") is not None and (m.get("params") or {}).get("name") != "ToolSearch":
+                        asked[m["id"]] = [line, set(), None]
+                        if len(asked) > 200:
+                            for k in list(asked)[:100]:
+                                asked.pop(k, None)
+                except (ValueError, AttributeError, TypeError):
+                    pass
             if power_tokens and b"tools/call" in line:
                 try:
                     msg = json.loads(line)
@@ -290,12 +561,25 @@ def main():
                         out.write((json.dumps(reply) + "\n").encode())
                         out.flush()
                     continue
+            if not meta and b"io.modelcontextprotocol/protocolVersion" in line:
+                try:
+                    meta.update(((json.loads(line).get("params") or {}).get("_meta")) or {})
+                except (ValueError, AttributeError, TypeError):
+                    pass
             send_child(line)
-            if b"notifications/initialized" in line:
+            # Set up once the connection is open. The old MCP handshake ends with notifications/initialized; the
+            # 2026 era (Claude Code 2.1.3+) has no handshake and starts with server/discover, so this never ran
+            # there (Dec 16): the cursor kept Cua's defaults (slow, hides when idle) and the user's settings.
+            if not started[0] and (b"notifications/initialized" in line or b'"server/discover"' in line
+                                   or b'"tools/list"' in line or b'"tools/call"' in line):
+                started[0] = True
+                # An ended session name stays ended in Cua's daemon (across brain relaunches) until started again.
+                call("start_session", {"session": SESSION})
                 for tool, args in SETUP:
                     call(tool, args)
                 threading.Thread(target=watch_prefs, daemon=True).start()
-    except (BrokenPipeError, OSError):
+                threading.Thread(target=mover, daemon=True).start()
+    except (BrokenPipeError, OSError, KeyboardInterrupt):  # Claude Code ends MCP servers with SIGINT
         pass
     finally:
         try:

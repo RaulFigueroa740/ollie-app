@@ -1110,7 +1110,7 @@ final class LocalBridge {
         var s = AgentBridge.fullPrompt(fresh: fresh)
         let dropSections = ["CLAUDE (", "CLAUDE CHATS", "PRECISE EYES", "GAMES (", "BIG JOBS"]
         let dropLines = ["8180/claude", "claude_chat.py", "With cua-driver:", "Pass session \"Ollie\"", "Your cua-driver cursor",
-                         "Never use another session label"]
+                         "Never use another session label", "/shot + /input"]
         var out: [String] = []
         var skipping = false
         for line in s.components(separatedBy: "\n") {
@@ -1128,6 +1128,9 @@ final class LocalBridge {
              "Prefer keyboard shortcuts (press_keys) over hunting for buttons."),
             ("Click, type and press keys in apps with cua-driver (click, type_text, press_key, hotkey)",
              "Click, type and press keys in apps with your tools (click, type_text, press_keys)"),
+            ("1. A keyboard shortcut or menu (hotkey, invoke_menu) when there is one.", "1. A keyboard shortcut (press_keys) when there is one."),
+            ("Several known clicks: one run_steps.", "Several known clicks: one click call each."),
+            ("then click by element_token", "then click by element_token (your click tool)"),
             ("get_browser_state", "read_window"),
             ("get_window_state {pid, window_id, include_accessibility_tree:false, max_image_dimension:800, session:\"Ollie\"}",
              "read_window {pid, window_id}"),

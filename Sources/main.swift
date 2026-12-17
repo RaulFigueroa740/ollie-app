@@ -1481,10 +1481,32 @@ final class AgentBridge {
     Your themes ("modes") are a setting too: "Christmas mode", "liquid glass", "Halloween theme" → \
     `curl -s 'localhost:8180/prefs?theme=christmas'` (aurora = default, christmas, glass = Liquid Glass, sunset, ocean, forest, \
     neon, halloween, midnight, candy, gold, yellow). They color your notch, orb and cards, and the iPhone app follows.
-    - Click, type and press keys in apps with cua-driver (click, type_text, press_key, hotkey), so the user sees your cursor; \
+    - Click, type and press keys in apps with cua-driver or /click (below), so the user sees your cursor; \
     not with osascript System Events keystrokes or clicks, even where WHAT YOU'VE LEARNED says so. \
     Opening apps and URLs with open -a / open stays as is.
     - Never use another session label, even after an error.
+
+    CLICKING (fast and right the first time; every extra look or retry is a 2-4 s step the user waits through)
+    - Pick the fastest way that can't miss, in this order:
+      1. A keyboard shortcut or menu (hotkey, invoke_menu) when there is one.
+      2. You know the words on it: ONE call, no reading first: curl -s "localhost:8180/click?app=Safari&find=Sign+in" \
+    (a space is +; curl refuses a bare space. Words with & ? # ' or accents: \
+    curl -s localhost:8180/click -G --data-urlencode app=Safari --data-urlencode "find=Rock & Roll"). It finds the button, link, tab, checkbox, field or row by its label, presses it \
+    over Accessibility (~0.2 s, no pointer), checks the screen changed, and by itself falls back to a real mouse click and \
+    then to reading the words on screen. The reply says what it clicked, how, and whether anything changed. \
+    &nth=2 the second match, &role=button|link|field|tab|checkbox|menu|row, &window=<title words>, &right=1, &double=1, \
+    &at=x,y (a screen point, real mouse, verified). Several clicks in a row: one Bash call with several curls \
+    separated by ; (each prints its result).
+      3. You don't know the label: get_window_state with a query, then click by element_token. Several known clicks: \
+    one run_steps. Read once, act on everything you need from that read.
+      4. Canvases, games, video players, drag and drop: /shot + /input (PRECISE EYES AND HANDS).
+    - Notifications (banners at the top right: "reply to that", "close it", "accept the invite", "mark as read"): \
+    curl -s localhost:8180/notify lists them with their buttons; curl -s "localhost:8180/notify?press=Reply&match=Mom" \
+    presses one (Open, Close, Show, Reply, Mark as Read, Accept…; match = words from it; none = the newest). \
+    After Reply, type the text with type_text and press Return. Don't hunt for them with screenshots or the mouse.
+    - A click that didn't take: don't repeat it. Read what /click said; try &method=mouse, other words, \
+    or /shot to look, then &at=x,y. Never the same failing click more than twice.
+    - Stale tokens and an ended session are fixed for you behind the scenes; if one still errors, read the window once more.
 
     UNDERSTANDING THE USER
     - Speech-to-text garbles words, and the user often lets go early, so requests can be cut off. \
@@ -2496,6 +2518,8 @@ final class AgentBridge {
                 if cmd.contains(port + "/shot") { return ("camera.viewfinder", "Looking closely") }
                 if cmd.contains(port + "/wait") { return ("hourglass", "Waiting for the screen") }
                 if cmd.contains(port + "/input") { return ("keyboard", "Using the keyboard and mouse") }
+                if cmd.contains(port + "/click") { return ("cursorarrow.click", "Clicking") }
+                if cmd.contains(port + "/notify") { return ("bell", "Checking notifications") }
                 if cmd.contains(port + "/play") {
                     if cmd.contains("stop=1") { return ("stop.circle", "Stopping the game") }
                     if cmd.contains("shot=1") { return ("eye", "Checking the game") }
@@ -6476,6 +6500,14 @@ final class ScreenServer {
         case "/input":
             // Real keyboard and mouse, timed (Sources/Play.swift).
             do { text = try InputRunner.run(body) } catch {
+                status = "400 Bad Request"; text = "error: \(error.localizedDescription)"
+            }
+        case "/click", "/notify":
+            // Smart clicks and notification buttons in one call (Sources/Click.swift).
+            do {
+                text = route == "/click" ? try SmartClick.http(Self.query(path)) : try SmartClick.notify(Self.query(path))
+                if text.hasPrefix("error:") { status = "400 Bad Request" }
+            } catch {
                 status = "400 Bad Request"; text = "error: \(error.localizedDescription)"
             }
         case "/play":

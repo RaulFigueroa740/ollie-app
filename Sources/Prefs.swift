@@ -15,23 +15,24 @@ final class Prefs: ObservableObject {
     // MARK: choices
 
     enum CursorSpeed: String, CaseIterable {
-        case zippy, quick, normal, relaxed, slow
+        case instant, zippy, quick, normal, relaxed, slow
         var name: String {
             switch self {
-            case .zippy: return "Zippy"; case .quick: return "Quick"; case .normal: return "Normal"
+            case .instant: return "Instant"; case .zippy: return "Zippy"; case .quick: return "Quick"; case .normal: return "Normal"
             case .relaxed: return "Relaxed"; case .slow: return "Slow"
             }
         }
         var note: String {
             switch self {
-            case .zippy: return "0.3 s a move"; case .quick: return "0.55 s"; case .normal: return "at least 0.6 s"
+            case .instant: return "50 ms a move"; case .zippy: return "0.15 s a move"; case .quick: return "0.55 s"; case .normal: return "at least 0.6 s"
             case .relaxed: return "at least 0.75 s"; case .slow: return "1.4 s"
             }
         }
         /// Cua's `timing` and `glide_duration_ms` (0 = the timing's own; a nonzero glide fixes the duration).
         var cua: (timing: String, glide: Double) {
             switch self {
-            case .zippy: return ("fixed", 300)
+            case .instant: return ("fixed", 50)
+            case .zippy: return ("fixed", 150)
             case .quick: return ("fixed", 550)
             case .normal: return ("steady", 0)
             case .relaxed: return ("calm", 0)
@@ -164,10 +165,10 @@ final class Prefs: ObservableObject {
         func b(_ k: String, _ def: Bool) -> Bool {
             UserDefaults.standard.object(forKey: "ollie.pref." + k) as? Bool ?? def
         }
-        cursorSpeed = e("cursorSpeed", CursorSpeed.normal)
+        cursorSpeed = e("cursorSpeed", CursorSpeed.instant)
         cursorStyle = e("cursorStyle", CursorStyle.swoop)
-        drift = e("drift", Drift.normal)
-        clickPause = e("clickPause", ClickPause.short)
+        drift = e("drift", Drift.subtle)
+        clickPause = e("clickPause", ClickPause.none)
         trail = b("trail", true)
         glow = b("glow", true)
         ripple = b("ripple", true)
@@ -182,6 +183,14 @@ final class Prefs: ObservableObject {
         idleBuddy = b("idleBuddy", true)
         doneRing = b("doneRing", true)
         notchFold = b("notchFold", true)
+        // Dec 16: the user wanted the cursor "wayyy faster". A click took ~1 s, 0.6 s+ of it the cursor's glide
+        // (`steady` timing has a 600 ms floor) and the pause after it. Once, move everyone to Instant.
+        if !UserDefaults.standard.bool(forKey: "ollie.pref.fastCursor1") {
+            UserDefaults.standard.set(true, forKey: "ollie.pref.fastCursor1")
+            cursorSpeed = .instant; clickPause = .none; drift = .subtle
+            loading = false
+            save("cursorSpeed", cursorSpeed.rawValue); save("clickPause", clickPause.rawValue); save("drift", drift.rawValue)
+        }
         loading = false
     }
 
@@ -235,7 +244,7 @@ final class Prefs: ObservableObject {
 
     func resetCursor() {
         batch {
-            cursorSpeed = .normal; cursorStyle = .swoop; drift = .normal; clickPause = .short
+            cursorSpeed = .instant; cursorStyle = .swoop; drift = .subtle; clickPause = .none
             trail = true; glow = true; ripple = true; squish = true; cursorLabel = true
         }
     }

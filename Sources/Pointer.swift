@@ -203,7 +203,7 @@ final class Pointer {
         var frame: CGRect     // window frame at capture time (global top-left)
     }
 
-    private func ocr(_ win: Win) throws -> [OCRLine] {
+    func ocr(_ win: Win) throws -> [OCRLine] {
         // What the user actually sees in the window's area (so full-screen apps and anything on top count too),
         // without Ollie's own windows.
         let content = try Tracker.content()

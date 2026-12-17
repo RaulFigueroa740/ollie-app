@@ -166,6 +166,18 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Cua refuses session "Ollie" calls from any other ("session is live on another connection"), and the agent skipped the
   step when the persona asked for it. The persona tells the agent to click/type/press keys with cua-driver (not osascript
   System Events), so the cursor shows, and never to hide it. Don't poll `cua-driver` from Ollie with session "Ollie".
+  **The 2026 MCP era has no handshake** (Claude Code 2.1.3+ opens with `server/discover`, never `initialize` /
+  `notifications/initialized`), so until Dec 16 the proxy's setup never ran: no cursor settings, Cua's slow defaults. It now
+  starts on the first of discover/initialized/tools/list/tools/call, calls `start_session` first (an ended name stays ended
+  in Cua's daemon until started again), and copies the brain's request `_meta` onto its own calls.
+  The proxy also **fixes failed clicks without a model step** (`recover`): "session 'Ollie' has ended" (60+ failed steps in
+  history.jsonl) → `start_session`, cursor set up again, call re-sent; "element_token is stale" → the window is read again
+  and each old row is found by its line (role, label, id; `match_rows`), call re-sent with new tokens (one retry of each
+  kind; the brain gets the original error if it can't). Cua snapshot ids are hex (`s0000008c:6`): the token regex took
+  only digits until Dec 16, so the power guard's click check missed most tokens. In run_steps, a click followed by a click
+  on a known token gets `post_action_wait: none` (Cua's 300 ms wait for a new window). Ollie moves this cursor too: UDP
+  `{"x","y"}` to the port in `cursor.port` (data dir) → `move_cursor` (overlay only; `SmartClick.showCursor`).
+  Test: a stdio MCP client through the proxy (initialize, get_window_state twice, click with the old token; end_session then click).
 - **Ears and mouth (`VoiceIO`):** a single `AVAudioEngine` with voice processing (echo
   cancellation) on the input. Speech: `AVSpeechSynthesizer.write`, converted to 48 kHz mono and
   played through an `AVAudioPlayerNode` on the same engine, so the mic cancels it.
@@ -294,6 +306,23 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   - `cua_cursor_proxy.py` also moves a `session` the agent put inside a `run_steps` batch's steps onto `run_steps` itself
     (Cua rejected the whole batch for that, 5 times in the log). The persona also says not to run browser JavaScript
     through osascript (it's off; 12 failed steps in the log).
+- **Clicking (`SmartClick`, in `Sources/Click.swift`; persona CLICKING):** added Dec 16 ("as good as Skydive", "wayyy
+  faster and sharper"). Measured before: a cua-driver click took ~1 s (cursor glide with `steady` timing ≥ 600 ms, 80 ms
+  dwell, 300 ms post-action wait), plus a model step (1.5–4 s) per read, retry or stale token.
+  `GET /click?app=Safari&find=Sign+in` does it in one call (~0.15–0.8 s): best Accessibility match (exact > word > contains;
+  controls, enabled and visible ones first; `nth`, `role=button|link|field|tab|checkbox|menu|row`, `window=`), climbs from
+  a label to its control, AXPress (fields get focus, `right=1` AXShowMenu), then **verifies** (the app's window count /
+  focused window / focused element, and a 360 px gray capture of the window, >0.2% of pixels changed; polled up to `settle`
+  0.7 s). No change, or no press action → a **real mouse click** at its center (app raised if something covers the spot;
+  the user's pointer put back unless `stay=1`). Not in the tree → Vision finds the words on screen (`Pointer.ocr`/`locate`)
+  and the mouse clicks them. `at=x,y` = a verified real click; `method=ax|mouse|text`; `dry=1` says what it would click.
+  The agent cursor is sent to the target first. Log: `click: … via Accessibility in 0.15 s`. A raw space in a curl URL
+  fails (exit 3): the persona says `+` or `--data-urlencode`. `GET /notify` lists notification banners (Notification
+  Center's `AXNotificationCenterBanner` groups: text + custom actions Open/Show Details/Show/Close, Reply, Mark as Read…);
+  `?press=Close&match=<words>|&n=2` performs one over AX (no pointer). macOS drops a banner identical to one shown seconds
+  before. Verified Dec 16 via `/ask`: "work out 12 times 4 by clicking" = 5 clicks in one Bash call, 0.13–0.16 s each,
+  7.7 s for the whole task; "close that notification" 1.6 s. The mouse fallback was not run live (tests never post real
+  mouse events).
 - **Answers on screen (`Pointer`, in `Sources/Pointer.swift`):** questions about what the user is looking at ("summarize
   this article", "what does this email want", "where do I click") are answered right next to it. `POST /point` JSON
   `{app, title, text, items, highlight:[…], circle:[…], underline:[…], box:[…], arrow:[…], marks:[{find, kind, label, color,
@@ -711,8 +740,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   kept. Tested Dec 16 with `/ask`: "Ollie, stop." ended 2 background sleeps at once. Ollie Local kills its bash tree too.
   Ollie never speaks while Fn is held.
 - **Customizing (`Prefs`, in `Sources/Prefs.swift`):** how Ollie looks, moves and feels, saved in UserDefaults
-  (`ollie.pref.<key>`). Menu → **Cursor**: speed (Zippy 0.3 s · Quick 0.55 s · Normal · Relaxed · Slow 1.4 s, = Cua's
-  `timing`/`glide_duration_ms`), motion (Swoop = `comet_swoop`, the default; Arc, Bouncy, Magnetic, Smart, Glide), drift
+  (`ollie.pref.<key>`). Menu → **Cursor**: speed (Instant 50 ms, the default since Dec 16 · Zippy 0.15 s · Quick 0.55 s ·
+  Normal (≥ 0.6 s) · Relaxed · Slow 1.4 s, = Cua's `timing`/`glide_duration_ms`; `ollie.pref.fastCursor1` moved everyone to
+  Instant, no click pause, subtle drift once), motion (Swoop = `comet_swoop`, the default; Arc, Bouncy, Magnetic, Smart, Glide), drift
   (`arc_size` 0–0.85; only Swoop/Arc/Bouncy curve), effects (trail, glow, click ripple, click squish), the "Ollie" label
   under it, pause after a click, Preview the Motion, Reset. The same settings are in the notch dropdown: its **Settings**
   chip (`Ollie.customizing`) swaps the theme row and type box for `CustomizePage` (tap a chip for the next choice,
@@ -757,6 +787,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Resources/find_file.py`: finds files from spoken words.
 - `Sources/GameOverlay.swift`: games Ollie makes, played on screen (`/game`).
 - `Sources/Play.swift`: precise eyes and real hands (`/shot`, `/wait`, `/input`) and the `/play` reflex loop for games.
+- `Sources/Click.swift`: smart clicks (`/click`: Accessibility → verify → real mouse → screen text) and notification buttons (`/notify`).
 - `Sources/Pointer.swift`: answers on screen (`/point`: note beside the window, highlights/circles/arrows on found text).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/IdleBuddy.swift`: the idle orb with a face that plays in the line under the notch.
