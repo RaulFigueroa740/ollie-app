@@ -579,6 +579,7 @@ enum Toolbox {
         return searchDirs.map { $0 + "/" + tool }.first { fm.isExecutableFile(atPath: $0) }
     }
 
+    private static var searchedFfmpeg = false
     /// Links an ffmpeg that's on the Mac but not on the PATH. Cheap; safe to call at every launch.
     static func prepare() {
         let fm = FileManager.default
@@ -588,6 +589,9 @@ enum Toolbox {
             try? fm.removeItem(atPath: link)                      // points at something that's gone
         }
         guard find("ffmpeg") == nil else { return }
+        // Looked once already and there was none: don't walk the Python folders again at every brain launch.
+        guard !searchedFfmpeg else { return }
+        searchedFfmpeg = true
         let home = NSHomeDirectory()
         var roots = ["\(home)/Library/Python", "/Library/Python"]
         roots += ["\(Variant.engineDir("kokoro"))/venv/lib"]

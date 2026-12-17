@@ -779,16 +779,35 @@ func onMain<T>(_ f: () throws -> T) rethrows -> T {
     return try DispatchQueue.main.sync(execute: f)
 }
 
-func olog(_ s: String) {
-    let url = URL(fileURLWithPath: Variant.logFile)
-    let f = ISO8601DateFormatter()
-    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let line = "\(f.string(from: Date())) \(s)\n"
-    if let h = try? FileHandle(forWritingTo: url) {
-        h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close()
-    } else {
-        try? line.write(to: url, atomically: true, encoding: .utf8)
+/// The log file, opened once for appending. It used to be opened, seeked and closed (and a date formatter made) for
+/// every line, mostly on the main thread; and it never rotated (2.2 MB after three days). Past 8 MB the old one is
+/// kept as "<name>.1" and a new one started.
+private enum OLog {
+    static let lock = NSLock()
+    static let stamp: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    static var fd: Int32 = -1
+    static func open() {
+        let path = Variant.logFile
+        let fm = FileManager.default
+        if let size = (try? fm.attributesOfItem(atPath: path))?[.size] as? Int, size > 8_000_000 {
+            try? fm.removeItem(atPath: path + ".1")
+            try? fm.moveItem(atPath: path, toPath: path + ".1")
+        }
+        fd = Darwin.open(path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
     }
+}
+
+func olog(_ s: String) {
+    let line = "\(OLog.stamp.string(from: Date())) \(s)\n"
+    OLog.lock.lock()
+    defer { OLog.lock.unlock() }
+    if OLog.fd < 0 { OLog.open() }
+    guard OLog.fd >= 0 else { return }
+    _ = line.withCString { write(OLog.fd, $0, strlen($0)) }
 }
 
 // MARK: - Whisper (open-source speech-to-text, one warm local whisper.cpp server)
@@ -1375,10 +1394,25 @@ final class AgentBridge {
     }
     /// A new model/effort needs a new process (same conversation). Mid-task, wait for the task to end.
     private var relaunchWhenIdle = false
+    private var settingsTimer: DispatchWorkItem?
     private func applySettings() {
         olog("brain: \(model), effort \(effort)")
-        if busy { relaunchWhenIdle = true } else { relaunch() }
+        if busy { relaunchWhenIdle = true; return }
+        // Tapping through the model/effort chips used to relaunch the brain on every tap (nine launches in six
+        // seconds in the log). Wait for the taps to stop; an ask sent meanwhile relaunches at once (`send`).
+        settingsTimer?.cancel()
+        settingsStale = true
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.settingsStale else { return }
+            if self.busy { self.relaunchWhenIdle = true; self.settingsStale = false; return }
+            self.settingsStale = false
+            self.relaunch()
+        }
+        settingsTimer = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: w)
     }
+    /// The running process still has the old model or effort (a change is waiting out the taps).
+    private var settingsStale = false
 
     /// The persona below is written for Ollie's owner (his name, school portal, projects, family chats, Chrome
     /// profile). On anyone else's Mac (a copy given to family) those parts are swapped for neutral ones, so it
@@ -1955,6 +1989,10 @@ final class AgentBridge {
       The spoken line is up to 16 words, friendly. Reply right away ("I'll let you know." / "Reminder set for 6:30.").
     - When the user wants you to DO something when it happens (reply, download, click, check again, tell them what it \
     says), not only say a line: set up a watcher (WATCHERS).
+    - Stopping what you left running (a nohup loop, a supervisor script that restarts something, a server): when the \
+    user says stop it, turn it off or get rid of it, end all of it in ONE Bash call: the loop or supervisor first \
+    (pkill -f its script name), then what it started, then pgrep -fl to check. Only say it's stopped when that check \
+    comes back empty: a restart loop left alive brings the thing right back while you say it's gone.
 
     WATCHERS (keep watching for minutes or hours and act when something happens: "reply to Mom while I'm out", "watch \
     this page and tell me when tickets drop", "keep an eye on my downloads and unzip what comes in", "check my email \
@@ -2161,6 +2199,7 @@ final class AgentBridge {
                 kill()
             }
         }
+        if settingsStale { settingsStale = false; settingsTimer?.cancel(); kill() }   // a model change still waiting
         if proc?.isRunning != true { launch() }
         guard let input else {
             onEvent?(.done("I couldn't start Claude Code. Is it installed?", true))
@@ -2281,13 +2320,21 @@ final class AgentBridge {
         out.fileHandleForReading.readabilityHandler = { [weak self, weak p] h in
             let d = h.availableData
             if d.isEmpty { h.readabilityHandler = nil; return }
+            // Only the new bytes are searched for line ends, and the buffer is trimmed once per read: a screenshot
+            // comes as one line of several megabytes in 64 KB reads, and scanning it all again each time was quadratic.
+            var from = buffer.count
             buffer.append(d)
-            while let nl = buffer.firstIndex(of: 0x0A) {
-                let line = buffer.subdata(in: buffer.startIndex..<nl)
-                buffer.removeSubrange(buffer.startIndex...nl)
-                guard let p else { return }
-                self?.handle(line, from: p)
+            var start = 0
+            var lines: [Data] = []
+            while let nl = buffer[(buffer.startIndex + from)...].firstIndex(of: 0x0A) {
+                let i = nl - buffer.startIndex
+                lines.append(buffer.subdata(in: (buffer.startIndex + start)..<nl))
+                start = i + 1
+                from = start
             }
+            if start > 0 { buffer = buffer.subdata(in: (buffer.startIndex + start)..<buffer.endIndex) }
+            guard let p else { return }
+            for line in lines { self?.handle(line, from: p) }
         }
         err.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
@@ -2675,7 +2722,7 @@ enum Memory {
     static func recentTasks(limit: Int = 8, within: TimeInterval = 6 * 3600) -> String {
         let f = ISO8601DateFormatter()
         let now = Date()
-        let lines: [String] = episodes().suffix(40).compactMap { e in
+        let lines: [String] = recentEpisodes(40).compactMap { e in
             // Older entries kept the cut-in note in the ask (nested when cut in twice): keep only the words.
             guard let logged = (e["ask"] as? String)?.trimmed, !logged.hasPrefix("[BOX]"),
                   case let ask = (logged.hasPrefix("[I cut in") ? logged.components(separatedBy: "]\n").last ?? logged : logged).trimmed,
@@ -2694,11 +2741,30 @@ enum Memory {
         return lines.suffix(limit).joined(separator: "\n")
     }
 
-    static func episodes() -> [[String: Any]] {
-        guard let s = try? String(contentsOfFile: log, encoding: .utf8) else { return [] }
-        return s.split(separator: "\n").compactMap {
-            try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+    /// The last `n` logged tasks, read from the end of the log: the whole file grows forever (1 MB after three days)
+    /// and was parsed on the main thread at every fresh conversation.
+    static func recentEpisodes(_ n: Int) -> [[String: Any]] {
+        guard let h = FileHandle(forReadingAtPath: log) else { return [] }
+        defer { try? h.close() }
+        let size = h.seekToEndOfFile()
+        let want = UInt64(max(64, n * 4)) * 1024          // a logged task is ~0.5 KB, a long one a few KB
+        let from = size > want ? size - want : 0
+        h.seek(toFileOffset: from)
+        var lines = String(decoding: h.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
+        if from > 0, !lines.isEmpty { lines.removeFirst() }   // cut mid-line
+        return lines.suffix(n).compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+    }
+
+    /// How many tasks are in the log (its non-empty lines), without parsing them.
+    static func episodeCount() -> Int {
+        guard let d = FileManager.default.contents(atPath: log) else { return 0 }
+        var n = 0, inLine = false
+        d.withUnsafeBytes { (b: UnsafeRawBufferPointer) in
+            for c in b {
+                if c == 0x0A { if inLine { n += 1 }; inLine = false } else if c != 0x20 && c != 0x0D { inLine = true }
+            }
         }
+        return n + (inLine ? 1 : 0)
     }
 
     /// The first memory.md: the owner's own starting notes, or (on anyone else's Mac) a blank-slate one.
@@ -2803,18 +2869,19 @@ final class Learner {
     /// Learn if enough new tasks piled up and Ollie isn't busy.
     func maybeLearn(force: Bool = false) {
         guard !running, isBusy?() != true else { return }
-        let all = Memory.episodes()
-        if learnedUpTo > all.count { learnedUpTo = 0 }  // log was cleared
-        let fresh = all.count - learnedUpTo
+        // Called after every task: count the log's lines (cheap) and parse only the tasks it will learn from.
+        let total = Memory.episodeCount()
+        if learnedUpTo > total { learnedUpTo = 0 }  // log was cleared
+        let fresh = total - learnedUpTo
         #if OLLIE_LOCAL
         guard fresh >= (force ? 1 : Self.every) else { return }
         #else
         guard fresh >= (force ? 1 : Self.every), let claude = AgentBridge.claudePath() else { return }
         #endif
         running = true
-        let upTo = all.count
+        let upTo = total
         // The new tasks, plus a few before them for context.
-        let slice = all.suffix(min(all.count, fresh + 4)).suffix(60)
+        let slice = Memory.recentEpisodes(min(total, fresh + 4, 60))
         var log = ""
         for e in slice {
             if let d = try? JSONSerialization.data(withJSONObject: e, options: [.sortedKeys]), let s = String(data: d, encoding: .utf8) {
@@ -6183,6 +6250,11 @@ final class ScreenServer {
             switch Self.parse(buf) {
             case .complete(let method, let path, let body):
                 self?.respond(c, method, path, body)
+            case .forbidden(let why):
+                olog("screen server: refused a request (\(why))")
+                let out = "forbidden: this server only takes requests made on this Mac, not from web pages\n"
+                let resp = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
+                c.send(content: Data(resp.utf8), completion: .contentProcessed { _ in c.cancel() })
             case .needBody(let expectContinue):
                 if expectContinue, !continued {
                     c.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .contentProcessed { _ in })
@@ -6196,7 +6268,30 @@ final class ScreenServer {
         }
     }
 
-    private enum Parsed { case incomplete, needBody(Bool), complete(String, String, Data) }
+    private enum Parsed { case incomplete, needBody(Bool), complete(String, String, Data), forbidden(String) }
+
+    /// Is this host (from a Host or Origin header, port and brackets allowed) this Mac itself?
+    private static func isLocal(_ hostPort: String) -> Bool {
+        var h = hostPort.lowercased()
+        if h.hasPrefix("[") { h = String(h.dropFirst().prefix { $0 != "]" }) }
+        else if let i = h.lastIndex(of: ":") { h = String(h[..<i]) }
+        return ["127.0.0.1", "localhost", "::1"].contains(h)
+    }
+
+    /// Requests a browser makes for a web page are refused (audit, Dec 17): a page on any site could `fetch` or link
+    /// to 127.0.0.1:8180/ask and have Ollie run its words, with no permission prompt anywhere. curl and Ollie's own
+    /// pages (served from this port) send none of these headers, or local ones.
+    private static func refusal(_ headers: [String: String]) -> String? {
+        if let host = headers["host"], !isLocal(host) { return "Host \(host.prefix(60))" }
+        if let origin = headers["origin"] {
+            let o = origin.lowercased()
+            guard let r = o.range(of: "://"), o.hasPrefix("http"), isLocal(String(o[r.upperBound...])) else {
+                return "Origin \(origin.prefix(80))"
+            }
+        }
+        if headers["sec-fetch-site"]?.lowercased() == "cross-site" { return "a cross-site browser request" }
+        return nil
+    }
 
     private static func parse(_ buf: Data) -> Parsed {
         guard let r = buf.range(of: Data("\r\n\r\n".utf8)) else { return .incomplete }
@@ -6204,12 +6299,15 @@ final class ScreenServer {
         let lines = head.components(separatedBy: "\r\n")
         let parts = (lines.first ?? "").split(separator: " ")
         var len = 0, expect = false
+        var headers: [String: String] = [:]
         for l in lines.dropFirst() {
             let kv = l.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard kv.count == 2 else { continue }
-            if kv[0].lowercased() == "content-length" { len = Int(kv[1]) ?? 0 }
+            headers[kv[0].lowercased()] = kv[1]
+            if kv[0].lowercased() == "content-length" { len = max(0, Int(kv[1]) ?? 0) }
             if kv[0].lowercased() == "expect", kv[1].lowercased() == "100-continue" { expect = true }
         }
+        if let why = refusal(headers) { return .forbidden(why) }
         let body = buf[r.upperBound...]
         guard body.count >= len else { return .needBody(expect) }
         return .complete(parts.first.map(String.init) ?? "", parts.count > 1 ? String(parts[1]) : "/", Data(body.prefix(len)))

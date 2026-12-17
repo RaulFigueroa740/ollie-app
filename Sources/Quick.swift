@@ -24,9 +24,10 @@ enum Quick {
     // MARK: matching
 
     private static let leadFiller: Set<String> = ["ollie", "olly", "oli", "hey", "yo", "okay", "ok", "alright", "all",
-                                                   "right", "so", "um", "uh", "please", "now", "and", "just", "ahead"]
+                                                   "right", "so", "um", "uh", "please", "now", "and", "just", "ahead",
+                                                   "also", "then", "hello", "hi", "yeah", "yep", "oh", "actually", "well"]
     private static let tailFiller: Set<String> = ["please", "for", "me", "now", "real", "quick", "again", "app", "rn",
-                                                  "right", "thanks", "thank", "you"]
+                                                  "right", "thanks", "thank", "you", "yeah", "too", "okay", "ok", "bro", "man"]
 
     private static let openVerbs: [[String]] = [
         ["can", "you", "pull", "up"], ["can", "you", "open", "up"], ["can", "you", "open"], ["could", "you", "open"],
@@ -46,6 +47,7 @@ enum Quick {
 
         if let a = clockAnswer(s) { return a }
         if let a = mediaAction(s) { return a }
+        if let a = fullScreenAction(s) { return a }
 
         for v in closeVerbs where w.starts(with: v) {
             var rest = Array(w.dropFirst(v.count))
@@ -54,8 +56,16 @@ enum Quick {
         }
         for v in openVerbs where w.starts(with: v) {
             var rest = Array(w.dropFirst(v.count))
+            // "pull up X and full screen it", "open the camera, full screen"
+            var full = false
+            for tail in fullTails where rest.count > tail.count && rest.suffix(tail.count).elementsEqual(tail) {
+                rest.removeLast(tail.count)
+                full = true
+                break
+            }
             trimTail(&rest)
-            return openAction(rest)
+            if let a = openAction(rest, fullScreen: full) { return a }
+            return full ? nil : gameAction(rest)
         }
         return nil
     }
@@ -77,7 +87,7 @@ enum Quick {
 
     // MARK: opening
 
-    private static func openAction(_ raw: [String]) -> Action? {
+    private static func openAction(_ raw: [String], fullScreen: Bool = false) -> Action? {
         var w = raw
         var browser: String?   // "in chrome" / "on safari"
         if w.count >= 3, ["in", "on"].contains(w[w.count - 2]), ["chrome", "safari"].contains(w[w.count - 1]) {
@@ -89,38 +99,159 @@ enum Quick {
         let flat = w.joined()
 
         // Sites first for words that are both ("x"), apps for names that are installed apps ("spotify", "discord").
-        if browser == nil, let app = appNamed(key) ?? appNamed(flat) { return openApp(app) }
+        if browser == nil, let app = appNamed(key) ?? appNamed(flat) { return openApp(app, fullScreen: fullScreen) }
         if let site = site(key) ?? site(flat) {
             if site.ownerOnly && !AgentBridge.isOwner { return nil }
             let inChrome = browser.map { $0 == "chrome" } ?? site.chrome
-            return openSite(site, chrome: inChrome)
+            return openSite(site, chrome: inChrome, fullScreen: fullScreen)
         }
         return nil
     }
 
-    private static func openApp(_ app: (name: String, url: URL)) -> Action {
+    private static func openApp(_ app: (name: String, url: URL), fullScreen: Bool = false) -> Action {
         let name = app.name
         let running = NSWorkspace.shared.runningApplications.contains { $0.bundleURL == app.url }
-        return Action(reply: pick(["\(name)'s up.", "Here's \(name).", "\(name), up front.", "\(name)'s open."]),
-                      log: "opened \(name)\(running ? " (brought it to the front)" : "")") { done in
+        let reply = fullScreen ? pick(["\(name)'s up, full screen.", "\(name), full screen."])
+                               : pick(["\(name)'s up.", "Here's \(name).", "\(name), up front.", "\(name)'s open."])
+        return Action(reply: reply,
+                      log: "opened \(name)\(running ? " (brought it to the front)" : "")\(fullScreen ? ", full screen" : "")") { done in
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
-            NSWorkspace.shared.openApplication(at: app.url, configuration: cfg) { _, err in
+            NSWorkspace.shared.openApplication(at: app.url, configuration: cfg) { opened, err in
+                if err == nil, fullScreen {
+                    let ok = setFullScreen(true, pid: opened?.processIdentifier, wait: 4)
+                    DispatchQueue.main.async { done(ok ? nil : "\(name)'s up, but it wouldn't go full screen.") }
+                    return
+                }
                 DispatchQueue.main.async { done(err.map { _ in "Couldn't open \(name)." }) }
             }
         }
     }
 
-    private static func openSite(_ site: Site, chrome: Bool) -> Action {
+    private static func openSite(_ site: Site, chrome: Bool, fullScreen: Bool = false) -> Action {
         let browser = chrome ? "Google Chrome" : "Safari"
-        return Action(reply: pick(["\(site.name)'s up.", "Here's \(site.name).", "\(site.name), right there.", "\(site.name)'s open."]),
-                      log: "opened \(site.url) in \(browser)") { done in
+        let reply = fullScreen ? pick(["\(site.name)'s up, full screen.", "\(site.name), full screen."])
+                               : pick(["\(site.name)'s up.", "Here's \(site.name).", "\(site.name), right there.", "\(site.name)'s open."])
+        return Action(reply: reply, log: "opened \(site.url) in \(browser)\(fullScreen ? ", full screen" : "")") { done in
             DispatchQueue.global(qos: .userInitiated).async {
                 // Reuse an open tab for it (the user wants tidy tabs), else a new tab.
                 let found = focusTab(browser: browser, prefixes: site.prefixes)
                 if !found { _ = shell("/usr/bin/open", ["-a", browser, site.url]) }
-                DispatchQueue.main.async { done(nil) }
+                var alt: String?
+                if fullScreen {
+                    let pid = NSWorkspace.shared.runningApplications.first { $0.localizedName == browser }?.processIdentifier
+                    if !setFullScreen(true, pid: pid, wait: 4) { alt = "\(site.name)'s up, but \(browser) wouldn't go full screen." }
+                }
+                DispatchQueue.main.async { done(alt) }
             }
+        }
+    }
+
+    // MARK: full screen
+
+    /// Ways an open ask ends when it also wants full screen (longest first).
+    private static let fullTails: [[String]] = [
+        ["and", "make", "it", "full", "screen"], ["and", "make", "it", "fullscreen"], ["and", "full", "screen", "it"],
+        ["and", "fullscreen", "it"], ["and", "go", "full", "screen"], ["in", "full", "screen"], ["in", "fullscreen"],
+        ["full", "screen", "it"], ["fullscreen", "it"], ["and", "full", "screen"], ["and", "fullscreen"],
+        ["full", "screen"], ["fullscreen"],
+    ]
+
+    /// "Full screen it", "exit full screen": the front app's window, over Accessibility (a model step took 2-15 s and
+    /// often clicked the wrong menu).
+    private static func fullScreenAction(_ s: String) -> Action? {
+        let on: Set<String> = ["full screen", "fullscreen", "full screen it", "fullscreen it", "full screen this",
+                               "fullscreen this", "full screen that", "fullscreen that", "make it full screen",
+                               "make it fullscreen", "make this full screen", "make that full screen", "go full screen",
+                               "go fullscreen", "put it in full screen", "put it full screen", "put it on full screen",
+                               "full screen mode", "full screen please", "full screen it please", "make it full screen please"]
+        let off: Set<String> = ["exit full screen", "exit fullscreen", "leave full screen", "leave fullscreen",
+                                "get out of full screen", "get out of fullscreen", "no full screen", "un full screen",
+                                "unfullscreen", "take it out of full screen", "stop full screen", "close full screen"]
+        guard on.contains(s) || off.contains(s) else { return nil }
+        let want = on.contains(s)
+        let name = NSWorkspace.shared.frontmostApplication?.localizedName ?? "the front app"
+        return Action(reply: want ? pick(["Full screen.", "\(name), full screen.", "There, full screen."]) : "Out of full screen.",
+                      log: want ? "made \(name)'s window full screen" : "took \(name)'s window out of full screen") { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let ok = setFullScreen(want, pid: nil, wait: 1)
+                DispatchQueue.main.async { done(ok ? nil : "\(name)'s window wouldn't \(want ? "go" : "leave") full screen.") }
+            }
+        }
+    }
+
+    /// Set the AXFullScreen attribute of an app's focused (else main, else first) window. `pid` nil = the front app.
+    /// Waits up to `wait` seconds for the app to have a window (it may still be launching). Call off the main thread
+    /// when `wait` is long.
+    static func setFullScreen(_ on: Bool, pid: pid_t?, wait: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(wait)
+        repeat {
+            if let p = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                let app = AXUIElementCreateApplication(p)
+                AXUIElementSetMessagingTimeout(app, 1)
+                var win: CFTypeRef?
+                for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] where win == nil {
+                    AXUIElementCopyAttributeValue(app, attr as CFString, &win)
+                }
+                if win == nil {
+                    var all: CFTypeRef?
+                    AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &all)
+                    win = (all as? [AXUIElement])?.first
+                }
+                if let w = win, CFGetTypeID(w) == AXUIElementGetTypeID() {
+                    let el = w as! AXUIElement
+                    var cur: CFTypeRef?
+                    AXUIElementCopyAttributeValue(el, "AXFullScreen" as CFString, &cur)
+                    if (cur as? Bool) == on { return true }
+                    if AXUIElementSetAttributeValue(el, "AXFullScreen" as CFString, (on ? kCFBooleanTrue : kCFBooleanFalse)!) == .success {
+                        return true
+                    }
+                }
+            }
+            usleep(150_000)
+        } while Date() < deadline
+        return false
+    }
+
+    // MARK: games Ollie made
+
+    /// "Pull up the drifting game": a game in ~/Documents/Ollie/games whose file name matches the words (newest wins),
+    /// put on screen like `/game?file=`. Only when the ask says "game"; just "the game" = the loaded or newest one.
+    private static func gameAction(_ raw: [String]) -> Action? {
+        guard raw.contains("game"), raw.count <= 5 else { return nil }
+        let skip: Set<String> = ["game", "the", "my", "a", "that", "this", "little", "new", "one"]
+        let want = raw.filter { !skip.contains($0) }
+        let fm = FileManager.default
+        let dir = GameOverlay.folder
+        let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+            .filter { $0.pathExtension.lowercased() == "html" }
+            .filter { f in   // not the copies the brain keeps before an edit ("pet-car.before-marks.html")
+                let n = f.lastPathComponent.lowercased()
+                return !["before", "backup", ".bak", "-old", "copy"].contains { n.contains($0) }
+            }
+            .map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+            .sorted { $0.1 > $1.1 }
+        guard !files.isEmpty else { return nil }
+        func stem(_ w: String) -> String {
+            var w = w
+            for end in ["ing", "er", "s"] where w.count > end.count + 3 && w.hasSuffix(end) { w.removeLast(end.count); break }
+            return w
+        }
+        let hit: URL?
+        if want.isEmpty {
+            hit = files[0].0
+        } else {
+            hit = files.first { f in
+                let name = norm(f.0.deletingPathExtension().lastPathComponent)
+                return want.allSatisfy { name.contains(stem($0)) }
+            }?.0
+        }
+        guard let file = hit else { return nil }
+        let title = file.deletingPathExtension().lastPathComponent
+        return Action(reply: pick(["Game's up. Esc closes it.", "There's your game. Esc quits.", "Game on. Esc to close."]),
+                      log: "put the game \(title) on screen (\(file.path))") { done in
+            GameOverlay.shared.open(html: nil, file: file, title: title, seconds: 0)
+            done(nil)
         }
     }
 
@@ -309,7 +440,7 @@ enum Quick {
             s(name, "https://www.\(host)", ["https://www.\(host)", "https://\(host)"])
         }
         var m: [String: Site] = [
-            "x": x, "x.com": x, "xcom": x, "twitter": x, "ex": x, "my x": x, "my twitter": x, "x feed": x, "my feed": x,
+            "x": x, "x.com": x, "xcom": x, "twitter": x, "ex": x, "exit": x, "my x": x, "my twitter": x, "x feed": x, "my feed": x,
             "youtube": yt, "you tube": yt, "yt": yt,
             "youtube shorts": shorts, "shorts": shorts, "yt shorts": shorts, "youtubeshorts": shorts,
             "gmail": gmail, "my gmail": gmail, "email": gmail, "my email": gmail, "my inbox": gmail, "inbox": gmail, "mail": gmail,
@@ -418,12 +549,20 @@ enum Quick {
             ("Turn it down.", "volume down"), ("Next song.", "pressed next track"),
             ("What time is it?", "told the time"), ("What day is it?", "told the date"),
             ("Open System Settings.", "opened System Settings"), ("Open calculator.", "opened Calculator"),
+            ("Okay, also pull up the options bot.", "opened https://vega.example.com"),
+            ("Pull up YouTube. Yeah.", "opened https://www.youtube.com in Safari"), ("Hello, Pull Up X.", "opened https://x.com"),
+            ("Pull up, exit.", "opened https://x.com in Safari"),
+            ("Pull up X and full screen it.", "opened https://x.com in Safari, full screen"),
+            ("Pull up camera, full screen.", "opened Photo Booth"), ("Pull up X fullscreen.", "opened https://x.com in Safari, full screen"),
+            ("Full screen it.", "made "), ("Fullscreen.", "made "), ("Exit full screen.", "took "),
         ]
         let leave = ["Pull up X and make a post.", "Close it.", "Pull it up.", "Pull it back.", "Closex.",
                      "Open up camera and record me.", "Close everything.", "Fullscreen X.", "Pull up eggs.",
                      "Pull up the infidious dog.", "Open the to do list.", "Play the video.", "Start a timer for 5 minutes.",
                      "Close down.", "Open legs.", "Pull up X, find a post about skydive.", "Go to sleep.",
-                     "Open my homework folder.", "Show me my grades.", "Send my dad a text.", "Open Ollie."]
+                     "Open my homework folder.", "Show me my grades.", "Send my dad a text.", "Open Ollie.",
+                     "Full screen the video.", "Exit.", "Pull up a game for me to play.", "Pull up the zzqx game.",
+                     "It's not full screen. Full screen it."]
         var ok = true
         for (t, want) in take {
             let got = match(t)?.log
