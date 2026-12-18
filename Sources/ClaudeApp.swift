@@ -49,17 +49,30 @@ enum ClaudeApp {
         // back to whatever app was in front. Failing to send was worse than a brief swipe.
         func ready(escalated: Bool) {
             let start = Date()
+            let screen = primaryScreen()
             var unhid = false
+            var repaired = false
             func check() {
                 DispatchQueue.global(qos: .userInitiated).async {
                     let ok = sidebarReady()
                     if !ok && !unhid { unhid = true; wakeWindows() }
+                    let hasWindow = ok || usableWindowCount() > 0
+                    // A window that's there but can't be read (it came back too narrow after being closed, so the
+                    // sidebar with the Code switcher folded away, or its accessibility tree went stale): widen it,
+                    // open the sidebar and refresh accessibility, all in the background. Reopening doesn't help here.
+                    if !ok && hasWindow && !repaired && Date().timeIntervalSince(start) > 1.0 {
+                        repaired = true
+                        olog("claude app: window there but unreadable (\(windowReport())); repairing it")
+                        repairWindows(screen: screen)
+                    }
                     DispatchQueue.main.async {
                         let waited = Date().timeIntervalSince(start)
                         if ok {
-                            if escalated { olog("claude app: readable after reopening (\(String(format: "%.1f", waited)) s)") }
+                            if escalated || repaired {
+                                olog("claude app: readable after \(repaired ? "repairing" : "reopening") (\(String(format: "%.1f", waited)) s)")
+                            }
                             done(true)
-                        } else if !escalated && waited > 3.5 {
+                        } else if !escalated && !hasWindow && waited > 3.5 {
                             olog("claude app: can't read it in the background (\(windowReport())); reopening it")
                             let front = NSWorkspace.shared.frontmostApplication
                             let c = NSWorkspace.OpenConfiguration()
@@ -74,7 +87,7 @@ enum ClaudeApp {
                                 }
                             }
                         } else if waited > 15 {
-                            olog("claude app: still can't read it (\(windowReport()))")
+                            olog("claude app: still can't read it (\(windowReport())); sees: \(describeWindows())")
                             done(false)
                         } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: check) }
                     }
@@ -105,9 +118,81 @@ enum ClaudeApp {
         let list = ws.map { w -> String in
             let t = (attr(w, kAXTitleAttribute) as? String) ?? ""
             let m = (attr(w, kAXMinimizedAttribute) as? Bool) == true ? " minimized" : ""
-            return "\"\(t.prefix(30))\"\(m)"
+            let f = (attr(w, "AXFullScreen") as? Bool) == true ? " full screen" : ""
+            let sz = size(of: w).map { " \(Int($0.width))x\(Int($0.height))" } ?? ""
+            return "\"\(t.prefix(30))\"\(sz)\(m)\(f)"
         }
         return "hidden \(r.isHidden), \(ws.count) window(s) \(list.joined(separator: ", "))"
+    }
+
+    /// For the log: the first few named things in each window, so an unreadable window says what it shows.
+    private static func describeWindows() -> String {
+        guard let app = appElement() else { return "no AX" }
+        return windows(app).map { w -> String in
+            let nodes = walkTree(w, maxNodes: 300)
+            let named = nodes.filter { !$0.name.isEmpty }.prefix(12).map { "\($0.role.replacingOccurrences(of: "AX", with: "")):\($0.name.prefix(24))" }
+            return "[\(nodes.count) nodes: \(named.joined(separator: ", "))]"
+        }.joined(separator: " ")
+    }
+
+    private static func windows(_ app: AXUIElement) -> [AXUIElement] {
+        attr(app, kAXWindowsAttribute) as? [AXUIElement] ?? []
+    }
+
+    private static func size(of w: AXUIElement) -> CGSize? {
+        guard let v = attr(w, kAXSizeAttribute), CFGetTypeID(v) == AXValueGetTypeID() else { return nil }
+        var s = CGSize.zero
+        return AXValueGetValue(v as! AXValue, .cgSize, &s) ? s : nil
+    }
+
+    /// Windows that could be Claude's main one: not minimized, and not the thin strip it keeps when full screen.
+    private static func usableWindowCount() -> Int {
+        guard let app = appElement() else { return 0 }
+        return windows(app).filter { w in
+            (attr(w, kAXMinimizedAttribute) as? Bool) != true && (size(of: w)?.height ?? 0) > 200
+        }.count
+    }
+
+    /// The primary screen's height and usable area (read on main; AX wants top-left coordinates).
+    private static func primaryScreen() -> (height: CGFloat, visible: CGRect)? {
+        guard let s = NSScreen.screens.first else { return nil }
+        return (s.frame.height, s.visibleFrame)
+    }
+
+    /// Make an open-but-unreadable Claude window readable again, without bringing Claude forward:
+    /// turn Electron's accessibility off and on (rebuilds the tree for a window made after it was enabled),
+    /// widen a too-narrow window to the screen (a narrow window folds the sidebar away), and open the
+    /// sidebar if it's closed.
+    private static func repairWindows(screen: (height: CGFloat, visible: CGRect)?) {
+        guard let pid = running?.processIdentifier else { return }
+        let raw = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(raw, 1.5)
+        AXUIElementSetAttributeValue(raw, "AXManualAccessibility" as CFString, kCFBooleanFalse)
+        Thread.sleep(forTimeInterval: 0.2)
+        AXUIElementSetAttributeValue(raw, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        Thread.sleep(forTimeInterval: 0.6)
+        guard let app = appElement() else { return }
+        for w in windows(app) {
+            if (attr(w, kAXMinimizedAttribute) as? Bool) == true { continue }
+            guard let sz = size(of: w), sz.height > 200 else { continue }
+            let full = (attr(w, "AXFullScreen") as? Bool) == true
+            if !full, sz.width < 1100, let screen {
+                let vf = screen.visible
+                var pos = CGPoint(x: vf.minX, y: screen.height - vf.maxY)
+                var newSize = CGSize(width: vf.width, height: vf.height)
+                if let pv = AXValueCreate(.cgPoint, &pos) { AXUIElementSetAttributeValue(w, kAXPositionAttribute as CFString, pv) }
+                if let sv = AXValueCreate(.cgSize, &newSize) { AXUIElementSetAttributeValue(w, kAXSizeAttribute as CFString, sv) }
+                olog("claude app: widened its window from \(Int(sz.width))x\(Int(sz.height))")
+                Thread.sleep(forTimeInterval: 0.6)
+            }
+            let nodes = walkTree(w, maxNodes: 1500)
+            if !hasSwitcher(nodes), !nodes.contains(where: { $0.role == "AXGroup" && $0.name == "Sidebar" }),
+               let b = nodes.first(where: { $0.role == "AXButton" && $0.name.lowercased().contains("sidebar") }) {
+                olog("claude app: pressed \"\(b.name)\"")
+                _ = press(b.el)
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
     }
 
     static func activate() {
@@ -136,6 +221,7 @@ enum ClaudeApp {
     /// Claude's main window: the main one, else the focused one, else the first standard one.
     /// (Claude also has a thin, untitled strip window when full screen; that one is never it.)
     private static func window(_ app: AXUIElement) -> AXUIElement? {
+        if let p = preferred, windows(app).contains(where: { CFEqual($0, p) }) { return p }
         if let w = attr(app, kAXMainWindowAttribute) { return (w as! AXUIElement) }
         if let w = attr(app, kAXFocusedWindowAttribute) { return (w as! AXUIElement) }
         if let ws = attr(app, kAXWindowsAttribute) as? [AXUIElement] {
@@ -144,13 +230,28 @@ enum ClaudeApp {
         return nil
     }
 
+    /// The window last seen holding the Chat/Cowork/Code switcher (main/focused can point elsewhere after
+    /// Claude's window was closed and remade). Read from background queues, so it's behind a lock.
+    private static let preferredLock = NSLock()
+    private static var _preferred: AXUIElement?
+    private static var preferred: AXUIElement? {
+        get { preferredLock.lock(); defer { preferredLock.unlock() }; return _preferred }
+        set { preferredLock.lock(); _preferred = newValue; preferredLock.unlock() }
+    }
+
     private static let keys = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
                                kAXChildrenAttribute, kAXEnabledAttribute] as CFArray
 
     /// The whole window, flattened in document order (one IPC round trip per element).
     static func snapshot(maxNodes: Int = 6000) -> [AXNode] {
         guard let app = appElement(), let win = window(app) else { return [] }
+        return walkTree(win, maxNodes: maxNodes)
+    }
+
+    /// One window's elements, flattened in document order. `until` stops the walk at the first match.
+    private static func walkTree(_ win: AXUIElement, maxNodes: Int, until: ((AXNode) -> Bool)? = nil) -> [AXNode] {
         var out: [AXNode] = []
+        var found = false
         out.reserveCapacity(1024)
         func str(_ v: AnyObject?) -> String {
             guard let v else { return "" }
@@ -159,15 +260,17 @@ enum ClaudeApp {
             return ""
         }
         func walk(_ el: AXUIElement, _ depth: Int) {
-            guard out.count < maxNodes, depth < 80 else { return }
+            guard !found, out.count < maxNodes, depth < 80 else { return }
             var vals: CFArray?
             guard AXUIElementCopyMultipleAttributeValues(el, keys, [], &vals) == .success,
                   let a = vals as? [AnyObject], a.count == 6 else { return }
             let role = str(a[0])
             let name = [str(a[1]), str(a[2])].first { !$0.isEmpty } ?? ""
             let enabled = (a[5] as? Bool) ?? true
-            out.append(AXNode(el: el, role: role, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                              value: str(a[3]), depth: depth, enabled: enabled))
+            let node = AXNode(el: el, role: role, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                              value: str(a[3]), depth: depth, enabled: enabled)
+            out.append(node)
+            if let until, until(node) { found = true; return }
             if let kids = a[4] as? [AXUIElement] { for k in kids { walk(k, depth + 1) } }
         }
         walk(win, 0)
@@ -187,15 +290,27 @@ enum ClaudeApp {
         AXUIElementPerformAction(el, kAXPressAction as CFString) == .success
     }
 
+    private static func isSwitcher(_ n: AXNode) -> Bool {
+        (n.role == "AXRadioButton" || n.role == "AXTab") && n.name == "Code"
+    }
+    private static func hasSwitcher(_ nodes: [AXNode]) -> Bool { nodes.contains(where: isSwitcher) }
+
+    /// Claude can be driven once its Code switcher can be read: in the usual window, else in any of its windows
+    /// (then that one is remembered as the window to use).
     private static func sidebarReady() -> Bool {
-        let n = snapshot(maxNodes: 400)
-        return n.contains { $0.role == "AXRadioButton" && $0.name == "Code" }
+        guard let app = appElement() else { return false }
+        let main = window(app)
+        if let main, hasSwitcher(walkTree(main, maxNodes: 2000, until: isSwitcher)) { return true }
+        for w in windows(app) where main.map({ !CFEqual($0, w) }) ?? true {
+            if hasSwitcher(walkTree(w, maxNodes: 2000, until: isSwitcher)) { preferred = w; return true }
+        }
+        return false
     }
 
     /// Switch the app to its Code tab (projects + sessions live there).
     static func ensureCodeTab() {
-        let n = snapshot(maxNodes: 400)
-        guard let code = n.first(where: { $0.role == "AXRadioButton" && $0.name == "Code" }) else { return }
+        let n = snapshot(maxNodes: 2000)
+        guard let code = n.first(where: isSwitcher) else { return }
         if code.value != "1" { _ = press(code.el); Thread.sleep(forTimeInterval: 0.6) }
     }
 

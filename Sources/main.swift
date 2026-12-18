@@ -263,6 +263,18 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// When this hold began, so a tap (show/hide, double tap, triple tap) isn't sent to Whisper.
     private var holdStartedAt = Date.distantPast
 
+    /// The last capture is still being transcribed (Whisper / Apple's final words): a new capture now would join it.
+    var finishing: Bool { finishTimer != nil || whisperPending || captureDone != nil }
+
+    /// Drop the running capture's audio from before the last `seconds` (always listening: the clip Whisper gets starts just
+    /// before the words, not when the open mic last opened, so earlier talk can't run into this utterance).
+    func trimCapture(keep seconds: Double) {
+        reqLock.lock()
+        let n = Int((monoFormat?.sampleRate ?? 48000) * seconds)
+        if capturing, captureAudio.count > n { captureAudio.removeFirst(captureAudio.count - n) }
+        reqLock.unlock()
+    }
+
     /// Panel open: get the mic running so a press starts recognizing instantly.
     func warm() {
         warmed = true
@@ -306,8 +318,11 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
             whisperText = nil
             appleFinished = false
             reqLock.lock()
+            // Already capturing (always-listening's open mic, and now Fn went down): keep its last 0.45 s, like preroll.
+            let rate = monoFormat?.sampleRate ?? 48000
+            let tail: [Float] = capturing && !continuedHold ? Array(captureAudio.suffix(Int(rate * 0.45))) : []
             capturing = true
-            captureAudio = carryAudio + preroll.flatMap { b in Array(UnsafeBufferPointer(start: b.floatChannelData![0], count: Int(b.frameLength))) }
+            captureAudio = carryAudio + tail + preroll.flatMap { b in Array(UnsafeBufferPointer(start: b.floatChannelData![0], count: Int(b.frameLength))) }
             reqLock.unlock()
             if speaking { stopSpeaking() }
             inputMuted = false
@@ -2971,6 +2986,9 @@ final class Ollie: ObservableObject {
     @Published var listening = false  // mic is live
     @Published var fnReady = true     // Fn key watcher has permission
     @Published var holding = false    // Fn is held (or the orb was tapped): capturing your voice
+    @Published var alwaysOn = false   // always listening (Fn + Control): no need to hold Fn (`AlwaysListen`)
+    @Published var overheard = ""     // always listening: the last words judged not for Ollie (shown a few seconds)
+    @Published var alwaysPaused = false   // always listening, but paused: you're using Ollie from your iPhone
     @Published var eyesOn = false     // Eyes: watching the camera for hand gestures
     @Published var eyesHint = ""      // what the eyes see right now ("✋ Open hand", "Opening Chrome")
     @Published var lastTyped = ""     // whisper mode: the words it last typed, shown in the notch line
@@ -3226,6 +3244,7 @@ final class Ollie: ObservableObject {
     }
 
     func panelHidden() {
+        if AlwaysListen.shared.isOn { AlwaysListen.shared.set(false, quietly: true); note("Stopped listening", icon: "mic.slash") }
         panelOpen = false
         io.cool()
         if holding { holding = false; io.cancelCapture() }
@@ -3235,6 +3254,7 @@ final class Ollie: ObservableObject {
 
     /// Fn down (or orb tap): Ollie stops talking right away and starts listening.
     func pttBegin() {
+        AlwaysListen.shared.fnTookOver()   // the open mic's capture becomes this hold (no judge: a hold is always for Ollie)
         guard !holding else { ClaudeMode.shared.fnTookOver(); Welcome.shared.fnTookOver(); return }
         holding = true
         Texts.shared.endAway()   // you're at the Mac: answer out loud again
@@ -3305,6 +3325,7 @@ final class Ollie: ObservableObject {
         }
         if !textedNow, WhisperMode.shared.handle(text, norm: norm) { return }   // whisper mode: just type what was said (not a text)
         if Welcome.shared.handle(text, words: words) { return }   // the morning welcome: "ready" closes it
+        if let on = AlwaysListen.spokenToggle(norm) { AlwaysListen.shared.set(on); return }   // "always listen" / "stop listening"
         if Self.becomeOffPhrases.contains(norm) { setBecome(false); return }
         if Self.becomeOnPhrases.contains(norm) || (words.count == 2 && words[0] == "become" && !BecomeOllie.shared.isOn) {
             setBecome(true); return
@@ -4358,7 +4379,10 @@ struct NotchView: View {
             if whisperMode.isOn, o.display != .speaking {
                 return o.lastTyped.isEmpty ? "Whisper mode · hold \(k) to type" : "✎ " + o.lastTyped
             }
-            if o.notchChat { return o.fnReady ? "Sound off · hold \(k) to talk" : "Turn on Accessibility for Ollie" }
+            if o.alwaysOn, o.display != .speaking, !o.overheard.isEmpty { return "Not for me: “\(o.overheard.prefix(60))”" }
+            if o.notchChat { return o.fnReady ? (o.alwaysOn ? "Sound off · always listening" : "Sound off · hold \(k) to talk") : "Turn on Accessibility for Ollie" }
+            if o.alwaysOn, o.display == .idle, o.alwaysPaused { return "Always listening paused · you're on your iPhone" }
+            if o.alwaysOn, o.display == .idle, o.items.last?.kind != .ollie { return "Always listening · \(k)+Ctrl to stop" }
             if let r = o.items.last(where: { $0.kind == .ollie || $0.kind == .system }), !r.text.isEmpty { return r.text }
             return o.fnReady ? "Hold \(k) and talk" : "Turn on Accessibility for Ollie"
         }
@@ -4366,7 +4390,7 @@ struct NotchView: View {
 
     /// Idle with nothing else to say: the orb slides down into the line and plays there (`IdleBuddy`).
     var buddyOut: Bool {
-        prefs.idleBuddy && !whisperMode.isOn && o.display == .idle && o.fnReady && !o.notchChat && !(o.eyesOn && !o.eyesHint.isEmpty)
+        prefs.idleBuddy && !whisperMode.isOn && !o.alwaysOn && o.display == .idle && o.fnReady && !o.notchChat && !(o.eyesOn && !o.eyesHint.isEmpty)
     }
 
     var body: some View {
@@ -4599,6 +4623,8 @@ final class FnKeyWatcher {
     var onDown: (() -> Void)?
     var onUp: ((TimeInterval) -> Void)?   // how long Fn was held
     var onCancel: (() -> Void)?           // Fn used with another key (Fn+arrow, Fn+F5…)
+    var onCombo: (() -> Void)?            // Fn + Control (either order): always listening on/off
+    private var comboFired = false
     var onTrustChanged: ((Bool) -> Void)?
     private var monitors: [Any] = []
     private var fnDownAt: TimeInterval?
@@ -4699,6 +4725,8 @@ final class FnKeyWatcher {
         let key = TalkKey.current
         if e.keyCode == key.keyCode {
             keyChanged(down: key.isDown(e), at: e.timestamp, via: "event")
+        } else if e.keyCode == 59 || e.keyCode == 62, e.modifierFlags.contains(.control) {
+            controlPressed(fromHID: false)
         } else {
             usedAsModifier(fromHID: false) // e.g. Fn+Shift: a shortcut, not talking
         }
@@ -4712,7 +4740,16 @@ final class FnKeyWatcher {
             olog("\(key.name) down (\(source))")
             fnDownAt = t
             otherKey = false
+            comboFired = false
             downViaHID = source == "keyboard"
+            // Control already held, then the talk key: the always-listening toggle, not a hold.
+            if CGEventSource.flagsState(.combinedSessionState).contains(.maskControl) {
+                otherKey = true
+                comboFired = true
+                olog("\(key.name) + Control: always listening toggle")
+                DispatchQueue.main.async { self.onCombo?() }
+                return
+            }
             DispatchQueue.main.async { self.onDown?() }
         } else if let downAt = fnDownAt {
             fnDownAt = nil
@@ -4751,9 +4788,25 @@ final class FnKeyWatcher {
         if isFn {
             guard TalkKey.current == .fn else { return }
             keyChanged(down: pressed, at: ProcessInfo.processInfo.systemUptime, via: "keyboard")
+        } else if page == kHIDPage_KeyboardOrKeypad, pressed, usage == 0xE0 || usage == 0xE4 {   // left / right Control
+            if fnDownAt != nil { controlPressed(fromHID: true) }
         } else if page == kHIDPage_KeyboardOrKeypad, pressed, usage >= 4,
                   usage < 0xE0 || (TalkKey.current == .fn && usage <= 0xE7) {   // modifiers too (Fn+Shift), unless one is the talk key
             usedAsModifier(fromHID: true) // a normal key while Fn is held: Fn+key shortcut
+        }
+    }
+
+    /// Control while the talk key is held: cancel this hold and toggle always listening (once per hold).
+    fileprivate func controlPressed(fromHID: Bool) {
+        guard fnDownAt != nil, !comboFired else { return }
+        if downViaHID && !fromHID { return }
+        comboFired = true
+        let wasCancelled = otherKey
+        otherKey = true
+        olog("\(TalkKey.current.name) + Control: always listening toggle")
+        DispatchQueue.main.async {
+            if !wasCancelled { self.onCancel?() }
+            self.onCombo?()
         }
     }
 
@@ -5984,6 +6037,26 @@ final class ScreenServer {
             if let on = q["on"] { onMain { Texts.shared.set(on == "1" || on == "true") } }
             if q["on"] != nil || q["self"] != nil { Thread.sleep(forTimeInterval: 1.2) }
             text = Texts.shared.summary
+        case "/listen":
+            // Always listening (Sources/AlwaysListen.swift): ?on=1 / ?on=0; ?judge=<words> = would it count as said to
+            // Ollie (nothing is run); no query = status.
+            let q = Self.query(path)
+            if let on = q["on"] { onMain { AlwaysListen.shared.set(on == "1" || on == "true") } }
+            if let words = q["judge"] {
+                let sem = DispatchSemaphore(value: 0)
+                var out = ""
+                DispatchQueue.main.async {
+                    let t0 = Date()
+                    AlwaysListen.shared.judge(words, apple: "") { yes, why in
+                        out = "\(yes ? "for Ollie" : "not for Ollie") (\(why), \(Int(Date().timeIntervalSince(t0) * 1000)) ms)"
+                        sem.signal()
+                    }
+                }
+                _ = sem.wait(timeout: .now() + 6)
+                text = out.isEmpty ? "error: no verdict" : out
+            } else {
+                text = onMain { AlwaysListen.shared.isOn } ? "always listening on" : "always listening off"
+            }
         case "/whisper":
             // Whisper mode (Sources/WhisperMode.swift): ?on=1 / ?on=0; ?type=<words> types them as if said; no query = status.
             let q = Self.query(path)
@@ -6311,6 +6384,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         fnWatcher.onDown = { [weak self] in self?.fnDown() }
         fnWatcher.onUp = { [weak self] held in self?.fnUp(held) }
         fnWatcher.onCancel = { [weak self] in self?.fnCancel() }
+        fnWatcher.onCombo = { [weak self] in
+            // Fn + Control: always listening on/off (it shows the panel itself when turning on).
+            self?.revealWork?.cancel()
+            AlwaysListen.shared.toggle()
+        }
         fnWatcher.start()
 
         o.agent.warmUp()
@@ -6378,7 +6456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         olog("fn tap")
         if !shownBeforeFn {
             if !isShown { revealWork?.cancel(); showAnimated() }
-        } else if !interrupted {
+        } else if !interrupted && !AlwaysListen.shared.isOn {   // always listening keeps the panel (hiding turns it off)
             hideAnimated()
         }
     }
@@ -6524,6 +6602,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item("Stocks  (say “Apple stock”)", #selector(toggleStocks), on: Stocks.shared.isOn)
         item("Show Welcome Screen", Welcome.hasAvatar ? #selector(showWelcome) : nil)
         item("Whisper Mode: Just Voice Type  (say “whisper mode”)", #selector(toggleWhisperMode), on: WhisperMode.shared.isOn)
+        item("Always Listening  (\(k) + Control)", #selector(toggleAlwaysListen), on: AlwaysListen.shared.isOn)
         let tx = Texts.shared
         item("Text Ollie From Your iPhone" + (tx.isOn && tx.access == .noAccess ? "  (needs Full Disk Access…)" : ""),
              #selector(toggleTexts), on: tx.isOn)
@@ -6740,6 +6819,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc func showWelcome() { Welcome.shared.show() }
     @objc func toggleWhisper() { Whisper.shared.enabled.toggle() }
     @objc func toggleWhisperMode() { WhisperMode.shared.set(!WhisperMode.shared.isOn) }
+    @objc func toggleAlwaysListen() { AlwaysListen.shared.toggle() }
     @objc func toggleTexts() {
         let t = Texts.shared
         if t.isOn, t.access == .noAccess { Texts.openAccessSettings(); return }   // the "needs Full Disk Access" item
@@ -6823,6 +6903,8 @@ if CommandLine.arguments.contains("--texts-test") { exit(TextsTest.run() ? 0 : 1
 // `Ollie --phone-test`: the iPhone app link's address filter, key compare and WAV reader (Sources/PhoneLink.swift).
 if CommandLine.arguments.contains("--phone-test") { exit(PhoneLink.selfTest() ? 0 : 1) }
 if CommandLine.arguments.contains("--texts-probe") { exit(TextsTest.probe() ? 0 : 1) }
+// `Ollie --listen-test [--model]`: always listening's "was that said to Ollie?" rules (and the judge model), then quit.
+if CommandLine.arguments.contains("--listen-test") { exit(AlwaysListen.selfTest(model: CommandLine.arguments.contains("--model")) ? 0 : 1) }
 if CommandLine.arguments.contains("--route-test") { exit(Addressee.selfTest(model: CommandLine.arguments.contains("--model")) ? 0 : 1) }
 // `Ollie --persona-others`: print the persona and first memory a non-owner Mac gets (checks nothing personal leaks), then quit.
 if CommandLine.arguments.contains("--persona-others") {

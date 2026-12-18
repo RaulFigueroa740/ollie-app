@@ -339,7 +339,14 @@ extension Addressee {
 // MARK: - The router model (a warm Haiku, like the reporter's producer)
 
 final class RouterBrain {
-    static let shared = RouterBrain()
+    static let shared = RouterBrain(prompt: Addressee.routerPrompt, tag: "route", dir: "ollie-router")
+    /// Always-listening mode's judge: was that said to Ollie or to someone else in the room? (`AlwaysListen`)
+    static let listener = RouterBrain(prompt: AlwaysListen.judgePrompt, tag: "listen", dir: "ollie-listen")
+
+    private let prompt: String
+    private let tag: String
+    private let dir: String
+    init(prompt: String, tag: String, dir: String) { self.prompt = prompt; self.tag = tag; self.dir = dir }
 
     private var proc: Process?
     private var input: FileHandle?
@@ -378,7 +385,7 @@ final class RouterBrain {
         timer = to
         DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: to)
         #if OLLIE_LOCAL
-        LocalBridge.complete(system: Addressee.routerPrompt, user: msg) { text in
+        LocalBridge.complete(system: prompt, user: msg) { text in
             DispatchQueue.main.async { [weak self] in self?.answer(text) }
         }
         #else
@@ -402,14 +409,14 @@ final class RouterBrain {
 
     #if !OLLIE_LOCAL
     private func launch() {
-        guard let claude = AgentBridge.claudePath() else { olog("route: no claude CLI"); return }
+        guard let claude = AgentBridge.claudePath() else { olog("\(tag): no claude CLI"); return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: claude)
         p.arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                       "--model", "haiku", "--system-prompt", Addressee.routerPrompt, "--tools", "",
+                       "--model", "haiku", "--system-prompt", prompt, "--tools", "",
                        "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "project",
                        "--no-session-persistence"]
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ollie-router", isDirectory: true)
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(dir, isDirectory: true)
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         p.currentDirectoryURL = tmp
         var env = ProcessInfo.processInfo.environment
@@ -430,9 +437,9 @@ final class RouterBrain {
             try p.run()
             proc = p
             input = inp.fileHandleForWriting
-            olog("route: router model started")
+            olog("\(tag): router model started")
         } catch {
-            olog("route: router model failed to start: \(error.localizedDescription)")
+            olog("\(tag): router model failed to start: \(error.localizedDescription)")
         }
     }
 

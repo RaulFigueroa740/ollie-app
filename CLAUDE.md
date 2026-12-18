@@ -804,6 +804,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   NotchView · open/close animation (NotchReveal, Shockwave) ·
   FnKeyWatcher · OrbCursor (unused) · ScreenShow/ScreenServer · AppDelegate (panel, menu bar, hotkey).
 - `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
+  Readiness = the Chat/Cowork/Code switcher (`isSwitcher`, radio or tab named "Code"), searched up to 2000 elements in the
+  main window and then every window (the one found is remembered as `preferred`). If Claude has a window but it can't be
+  read (e.g. it was closed and came back narrow, folding the sidebar away), `repairWindows` toggles AXManualAccessibility,
+  widens a <1100 px window to the screen and presses a "…sidebar…" button, all in the background. Claude is reopened only
+  when it has no usable window. When it still fails, the log line ends with `sees:` (the first named elements per window).
 - `Sources/Eyes.swift`: camera hand gestures: the camera, the onboarding's plumbing, what each gesture does.
 - `Sources/Gestures.swift`: recognizing them (`GestureEngine`), the learned `HandModel`, `GestureFit`, `GestureTrainer`. No camera in it.
 - `Sources/EyesCoach.swift`: the onboarding window (hand skeleton, progress). `Sources/GestureTest.swift`: `--eyes-selftest`.
