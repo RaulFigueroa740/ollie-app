@@ -436,6 +436,7 @@ enum Quick {
                        "https://yourschool.myschoolapp.com/app/student",
                        ["https://yourschool.myschoolapp.com"], owner: true)
         let vega = s("Vega", "https://vega.example.com", ["https://vega.example.com"], owner: true)
+        let etrade = s("E*TRADE", "https://us.etrade.com/home", ["https://us.etrade.com", "https://www.etrade.com", "https://etrade.com"], owner: true)
         func plain(_ name: String, _ host: String) -> Site {
             s(name, "https://www.\(host)", ["https://www.\(host)", "https://\(host)"])
         }
@@ -450,6 +451,7 @@ enum Quick {
             "the school portal": school, "my school portal": school,
             "vega": vega, "options bot": vega, "the options bot": vega, "my options bot": vega, "vega options": vega,
             "trading bot": vega, "the trading bot": vega,
+            "etrade": etrade, "e trade": etrade, "my etrade": etrade, "my e trade": etrade, "e*trade": etrade,
         ]
         for (k, name, host) in [("netflix", "Netflix", "netflix.com"), ("reddit", "Reddit", "reddit.com"),
                                 ("amazon", "Amazon", "amazon.com"), ("google", "Google", "google.com"),
@@ -550,6 +552,7 @@ enum Quick {
             ("What time is it?", "told the time"), ("What day is it?", "told the date"),
             ("Open System Settings.", "opened System Settings"), ("Open calculator.", "opened Calculator"),
             ("Okay, also pull up the options bot.", "opened https://vega.example.com"),
+            ("Pull up E-Trade.", "opened https://us.etrade.com/home"), ("Open E*TRADE.", "opened https://us.etrade.com/home"),
             ("Pull up YouTube. Yeah.", "opened https://www.youtube.com in Safari"), ("Hello, Pull Up X.", "opened https://x.com"),
             ("Pull up, exit.", "opened https://x.com in Safari"),
             ("Pull up X and full screen it.", "opened https://x.com in Safari, full screen"),
@@ -564,6 +567,15 @@ enum Quick {
                      "Full screen the video.", "Exit.", "Pull up a game for me to play.", "Pull up the zzqx game.",
                      "It's not full screen. Full screen it."]
         var ok = true
+        // The stock windows' fast path (checked just before this one) leaves the user's own money to the brain.
+        for (t, own) in [("How much did I make today?", true), ("What's my portfolio at?", true), ("How are my stocks doing?", true),
+                         ("Am I up today?", true), ("How's my E*TRADE?", true), ("What's my balance?", true),
+                         ("Apple stock.", false), ("How's Tesla doing today?", false), ("Apple, Tesla and Nvidia stock.", false)] {
+            let stock = Stocks.spoken(t.lowercased())
+            let pass = own ? stock == nil : stock != nil
+            if !pass { ok = false }
+            print(pass ? "ok  " : "FAIL", t, "→", stock.map { "stock window \($0.queries)" } ?? "brain (portfolio)")
+        }
         for (t, want) in take {
             let got = match(t)?.log
             let pass = got.map { $0.hasPrefix(want) } ?? false

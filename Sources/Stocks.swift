@@ -282,6 +282,20 @@ final class Stocks {
                                             "close stock window", "close the stock window", "hide the stock window", "hide stock window",
                                             "close the stock chart", "close stock chart", "stocks off"]
 
+    /// About the user's own money ("how much did I make today", "what's my portfolio at", "how are my stocks doing",
+    /// "my E*TRADE"): that's the brain's PORTFOLIO job (read the E*TRADE tab), not a price window.
+    static func isPortfolioAsk(_ text: String) -> Bool {
+        let s = " " + text.lowercased().replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "?", with: "").replacingOccurrences(of: ",", with: " ")
+            .replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "!", with: " ") + " "
+        let words = [" portfolio", " etrade", " e trade", " my stocks ", " my stock ", " my shares ", " my positions ",
+                     " my holdings ", " my balance ", " my account", " my investments ", " my money ",
+                     " did i make ", " have i made ", " did i lose ", " have i lost ", " am i up ", " am i down ",
+                     " i'm up ", " im up ", " i'm down ", " im down ", " my gains", " my losses",
+                     " day's gain ", " days gain "]
+        return words.contains { s.contains($0) }
+    }
+
     /// "Apple stock", "Apple and Tesla stock", "add Nvidia stock", "stock price of Nvidia this year" →
     /// (queries, range, add). Nil for anything else, and for anything about buying/selling (that goes to the agent).
     static func spoken(_ norm: String) -> (queries: [String], range: String, add: Bool)? {
@@ -289,6 +303,7 @@ final class Stocks {
         for bad in [" buy ", " sell ", " short ", " trade ", " invest", " should ", " order ", " shares of ", " options "] where s.contains(bad) {
             return nil
         }
+        if isPortfolioAsk(s) { return nil }
         var range = "1d"
         let ranges: [(String, String)] = [
             (" over the past five years", "5y"), (" over the last five years", "5y"), (" past five years", "5y"), (" five years", "5y"), (" 5 years", "5y"),

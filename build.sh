@@ -21,7 +21,7 @@ done
 iconutil -c icns build/Ollie.iconset -o "$APP/Contents/Resources/Ollie.icns"
 
 cp Resources/Info.plist "$APP/Contents/Info.plist"
-cp Resources/kokoro_server.py Resources/install_kokoro.sh Resources/claude_chat.py Resources/messages.py Resources/send_message.py Resources/find_file.py Resources/cua_cursor_proxy.py Resources/power_guard.py "$APP/Contents/Resources/"
+cp Resources/kokoro_server.py Resources/install_kokoro.sh Resources/claude_chat.py Resources/messages.py Resources/send_message.py Resources/etrade_page.py Resources/find_file.py Resources/cua_cursor_proxy.py Resources/power_guard.py "$APP/Contents/Resources/"
 cp -R Resources/avatar "$APP/Contents/Resources/avatar"   # daily welcome page + 3D head (head data lives in App Support)
 
 echo "==> signing (ad-hoc)"
