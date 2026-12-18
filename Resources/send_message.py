@@ -56,8 +56,18 @@ def phone(num):
 
 # ---------- contacts ----------
 
+RELATED = {}  # relation word ("father", "mother", …) → contact names, from the me card's Related Names
+
+
 def contacts_sqlite():
     """[{name, nick, phones:[(label, number)], emails:[…]}] from the AddressBook databases, or None if unreadable."""
+    if os.environ.get("OLLIE_CONTACTS_JSON"):  # tests: a made-up address book
+        with open(os.environ["OLLIE_CONTACTS_JSON"]) as f:
+            data = json.load(f)
+        for rel, name in (data.get("related") or {}).items():
+            RELATED.setdefault(rel, []).append(name)
+        return [dict(p, phones=[tuple(x) for x in p.get("phones", [])], emails=p.get("emails", []),
+                     nick=p.get("nick", "")) for p in data["people"]]
     paths = glob.glob(AB_DIR + "/Sources/*/AddressBook-v22.abcddb") + [AB_DIR + "/AddressBook-v22.abcddb"]
     people, readable = {}, False
     for p in paths:
@@ -78,6 +88,13 @@ def contacts_sqlite():
             for owner, addr in c.execute("SELECT ZOWNER, ZADDRESS FROM ZABCDEMAILADDRESS"):
                 if owner in local and addr:
                     local[owner]["emails"].append(addr)
+            try:  # Related Names on a card ("_$!<Father>!$_" → "Papa"): "dad" finds whoever the user marked as father
+                for _owner, rname, label in c.execute("SELECT ZOWNER, ZNAME, ZLABEL FROM ZABCDRELATEDNAME"):
+                    rel = norm(re.sub(r"[_$!<>]", " ", label or ""))
+                    if rel and rname:
+                        RELATED.setdefault(rel, []).append(rname)
+            except sqlite3.Error:
+                pass
             c.close()
             for pk, v in local.items():
                 people[(p, pk)] = v
@@ -115,6 +132,49 @@ def contacts_app():
     finally:
         if not was_open:
             subprocess.run(["osascript", "-e", 'tell application "Contacts" to quit'], capture_output=True)
+
+
+# "Text my dad" with the contact saved as "Papa❤️" failed 3 times (Dec 17-18: "no contact matches "Dad". Closest: david
+# baker"). Each group: the words one person can be called. A word only matches a whole word of a contact's name.
+RELATIONS = [
+    ("father", ["dad", "daddy", "father", "papa", "papi", "pops", "pop", "pa", "padre", "papito", "dada", "pai"]),
+    ("mother", ["mom", "mommy", "mother", "mama", "mami", "mum", "mummy", "ma", "madre", "mamita", "mamma", "mae"]),
+    ("brother", ["bro", "brother", "hermano", "bruh", "bubba"]),
+    ("sister", ["sis", "sister", "hermana", "sissy"]),
+    ("grandmother", ["grandma", "granny", "nana", "abuela", "abuelita", "grandmother", "gma", "nonna", "oma", "buela"]),
+    ("grandfather", ["grandpa", "grandpapa", "abuelo", "abuelito", "grandfather", "gpa", "nonno", "opa", "buelo"]),
+    ("aunt", ["aunt", "auntie", "aunty", "tia", "titi"]),
+    ("uncle", ["uncle", "tio"]),
+    ("spouse", ["wife", "husband", "hubby", "wifey"]),
+    ("partner", ["girlfriend", "boyfriend", "gf", "bf", "babe", "partner"]),
+]
+LEAD = re.compile(r"^(?:to\s+)?(?:my|the|our|mi)\s+|'s$")
+
+
+def relation(query):
+    """('father', its words) when the query is a relationship word ("my dad", "Mom"), else (None, [])."""
+    q = LEAD.sub("", norm(query)).strip()
+    for rel, words in RELATIONS:
+        if q in words:
+            return rel, words
+    return None, []
+
+
+def relation_score(query, person):
+    """98 for the person the me card names as this relation, 90 for a name like "Papa❤️" or "Mom Cell", else 0."""
+    rel, words = relation(query)
+    if not rel:
+        return 0
+    names = [norm(person["name"]), norm(person["nick"])]
+    for k, related in RELATED.items():
+        if rel in k.split() or k in words:
+            if any(norm(r) and norm(r) in names for r in related):
+                return 98
+    for n in names:
+        ws = n.split()
+        if n in words or (ws and any(w in words and len(w) >= 3 for w in ws)):
+            return 90
+    return 0
 
 
 def score(query, *names):
@@ -160,19 +220,36 @@ def best_number(person):
 # ---------- group chats ----------
 
 def group_chats():
-    """[(name, chat id)] of named chats, from chat.db or the Messages app."""
+    """([(name, chat id)] of named chats, why it couldn't read them or ""), from chat.db or the Messages app.
+
+    Without Full Disk Access chat.db can't be read, and the old one-shot `M.chats().map(c => c.name())` threw on the
+    first chat with no name, so "Family Chat" was never found (4 failed texts, Dec 16-17). Names and ids are now read
+    as two lists in one call, chat by chat only if that fails."""
     try:
         db = sqlite3.connect(f"file:{CHAT_DB}?mode=ro", uri=True, timeout=2)
         rows = db.execute("SELECT display_name, guid FROM chat WHERE display_name IS NOT NULL AND display_name != ''").fetchall()
         db.close()
-        return rows
+        return rows, ""
     except sqlite3.Error:
         pass
+    if os.environ.get("OLLIE_MESSAGES_DB"):
+        return [], "test database unreadable"
+    js = """
+    const M = Application("Messages");
+    let out = [];
+    try {
+        const n = M.chats.name(), i = M.chats.id();
+        out = n.map((x, k) => [x || "", i[k] || ""]);
+    } catch (e) {
+        const cs = M.chats();
+        for (const c of cs) { try { out.push([c.name() || "", c.id()]); } catch (e2) {} }
+    }
+    JSON.stringify(out.filter(r => r[0] && r[1]));
+    """
     try:
-        out = osa('const M = Application("Messages"); JSON.stringify(M.chats().map(c => [c.name() || "", c.id()]))')
-        return [(n, i) for n, i in json.loads(out) if n]
-    except Exception:
-        return []
+        return [(n, i) for n, i in json.loads(osa(js, timeout=20))], ""
+    except Exception as e:
+        return [], str(e)[:160] or "Messages didn't answer"
 
 
 def last_texted(handles):
@@ -207,23 +284,52 @@ def resolve(to):
             raise LookupError(f"error: can't read Contacts ({e}). Let Ollie control Contacts in System Settings → "
                               "Privacy & Security → Automation, or text by number.")
 
+    # One person saved twice (an entry with the email, another with the number) was "several contacts match
+    # "Jamie"" (Dec 18): entries with the same name are one person, with all their numbers and emails.
+    merged = {}
+    for p in people:
+        key = norm(p["name"]) or norm(p["nick"])
+        if not key:
+            continue
+        m = merged.setdefault(key, {"name": p["name"], "nick": p["nick"], "phones": [], "emails": []})
+        m["nick"] = m["nick"] or p["nick"]
+        m["phones"] += [x for x in p["phones"] if x not in m["phones"]]
+        m["emails"] += [x for x in p["emails"] if x not in m["emails"]]
+    people = list(merged.values())
+
     scored = []
     for p in people:
-        s = score(to, p["name"], p["nick"])
+        s = max(score(LEAD.sub("", norm(to)).strip() or to, p["name"], p["nick"]), relation_score(to, p))
         if s and best_number(p):
             scored.append((s, p))
     scored.sort(key=lambda x: -x[0])
 
-    chats = [(score(to, n), n, cid) for n, cid in group_chats()]
+    found, why = group_chats()
+    bare = LEAD.sub("", norm(to)).strip() or to
+    chats = [(max(score(to, n), score(bare, n)), n, cid) for n, cid in found]
     chats = sorted([c for c in chats if c[0] >= 88], key=lambda c: -c[0])
     if chats and (not scored or chats[0][0] > scored[0][0]):
         return "chat", chats[0][2], chats[0][1]
 
+    # A lone near-miss is the mishearing it looks like ("Jamayo" for jamal): same first letter, nobody else close.
+    if scored and scored[0][0] < 60 and scored[0][0] >= 38 and (len(scored) == 1 or scored[1][0] < 25) \
+            and not relation(to)[0]:
+        q = norm(to)
+        p = scored[0][1]
+        if q[:1] and any(w.startswith(q[:1]) for w in (norm(p["name"]) + " " + norm(p["nick"])).split()):
+            return "person", best_number(p), p["name"]
+
     if not scored or scored[0][0] < 60:
         close = ", ".join(p["name"] for _, p in scored[:5]) or "none"
-        raise LookupError(f"error: no contact matches \"{to}\". Closest: {close}. Nothing was sent. "
+        more = ""
+        if relation(to)[0]:
+            more = (" Nobody is saved under a word like that or marked as the user's "
+                    f"{relation(to)[0]} on their contact card; if WHAT YOU'VE LEARNED names them, use that name.")
+        if why:
+            more += f" Group chats couldn't be checked ({why})."
+        raise LookupError(f"error: no contact or group chat matches \"{to}\". Closest: {close}. Nothing was sent. "
                           "Run again with --to set to one of these names if one is clearly what was said, "
-                          "or with a phone number.")
+                          "or with a phone number." + more)
 
     top = scored[0][0]
     tied = [p for s, p in scored if s >= top - 2]
@@ -282,7 +388,55 @@ end run
 """
 
 
+def self_test():
+    """--test: resolve names against a made-up address book and chat.db (nothing is sent, nothing real is read)."""
+    import tempfile
+    d = tempfile.mkdtemp()
+    book = {"people": [
+        {"name": "Papa\u2764\ufe0f", "phones": [["iPhone", "+1 305 555 0111"]]},
+        {"name": "David Baker", "phones": [["mobile", "+1 305 111 2222"]]},
+        {"name": "Mama", "phones": [["mobile", "(305) 333-4444"]]},
+        {"name": "Jamie Lee", "emails": ["jamie@example.com"]},
+        {"name": "Jamie Lee", "phones": [["mobile", "+13055550133"]]},
+        {"name": "jamal", "phones": [["mobile", "+13055550122"]]},
+        {"name": "Jordan Smith", "phones": [["mobile", "+13055550000"]]},
+        {"name": "Lena Smith", "phones": [["mobile", "+13055550001"]]},
+        {"name": "Ma Long", "phones": [["mobile", "+13055550002"]]},
+    ], "related": {}}
+    with open(os.path.join(d, "book.json"), "w") as f:
+        json.dump(book, f)
+    db = sqlite3.connect(os.path.join(d, "chat.db"))
+    db.execute("CREATE TABLE chat (display_name TEXT, guid TEXT)")
+    db.execute("INSERT INTO chat VALUES ('Da Family Chat', 'iMessage;+;chat111'), ('', 'iMessage;-;+1305')")
+    db.commit(); db.close()
+    os.environ["OLLIE_CONTACTS_JSON"] = os.path.join(d, "book.json")
+    global CHAT_DB
+    CHAT_DB = os.path.join(d, "chat.db")
+    os.environ["OLLIE_MESSAGES_DB"] = CHAT_DB
+    cases = [("Dad", "+13055550111"), ("my dad", "+13055550111"), ("daddy", "+13055550111"),
+             ("Mom", "+13053334444"), ("my mom", "+13053334444"), ("Jamie", "+13055550133"),
+             ("Jamal", "+13055550122"), ("Jamayo", "+13055550122"), ("Family Chat", "iMessage;+;chat111"),
+             ("the Family Chat", "iMessage;+;chat111"), ("305-555-0144", "+13055550144"),
+             ("David", "+13051112222"), ("Jordan", "+13055550000"),
+             ("grandma", None), ("Zed", None), ("Lo", None)]
+    bad = 0
+    for to, want in cases:
+        try:
+            got = resolve(to)[1]
+        except LookupError as e:
+            got = None
+            msg = str(e)
+        ok = got == want
+        bad += not ok
+        print(("ok  " if ok else "FAIL") + f" {to!r} → {got}" + ("" if ok else f" (want {want})")
+              + ("" if got or ok else f": {msg[:120]}"))
+    print(f"{len(cases) - bad}/{len(cases)} passed")
+    return 1 if bad else 0
+
+
 def main():
+    if "--test" in sys.argv:
+        return self_test()
     ap = argparse.ArgumentParser()
     ap.add_argument("--to", required=True, help="contact name, group chat name, phone number or email")
     ap.add_argument("--text", action="append", default=[], help="a text to send (repeat for several)")

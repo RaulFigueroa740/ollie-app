@@ -189,8 +189,20 @@ def main():
         db.execute("SELECT 1 FROM message LIMIT 1")
     except sqlite3.Error as e:
         if "authorization denied" in str(e) or "unable to open" in str(e):
+            # The brain then said "the chat won't open from here" (Dec 17): give it the one command that opens it.
+            how = "open -g -a Messages"
+            if a.chat and not a.follow:
+                try:
+                    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                    from send_message import resolve
+                    kind, target, _ = resolve(a.chat)
+                    if kind == "person":
+                        how = f'open -g "sms:{target}" (opens that chat)'
+                except Exception:
+                    pass
             print("error: Full Disk Access is missing for Ollie, so the Messages database can't be read. "
-                  "Read the Messages window instead (open -g -a Messages, get_window_state).")
+                  f"Read the Messages window instead: {how}, then get_window_state on Messages "
+                  "(query the names, previews and times). Sending still works (send_message.py).")
         else:
             print(f"error: {e}")
         return 1

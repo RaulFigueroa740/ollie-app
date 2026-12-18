@@ -628,6 +628,12 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             olog("eyes: pinch, but YouTube isn't the front tab")
             return
         }
+        // Accessibility first: page JavaScript needs "Allow JavaScript from Apple Events", which is off on this Mac
+        // (every pinch failed, and the brain hit the same wall 13 times). The page's own buttons are in the AX tree.
+        if let done = commentsAX(app) {
+            olog("eyes: comments \(done) (Accessibility)")
+            return
+        }
         let line = id == "com.apple.Safari"
             ? "tell application id \"com.apple.Safari\" to do JavaScript (item 1 of argv) in current tab of front window"
             : "tell application id \"\(id)\" to execute active tab of front window javascript (item 1 of argv)"
@@ -651,6 +657,29 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 : "Chrome: View → Developer → Allow JavaScript from Apple Events"
             DispatchQueue.main.async { Eyes.shared.onGesture?("Pinch needs one setting. " + fix, "text.bubble") }
         }
+    }
+
+    /// Pinch over Accessibility, no page JavaScript: on Shorts presses the comments button nearest the middle of the
+    /// window (it opens the panel, and pressed again closes it); on a watch page scrolls the Comments heading into
+    /// view. nil = nothing found (then the JavaScript route is tried).
+    static func commentsAX(_ run: NSRunningApplication) -> String? {
+        let app = AXQ.app(run)
+        guard let win = AXQ.contentWindow(app), let wf = SmartClick.frame(win) else { return nil }
+        let nodes = AXQ.walk(win, maxNodes: 9000, seconds: 1.5)
+        let center = CGPoint(x: wf.midX, y: wf.midY)
+        let buttons = nodes.compactMap { n -> (AXUIElement, CGFloat)? in
+            guard ["AXButton", "AXLink", "AXToggle", "AXCheckBox"].contains(n.role) else { return nil }
+            let label = AXQ.norm(n.name + " " + n.alt)
+            guard label.contains("comment"), !label.contains("turn off"), let r = SmartClick.frame(n.el),
+                  wf.intersects(r) else { return nil }
+            return (n.el, hypot(r.midX - center.x, r.midY - center.y))
+        }.sorted { $0.1 < $1.1 }
+        if let b = buttons.first, AXQ.press(b.0) { return "pressed the comments button" }
+        if let h = nodes.first(where: { $0.role == "AXHeading" && AXQ.norm($0.name).hasSuffix("comments") }),
+           AXUIElementPerformAction(h.el, "AXScrollToVisible" as CFString) == .success {
+            return "scrolled to the comments"
+        }
+        return nil
     }
 
     /// The front tab's address in Safari or a Chromium browser, via AppleScript (macOS asks once).
