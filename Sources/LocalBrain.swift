@@ -423,6 +423,9 @@ final class LocalBridge {
     private var steers: [(sent: String, words: String, at: Date, wake: Int?)] = []
     var steerPending: Bool { steers.contains { $0.wake == nil } }
     var oldestSteer: Date? { steers.first { $0.wake == nil }?.at }
+    var pendingSteerWords: [String] { steers.filter { $0.wake == nil }.map(\.words) }
+    /// (AgentBridge tells a model writing a big tool input from a stuck one; here a long model call just waits.)
+    var modelStreaming: Bool { false }
     /// Watcher wakes (`Ollie.wake`): taken by the model / lost when the task stopped (they go back to Ollie).
     var onWakesTaken: (([Int]) -> Void)?
     var onLostWakes: (([Int]) -> Void)?

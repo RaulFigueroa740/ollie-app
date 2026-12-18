@@ -1291,6 +1291,11 @@ final class AgentBridge {
     private var steers: [(sent: String, words: String, at: Date, wake: Int?)] = []
     var steerPending: Bool { steers.contains { $0.wake == nil } }
     var oldestSteer: Date? { steers.first { $0.wake == nil }?.at }
+    /// The words of steers not taken yet (how urgent they are decides how long they may wait: `Multitask`).
+    var pendingSteerWords: [String] { steers.filter { $0.wake == nil }.map(\.words) }
+    /// The model is writing right now (text, a tool call's input such as a big file): not stuck.
+    var modelStreaming: Bool { busy && Date().timeIntervalSince(lastStreamAt) < 4 }
+    private var lastStreamAt = Date.distantPast
     /// Watcher wakes handed to the running task that reached the model / were lost with the process.
     var onWakesTaken: (([Int]) -> Void)?
     var onLostWakes: (([Int]) -> Void)?
@@ -1627,7 +1632,9 @@ final class AgentBridge {
     - Opening is one step, then reply. After open / open -a, don't sleep, don't check the front app or the URL, don't take a \
     screenshot: open already did it. Only wait (curl localhost:8180/wait, not sleep) when your NEXT step needs the page loaded.
     - A note "[Done instantly by Ollie's quick path …]" lists what Ollie did by itself without you (opened an app or site, \
-    quit an app, paused, changed the volume). It already happened: don't redo it; use it for "it", "that", "close it".
+    quit an app, paused, changed the volume). It already happened: don't redo it; use it for "it", "that", "close it". \
+    One that comes mid-task ("beside your task") isn't part of your task: the app in front may have changed, so look before \
+    your next click, then carry on.
     - Safari is the user's main browser. Open every site, search and link in Safari (open -a Safari "url"), reusing an open Safari tab for it if there is one. \
     Use Chrome only when the user names Chrome, or for Snapchat, Instagram and Gmail (he's signed in to those in Chrome). This beats any older "default is Chrome" note in WHAT YOU'VE LEARNED.
     - "Pull up my school stuff" (also "school portal", "school portal", "my school") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://yourschool.myschoolapp.com/app/student"
@@ -2456,6 +2463,7 @@ final class AgentBridge {
             switch type {
             case "stream_event":
                 guard let ev = obj["event"] as? [String: Any] else { return }
+                self.lastStreamAt = Date()
                 switch ev["type"] as? String {
                 case "message_start":
                     self.turnText = ""
@@ -3403,6 +3411,8 @@ final class Ollie: ObservableObject {
             if agent.isRunning { sayAside(line) } else { announce(line) }
             return
         }
+        // "Stop Claude", "stop playing", "stop, but keep watching": one job, not everything (Sources/Multitask.swift).
+        if !ClaudeMode.shared.active, let one = Multitask.stopOne(words), stopOne(one, text) { return }
         // A stop beats everything else (but Claude mode has its own stop words: there "stop" hushes or leaves).
         if !ClaudeMode.shared.active, Self.isStop(words) { olog("stop said: \(text)"); stop(); return }
         if pendingBox != nil {
@@ -3413,6 +3423,12 @@ final class Ollie: ObservableObject {
         }
         if ClaudeMode.shared.handle(text) { return }   // "Claude mode", and everything said while in it
         if ClaudeJobs.shared.handle(text) { return }   // "is Claude done?", "allow" for a job's permission card
+        // "What's running?": the task in flight, the big job, watchers, Claude jobs, recordings, reminders.
+        if pendingBox == nil,
+           Multitask.isJobsAsk(words, idleSmallTalkOK: !agent.isRunning && !Multitask.backgroundJobs().isEmpty) {
+            jobsReport(text)
+            return
+        }
         if let x = Self.xModeSaid(norm) { setXMode(x); return }
         if Self.eyesOnPhrases.contains(norm) { setEyes(true); return }
         if Self.eyesOffPhrases.contains(norm) { setEyes(false); return }
@@ -3445,10 +3461,18 @@ final class Ollie: ObservableObject {
         if GameOverlay.shared.loaded, Self.gameClosePhrases.contains(norm) { GameOverlay.shared.close(); return }
         if GameOverlay.shared.loaded, Self.gameShowPhrases.contains(norm) { GameOverlay.shared.reveal(); return }
         if Stocks.closePhrases.contains(norm) { Stocks.shared.hide(); return }
-        if !agent.isRunning, let st = Stocks.spoken(norm) { stock(text, st.queries, range: st.range, add: st.add); return }
+        if let st = Stocks.spoken(norm), pendingBox == nil {   // stock windows don't touch a running task
+            stock(text, st.queries, range: st.range, add: st.add, beside: agent.isRunning)
+            return
+        }
         // "How's it going?" / "are you done?" / "hello?" while working: answer, keep working.
         // Anything else said mid-task (a fix, "also …", "when you're done …", a new ask) goes into the running task: send → steer.
         if agent.isRunning, pendingBox == nil, Self.isCheckIn(words) { checkIn(words); return }
+        // "What time is it", "pause", "pull up Spotify" mid-task: done at once beside the task, which keeps going.
+        if agent.isRunning, pendingBox == nil, let q = Multitask.sideAction(text, steerPending: agent.steerPending) {
+            quick(text, q, beside: true)
+            return
+        }
         // "Pull up X", "open Messages", "quit Chrome", "pause", "what time is it": done here at once, no model turn.
         if !agent.isRunning, !agent.steerPending, let q = Quick.match(text) { quick(text, q); return }
         send(text)
@@ -3463,20 +3487,24 @@ final class Ollie: ObservableObject {
     /// Instant actions done since the brain last heard from us: told to it with the next ask, so "close it" works.
     private var quickDone: [String] = []
 
-    private func quick(_ text: String, _ a: Quick.Action) {
+    /// `beside`: a task is in flight; it keeps going (the reply is said aside, the orb's state isn't touched), and
+    /// the brain hears what was done with the next thing said to it or its next ask (`quickDone`).
+    private func quick(_ text: String, _ a: Quick.Action, beside: Bool = false) {
         let t0 = Date()
         let texted = textedNow
         io.stopSpeaking()
-        errorReset?.cancel()
+        if !beside { errorReset?.cancel() }
         partial = ""
         userSaid(text)
-        olog("quick: \(a.log) ← \(text)")
+        olog("quick\(beside ? " (beside the task)" : ""): \(a.log) ← \(text)")
         a.run { [weak self] alt in
             guard let self else { return }
             let secs = Date().timeIntervalSince(t0)
             let reply = alt ?? a.reply
             olog("quick: done in \(Int(secs * 1000)) ms")
-            if a.silent, alt == nil {
+            if beside {
+                if a.silent, alt == nil { self.add(ChatItem(kind: .ollie, text: reply)) } else { self.sayAside(reply) }
+            } else if a.silent, alt == nil {
                 self.add(ChatItem(kind: .ollie, text: reply))
                 self.lastAnswer = reply
                 if self.state == .thinking { self.state = .idle }
@@ -3491,6 +3519,7 @@ final class Ollie: ObservableObject {
             iso.formatOptions = [.withInternetDateTime]
             var e: [String: Any] = ["t": iso.string(from: t0), "ask": text, "tools": ["quick: " + a.log], "errors": [String](),
                                     "reply": reply, "secs": (secs * 10).rounded() / 10, "quick": true]
+            if beside { e["beside"] = true }
             if texted { e["via"] = self.textedVia == "app" ? "phone" : "text" }
             Memory.record(e)
         }
@@ -3553,10 +3582,62 @@ final class Ollie: ObservableObject {
         var detail = doing
         if !time.isEmpty { detail += detail.isEmpty ? time.prefix(1).uppercased() + time.dropFirst() : ", \(time)" }
         if steps >= 3 && detail.isEmpty { detail = "\(steps) steps in" }
-        let line = detail.isEmpty ? open : "\(open) \(detail)."
+        var line = detail.isEmpty ? open : "\(open) \(detail)."
+        // "What are you doing?" / "status": mention what else is running (watchers, Claude, a recording…).
+        if !hello, !hurry {
+            let others = Multitask.backgroundJobs().prefix(2).map(\.spoken)
+            if !others.isEmpty { line += " Also " + others.joined(separator: " and ") + "." }
+        }
         olog("check-in while working: \(s) → \(line)")
         add(ChatItem(kind: .user, text: raw.joined(separator: " ")))
         sayAside(line)
+    }
+
+    /// "What's running?": one spoken line, and a plain card when there's more than one thing.
+    private func jobsReport(_ text: String) {
+        let busy = agent.isRunning
+        let r = Multitask.report(brainAsk: busy ? (mission.isEmpty ? agent.currentAsk : mission) : nil,
+                                 step: busy ? lastAction : nil, minutes: busy ? Int(agent.taskSeconds / 60) : 0)
+        olog("jobs: \(text) → \(r.line) [\(r.card.count) on the card]")
+        userSaid(text)
+        if r.card.count > 1, let spec = try? ScreenSpec(json: ["title": "Running", "items": Array(r.card.prefix(10)), "position": "top-right"]) {
+            ScreenShow.shared.show(spec)
+        }
+        if busy { sayAside(r.line) } else { announce(r.line) }
+    }
+
+    /// Stop one job and leave the rest (Ollie's task included). False = not handled here (falls through).
+    private func stopOne(_ what: Multitask.Stop, _ text: String) -> Bool {
+        let aside = { [weak self] (line: String) in
+            guard let self else { return }
+            if self.agent.isRunning { self.sayAside(line) } else { self.announce(line) }
+        }
+        switch what {
+        case .claude:
+            guard let j = ClaudeJobs.shared.jobs.last(where: { !$0.finished }) else { return false }
+            userSaid(text)
+            olog("stop one: Claude's \(j.name)")
+            let title = j.title
+            DispatchQueue.global(qos: .userInitiated).async {
+                if !title.isEmpty { ClaudeApp.show(chat: title) }
+                let ok = ClaudeApp.pressStop()
+                DispatchQueue.main.async { aside(ok ? "Stopped Claude." : "Claude isn't mid-reply.") }
+            }
+            return true
+        case .play:
+            guard Play.shared.isRunning else { return false }
+            userSaid(text)
+            DispatchQueue.global().async { Play.shared.stop("the user said stop playing") }
+            olog("stop one: the game bot")
+            aside("Stopped playing.")
+            return true
+        case .brainKeepRest:
+            let rest = Multitask.backgroundJobs()
+            olog("stop one: the task, keeping \(rest.count) other job(s)")
+            stop()
+            if !rest.isEmpty { announce("Stopped. " + (rest.count == 1 ? "Still \(rest[0].spoken)." : "The other \(rest.count) things keep going.")) }
+            return true
+        }
     }
 
     /// A heads-up from a background watcher or reminder (/say): spoken once Ollie isn't busy with you.
@@ -3579,11 +3660,17 @@ final class Ollie: ObservableObject {
 
     /// "Apple stock", "Apple and Tesla stock": look them up and show the stock windows without a model turn.
     /// If none can be found, the agent gets it.
-    private func stock(_ text: String, _ queries: [String], range: String, add: Bool) {
-        state = .thinking
+    /// `beside`: said while a task runs: the windows open, the line is said aside, the task keeps going.
+    private func stock(_ text: String, _ queries: [String], range: String, add: Bool, beside: Bool = false) {
+        if !beside { state = .thinking }
         Stocks.shared.open(queries, range: range, add: add) { [weak self] r in
             guard let self else { return }
             switch r {
+            case .success(let qs) where beside:
+                self.userSaid(text)
+                self.sayAside(Stocks.spoken(qs))
+                self.quickDone.append("showed the stock windows for \(queries.joined(separator: ", ")), when I said \"\(text)\"")
+                olog("stocks (beside the task): \(queries.joined(separator: ", "))")
             case .success(let qs):
                 self.state = .idle
                 self.userSaid(text)
@@ -3641,8 +3728,14 @@ final class Ollie: ObservableObject {
             // Said mid-task: hand it to the running task (the model gets it at its next step) instead of
             // killing the task and starting over, which lost the thread.
             let how = textedNow ? "\(awayWhere) mid-task (see TEXTED)" : "Said mid-task"
-            let sent = "[\(how), while you work on: \(missionLine). See STAY ON TRACK.] " + text + textedFilesNote
+            var sent = "[\(how), while you work on: \(missionLine). See STAY ON TRACK.] " + text + textedFilesNote
+            let doneBeside = quickDone
+            if !doneBeside.isEmpty {
+                sent += "\n[Done instantly by Ollie's quick path beside your task (you didn't run these): "
+                    + doneBeside.joined(separator: "; ") + ".]"
+            }
             if agent.steer(sent, words: text) {
+                quickDone.removeAll { doneBeside.contains($0) }
                 missionSaid.append(text)
                 PowerGuard.said(text)
                 if let shownText { add(ChatItem(kind: .user, text: (textedNow ? "📱 " : "") + shownText)) }
@@ -3805,7 +3898,14 @@ final class Ollie: ObservableObject {
                 t.invalidate(); return
             }
             let waited = Date().timeIntervalSince(since)
-            guard (self.agent.toolRunning && waited > 8) || waited > 25 else { return }
+            // A correction ("no, the other one", "click allow") cuts in after 8 s behind a long step; anything else
+            // waits for the step (a /post upload, a Claude send, a build), which a cut-in would throw away.
+            let urgent = self.agent.pendingSteerWords.contains(where: Multitask.urgent)
+            guard Multitask.shouldCutIn(waited: waited, toolRunning: self.agent.toolRunning,
+                                        modelStreaming: self.agent.modelStreaming, urgent: urgent) else {
+                if !urgent, Int(waited) == 9 { olog("steer: waiting for the running step (not a correction)") }
+                return
+            }
             t.invalidate()
             let words = self.agent.withdrawSteers()
             guard !words.isEmpty else { return }
@@ -6966,6 +7066,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 if CommandLine.arguments.contains("--claude-probe") { ClaudeMode.probe(); exit(0) }
 // `Ollie --route-test [--model]`: check how Claude mode sorts what you say between Claude and Ollie, then quit.
 if CommandLine.arguments.contains("--quick-test") { exit(Quick.selfTest() ? 0 : 1) }
+if CommandLine.arguments.contains("--multitask-test") { exit(Multitask.selfTest() ? 0 : 1) }
 // `Ollie --texts-test`: Text Ollie's reading and filtering on a made-up Messages database. `--texts-probe`: what it sees in
 // the real one (needs Ollie's Full Disk Access: `open -n -W ~/Applications/Ollie.app --args --texts-probe`, result in the log).
 if CommandLine.arguments.contains("--texts-test") { exit(TextsTest.run() ? 0 : 1) }
