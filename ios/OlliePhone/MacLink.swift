@@ -6,6 +6,14 @@ import SwiftUI
 /// Every request carries the pairing key; the Mac only answers Tailscale addresses (and itself, for the Simulator).
 @MainActor
 final class MacLink: ObservableObject {
+    /// One of the Mac's displays (`displays` in each `/phone/events` reply), left to right.
+    struct Display: Identifiable, Equatable {
+        let id: Int
+        let name: String
+        let builtin: Bool
+        let main: Bool
+    }
+
     struct Line: Identifiable, Equatable {
         let id: String
         var seq: Int
@@ -28,6 +36,8 @@ final class MacLink: ObservableObject {
     @Published private(set) var problem: String?
     /// What you just said, shown until the Mac has it.
     @Published private(set) var pending: String?
+    /// The Mac's displays, left to right (empty until the Mac says, or an older Ollie that doesn't list them).
+    @Published private(set) var displays: [Display] = []
     /// The orb's colors per state, from the Mac's current theme.
     @Published private(set) var theme: [String: [Color]] = [:]
 
@@ -134,6 +144,14 @@ final class MacLink: ObservableObject {
             if t != theme { theme = t }
         }
         if let id = o["themeId"] as? String { ThemeStore.shared.macSays(id) }
+        if let ds = o["displays"] as? [[String: Any]] {
+            let list = ds.compactMap { d -> Display? in
+                guard let id = d["id"] as? Int else { return nil }
+                return Display(id: id, name: d["name"] as? String ?? "Screen", builtin: d["builtin"] as? Bool ?? false,
+                               main: d["main"] as? Bool ?? false)
+            }
+            if list != displays { displays = list }
+        }
         let new = (o["lines"] as? [[String: Any]]) ?? []
         for l in new {
             let line = Line(id: l["id"] as? String ?? UUID().uuidString, seq: l["seq"] as? Int ?? 0,
@@ -230,10 +248,12 @@ final class MacLink: ObservableObject {
     static func describe(_ e: Error) -> String { explain(e) }
 
     /// The live screen's request (ScreenFeed keeps it open).
-    func screenRequest(width: Int, fps: Int = 8) -> URLRequest? {
+    /// `display`: one of `displays`' ids; nil = the Mac's main display.
+    func screenRequest(width: Int, fps: Int = 8, display: Int? = nil) -> URLRequest? {
         guard paired else { return nil }
         let h = host.contains(":") ? "[\(host)]" : host
-        guard let url = URL(string: "http://\(h):\(port)/phone/screen?width=\(width)&fps=\(fps)") else { return nil }
+        let d = display.map { "&display=\($0)" } ?? ""
+        guard let url = URL(string: "http://\(h):\(port)/phone/screen?width=\(width)&fps=\(fps)\(d)") else { return nil }
         var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         return r

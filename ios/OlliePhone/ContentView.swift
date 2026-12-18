@@ -17,6 +17,9 @@ struct ContentView: View {
     @FocusState private var draftFocused: Bool
     @StateObject private var feed = ScreenFeed()
     @AppStorage("showScreen") private var showScreen = true
+    /// Which of the Mac's displays to watch (its id; 0 = the main one). Kept when that monitor is unplugged, so
+    /// plugging it back in goes back to it.
+    @AppStorage("screenDisplay") private var chosenDisplay = 0
     @Environment(\.verticalSizeClass) private var vSize
     @State private var captionShown = false
     @State private var captionToken = 0
@@ -53,6 +56,8 @@ struct ContentView: View {
         .onChange(of: showScreen) { _, _ in updateFeed() }
         .onChange(of: mac.paired) { _, _ in updateFeed() }
         .onChange(of: mac.online) { _, on in if on, showScreen, !feed.live { updateFeed() } }
+        .onChange(of: mac.displays) { _, _ in updateFeed() }
+        .onChange(of: chosenDisplay) { _, _ in updateFeed() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in feed.stop() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in updateFeed() }
     }
@@ -60,18 +65,54 @@ struct ContentView: View {
     private func updateFeed() {
         if mac.paired, showScreen {
             let px = Int(max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale)
-            feed.start(mac.screenRequest(width: min(1600, max(900, px))))
+            feed.start(mac.screenRequest(width: min(1600, max(900, px)), display: shownDisplay?.id))
         } else {
             feed.stop()
         }
+    }
+
+    // MARK: which display
+
+    /// The display being shown: the chosen one if it's connected, else the main one (nil = the Mac didn't list any).
+    private var shownDisplay: MacLink.Display? {
+        mac.displays.first { $0.id == chosenDisplay } ?? mac.displays.first { $0.main } ?? mac.displays.first
+    }
+
+    private var manyDisplays: Bool { mac.displays.count > 1 }
+
+    /// A swipe: +1 = the display to the right, -1 = to the left (they're listed left to right); `wrap` for the chip.
+    private func stepDisplay(_ dir: Int, wrap: Bool = false) {
+        let ds = mac.displays
+        guard ds.count > 1, let i = ds.firstIndex(where: { $0.id == shownDisplay?.id }) else { return }
+        var j = i + dir
+        if wrap { j = (j + ds.count) % ds.count }
+        guard ds.indices.contains(j) else {
+            UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.5)
+            return
+        }
+        UISelectionFeedbackGenerator().selectionChanged()
+        chosenDisplay = ds[j].id
+    }
+
+    private var displayPicker: some View {
+        Picker("Display", selection: Binding(get: { shownDisplay?.id ?? 0 }, set: { chosenDisplay = $0 })) {
+            ForEach(mac.displays) { d in Text(d.name).tag(d.id) }
+        }
+        .pickerStyle(.segmented)
+        .controlSize(.small)
+        .accessibilityLabel("Which Mac display to watch")
     }
 
     private var main: some View {
         VStack(spacing: 0) {
             header
             if showScreen {
-                ScreenPanel(feed: feed) { Orientation.go(landscape: true) }
+                ScreenPanel(feed: feed, onTap: { Orientation.go(landscape: true) },
+                            onSwipe: manyDisplays ? { stepDisplay($0) } : nil)
                     .padding(.horizontal, 12).padding(.bottom, 6)
+                if manyDisplays {
+                    displayPicker.padding(.horizontal, 12).padding(.bottom, 6)
+                }
             }
             chat
             footer
@@ -128,7 +169,10 @@ struct ContentView: View {
     /// what you're saying / what Ollie's doing / Ollie's latest reply as a caption at the bottom.
     private var stage: some View {
         ZStack {
-            ScreenFullView(feed: feed, closeIcon: "rectangle.portrait.rotate") { Orientation.go(landscape: false) }
+            ScreenFullView(feed: feed, closeIcon: "rectangle.portrait.rotate",
+                           displayName: manyDisplays ? shownDisplay?.name : nil,
+                           onSwipe: manyDisplays ? { stepDisplay($0) } : nil,
+                           onNext: manyDisplays ? { stepDisplay(1, wrap: true) } : nil) { Orientation.go(landscape: false) }
             HStack(alignment: .bottom, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     Spacer()

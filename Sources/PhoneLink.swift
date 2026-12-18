@@ -372,8 +372,12 @@ final class PhoneLink {
         case ("POST", "/phone/ask"):
             ask(c, r)
         case ("GET", "/phone/screen"):
-            // The Mac's screen, live (PhoneScreen.swift): ?width=1200&fps=8.
-            PhoneScreen.shared.add(c, width: Int(r.query["width"] ?? "") ?? 1200, fps: Int(r.query["fps"] ?? "") ?? 8)
+            // The Mac's screen, live (PhoneScreen.swift): ?width=1200&fps=8[&display=<id from /phone/displays>].
+            PhoneScreen.shared.add(c, width: Int(r.query["width"] ?? "") ?? 1200, fps: Int(r.query["fps"] ?? "") ?? 8,
+                                   display: Int(r.query["display"] ?? ""))
+        case ("GET", "/phone/displays"):
+            // Every connected display, left to right (also in each /phone/events reply).
+            onMain { self.reply(c, 200, json: ["displays": self.displays]) }
         case ("GET", "/phone/settings"):
             // Model, effort, theme, sound and the Cursor / Look & Feel settings (PhoneSettings.swift).
             onMain { self.reply(c, 200, json: PhoneSettings.snapshot()) }
@@ -499,7 +503,17 @@ final class PhoneLink {
         o.$items.receive(on: DispatchQueue.main).sink { [weak self] items in self?.took(items) }.store(in: &subs)
         o.$state.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.bump() }.store(in: &subs)
         o.$lastAction.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.bump() }.store(in: &subs)
+        displays = PhoneScreen.displays()
+        // A monitor plugged in or out: the phones get the new list at once (their screen picker follows it).
+        PhoneScreen.shared.watchDisplays { [weak self] in
+            guard let self else { return }
+            self.displays = PhoneScreen.displays()
+            self.bump()
+        }
     }
+
+    /// The Mac's displays as the phone lists them (`PhoneScreen.displays()`), kept fresh on plug/unplug.
+    private var displays: [[String: Any]] = []
 
     private static func kindName(_ k: ChatItem.Kind) -> String {
         switch k {
@@ -573,6 +587,7 @@ final class PhoneLink {
             "step": o.agent.isRunning ? (o.lastAction ?? "") : "",
             "theme": Self.themeColors(),
             "themeId": Theme.current.id,
+            "displays": displays,
             "lines": new.map { ["seq": $0.seq, "id": $0.id.uuidString, "kind": $0.kind, "text": $0.text, "icon": $0.icon] },
         ]
     }

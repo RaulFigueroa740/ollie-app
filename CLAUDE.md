@@ -609,9 +609,18 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   opens `MacControlsView` (`ios/OlliePhone/MacControls.swift`): brightness + volume sliders and mute, sent while dragging,
   one request in flight (newest value waits). Verified Dec 16: a Simulator slider drag moved the Mac's brightness;
   `/phone/controls` set volume (checked with osascript), brightness and mute and put them back;
-  `GET /phone/screen?width=1200&fps=8` (`PhoneScreen`: one ScreenCaptureKit stream of the main display with the cursor,
-  JPEG frames as 4-byte length + bytes on one long response, only when the screen changed, frames skipped for a viewer
-  still sending; stops when the last viewer leaves). An IOPM assertion keeps the Mac from idle sleep (see Staying reachable).
+  `GET /phone/screen?width=1200&fps=8[&display=<id>]` (`PhoneScreen`: one ScreenCaptureKit stream per watched display
+  with the cursor, JPEG frames as 4-byte length + bytes on one long response, only when the screen changed, frames
+  skipped for a viewer still sending; a display's stream stops when its last viewer leaves). **Several displays**
+  (Dec 18, the user's InnoView monitor): `PhoneScreen.displays()` lists them left to right (`{id, name, builtin, main}`;
+  the built-in one is "MacBook", others their own name, else "Monitor"), in every `/phone/events` reply as `displays`
+  and at `GET /phone/displays`; no id or a gone one = the main display (reply header `X-Ollie-Display` says which).
+  Plug/unplug (`didChangeScreenParametersNotification`, settled 0.6 s): the list is re-sent to the phones at once,
+  viewers of a gone display are hung up (their reconnect lands on the main one), a resized display restarts. The phone
+  shows a MacBook | InnoView segmented picker under the screen (only with 2+ displays), a sideways swipe on the picture
+  steps left/right, and sideways full screen has a name chip top left (tap = next). The choice is kept by id
+  (`screenDisplay`), so a monitor plugged back in comes back. Verified Dec 18 in the Simulator (picker, swipe, chip) and
+  by curl (each display's frames, the fallback); a real unplug wasn't tried. An IOPM assertion keeps the Mac from idle sleep (see Staying reachable).
   The phone: hold the orb (`Orb.swift`, a port of `OrbView`, colors from the Mac's theme) to talk, quick tap = hands-free;
   live text from the phone's recognizer while you talk; Ollie's lines spoken for 15 min after a phone ask; stop button;
   type box; the live screen above the chat. **Landscape** (phone sideways, or tap the preview: `Orientation.go`, which

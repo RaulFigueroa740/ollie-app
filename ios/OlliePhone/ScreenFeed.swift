@@ -3,6 +3,8 @@ import UIKit
 
 /// Your Mac's screen, live: one long request to `/phone/screen` that the Mac keeps writing frames to
 /// (4-byte big-endian length + a JPEG each; a 0 length carries an error message). Reconnects when it drops.
+/// Watching another display is another request (`&display=<id>`): the old picture is cleared so it never shows
+/// under the new display's name.
 final class ScreenFeed: NSObject, ObservableObject, URLSessionDataDelegate {
     @Published private(set) var image: UIImage?
     @Published private(set) var live = false
@@ -23,7 +25,9 @@ final class ScreenFeed: NSObject, ObservableObject, URLSessionDataDelegate {
     func start(_ r: URLRequest?) {
         guard let r else { return }
         if want, request?.url == r.url, task != nil { return }   // already watching this
+        let other = request != nil && request?.url != r.url
         stop()
+        if other { DispatchQueue.main.async { self.image = nil; self.problem = nil } }
         want = true
         request = r
         connect()
@@ -96,9 +100,11 @@ final class ScreenFeed: NSObject, ObservableObject, URLSessionDataDelegate {
 }
 
 /// The live screen in the chat: tap it to turn the app sideways (full screen, with the talk controls).
+/// With more than one display, swipe sideways to go to the next one (left to right, as they sit on the desk).
 struct ScreenPanel: View {
     @ObservedObject var feed: ScreenFeed
     var onTap: () -> Void
+    var onSwipe: ((Int) -> Void)? = nil
 
     var body: some View {
         ZStack {
@@ -118,6 +124,10 @@ struct ScreenPanel: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(white: 0.25)))
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
+        .gesture(DragGesture(minimumDistance: 24).onEnded { g in
+            guard let onSwipe, abs(g.translation.width) > 50, abs(g.translation.width) > abs(g.translation.height) * 1.5 else { return }
+            onSwipe(g.translation.width < 0 ? 1 : -1)   // finger moves left = the display to the right
+        })
         .overlay(alignment: .bottomTrailing) {
             Image(systemName: "rectangle.landscape.rotate")
                 .font(.system(size: 13)).padding(6)
@@ -129,9 +139,14 @@ struct ScreenPanel: View {
 }
 
 /// The screen as big as it goes (the landscape view): pinch to zoom, drag to look around, double-tap to zoom/fit.
+/// With more than one display: a chip top left names the one shown (tap it for the next), and a sideways swipe
+/// while not zoomed in goes to the next one.
 struct ScreenFullView: View {
     @ObservedObject var feed: ScreenFeed
     var closeIcon = "xmark"
+    var displayName: String? = nil
+    var onSwipe: ((Int) -> Void)? = nil
+    var onNext: (() -> Void)? = nil
     var close: () -> Void
     @State private var zoom: CGFloat = 1
     @State private var baseZoom: CGFloat = 1
@@ -155,7 +170,13 @@ struct ScreenFullView: View {
                                     guard zoom > 1 else { return }
                                     offset = CGSize(width: baseOffset.width + g.translation.width, height: baseOffset.height + g.translation.height)
                                 }
-                                .onEnded { _ in baseOffset = offset })
+                                .onEnded { g in
+                                    baseOffset = offset
+                                    if zoom == 1, let onSwipe, abs(g.translation.width) > 80,
+                                       abs(g.translation.width) > abs(g.translation.height) * 1.5 {
+                                        onSwipe(g.translation.width < 0 ? 1 : -1)
+                                    }
+                                })
                     )
                     .onTapGesture(count: 2) {
                         withAnimation(.easeOut(duration: 0.2)) {
@@ -175,6 +196,23 @@ struct ScreenFullView: View {
             .padding(10)
             .accessibilityLabel("Back to the chat")
         }
+        .overlay(alignment: .topLeading) {
+            if let displayName, let onNext {
+                Button(action: onNext) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "display.2").font(.system(size: 12))
+                        Text(displayName).font(.caption.weight(.semibold)).lineLimit(1)
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
+                    }
+                    .padding(.horizontal, 10).frame(height: 32)
+                    .background(Capsule().fill(Color.black.opacity(0.6)))
+                }
+                .foregroundStyle(.white)
+                .padding(10)
+                .accessibilityLabel("Showing \(displayName). Next display")
+            }
+        }
+        .onChange(of: displayName) { _, _ in zoom = 1; baseZoom = 1; offset = .zero; baseOffset = .zero }
         .statusBarHidden()
     }
 }
