@@ -103,6 +103,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   15 s step waited for it and both were answered; a 3-step job told to stop after step 1 was kept going to STATUS: done;
   watchers came back after a kill + relaunch. Not yet run: a real chat auto-reply (needs Full Disk Access; tested on a
   made-up chat.db) and an Until-timed game session.
+  Dec 18 audit: a follow command's `error:`/Traceback lines are never events (messages.py without Full Disk Access used
+  to wake the brain with its own error as a "new text", up to 5 restarts); a quick exit naming a missing permission
+  stops the watcher at once and says which permission.
 - **Power guard (`PowerGuard`, `Resources/power_guard.py`):** the user's rule (Dec 16): Ollie never shuts down, restarts,
   sleeps, locks or logs out the Mac on its own, and closes/quits apps, windows and tabs only when asked. The brain gets the
   guard as a Claude Code PreToolUse hook (`--settings` JSON from `PowerGuard.hookSettings`; works with
@@ -201,6 +204,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   proxy's own un-awaited calls (every cursor move) are no longer kept forever. Proxy log lines are in Claude Code's
   MCP log only when it captures stderr; the errors themselves
   show in `~/Library/Caches/claude-cli-nodejs/-Users-…-Application-Support-Ollie/mcp-logs-cua-driver/`.
+  **Dec 18 reliability audit:** no "has ended" / "not available to this transport" since that fix (140+ before). Two
+  gaps closed: Cua's replies name the session (hints, `next_call`), so the brain saw the stand-in ("Ollie" + U+200B) and
+  copied it; every line to the brain now shows plain "Ollie" (`unrenamed`) and a copied stand-in is mapped back
+  (`SESSION_ARG`). The brain's own `start_session` refused with "not available to this transport" is claimed by the
+  proxy and answered (kind `start`). Tested with a fake cua-driver (owner never leaves: answered under the stand-in,
+  replies say "Ollie"; refused for 2 s: the brain's start_session answered in 2.1 s).
 - **Ears and mouth (`VoiceIO`):** a single `AVAudioEngine` with voice processing (echo
   cancellation) on the input. Speech: `AVSpeechSynthesizer.write`, converted to 48 kHz mono and
   played through an `AVAudioPlayerNode` on the same engine, so the mic cancels it.
@@ -282,6 +291,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `tasks/current.md`, verify each step, never repeat a failing action more than twice, Write/Edit for files, outputs in
   `~/Documents/Ollie/`). Ollie Local drops those three sections (no Read/Write tools). Test: `curl '127.0.0.1:8180/shot?app=screen'`,
   a watch-only policy on `app=screen` returning `{}` (sends no input). Roadmap: `ROADMAP.md`.
+  /shot answers with a text line naming the PNG, never the image: the brain kept `curl /shot -o x.png` and Read text as
+  a PNG (5 errors); `&out=<path>` copies it where wanted, and the persona says so. `GET /pause?seconds=N` (≤1800, ends
+  when the brain is stopped) is the brain's plain wait: Claude Code's Bash refuses a command that starts with a long
+  `sleep` ("Blocked: standalone sleep 40", even "sleep 75; curl …"; short ones pass), and the brain has no Monitor tool.
+  BIG JOBS says how to wait (/wait, /play?wait=1, an until-loop, /pause).
 - **Files, video and posting fast paths (`Sources/Files.swift`, `Sources/Video.swift`, `Sources/Post.swift`):** added after
   "make a video and post it on X" took ~4 minutes and died in Safari's file dialog (and a profile-picture change took 24
   steps for the same reason). Each is one call on 127.0.0.1:8180; persona sections FILES, VIDEOS, POSTING.
@@ -300,6 +314,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
     typed unicode key events, and ⌘A there closes the field (it opens with the old path selected anyway). The Go-to
     field is told apart from the file list's names, which are text fields too. Verified in Safari; Chrome was verified
     before the switch to pasting and not re-run since.
+    Dec 18: a refused file's error says to run the same /pick once more (on Dec 16 the second try went through each
+    time); the old "wrong kind of file" guess sent the brain off converting files.
   - `GET /copy?file=<path>` puts a file on the clipboard (file URL, plus TIFF/PNG for pictures) for ⌘V; POST text copies text.
   - `POST /video` (`VideoMaker`): JSON `{title, size, voice, captions, music, out, open, scenes:[…]}` → a narrated MP4
     (H.264 + AAC, 30 fps), all native AVFoundation, no ffmpeg. Each scene has `say` (voiced by Kokoro on 8179 in the user's
@@ -323,6 +339,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
     --args --post 'site=x&draft=1&text=hi&file=/path.png'` (result in the log as `post-test:`). Drafts verified in
     Safari (Dec 16): a picture in 6 s, a video in 9 s, two pictures in 8 s. After a file is attached X renames the
     media button "Add media". Pressing Post itself has not been run for real yet (tests were drafts only).
+    A page stuck on X's own splash (its logo on black, no text or buttons in the page: Dec 18, Safari and Chrome, for
+    minutes) gets the browser's Reload pressed over AX once at 9 s; still stuck → "X is stuck on its own loading screen
+    … try browser=<other> once, else X is down" (persona POSTING says the same for any X page).
   - `Resources/find_file.py` (copied into the bundle): spoken words → files, best name match then newest
     (`--kind`, `--in`, `--recent`, `--content`); Spotlight plus a direct walk of Desktop/Downloads/Documents, since
     Spotlight lags on files made a minute ago; near-miss spellings match.
@@ -396,6 +415,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
     (runs `commentsJS` in the front YouTube tab via Chrome `execute javascript` / Safari `do JavaScript`; needs the browser's
     "Allow JavaScript from Apple Events", else Ollie says so in the chat); hold and move the hand up/down = volume, one
     media-key press per 0.04 frame heights (0.07 before the first).
+    Dec 18: the pinch tries Accessibility first (`commentsAX`: presses the comments button nearest the middle on
+    Shorts, or scrolls the Comments heading into view); the JavaScript route only when nothing is found (that setting is
+    off on this Mac).
   - 🤘 **rock on** held 0.35 s → play/pause (media key). 👍 is learned but does nothing (it used to open Chrome).
   - ✊ **close everything**: a fist close to the camera (wrist→knuckle ≥ learned `fistSize`), held still (drift < 0.1) for
     1 s with ≥ 80% clear-fist frames → quit every regular app with an on-screen window (`terminate`, so unsaved work still
@@ -582,6 +604,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   still brings Claude forward. `Ollie --claude-card-sheet out.png` renders every state. Verified Dec 16 with Claude
   frontmost: new chats ~2 s, a message into a chat mid-reply (queued, taken when the turn ended), chat put back, reply card.
   The user's own voice test (Claude on its own desktop) went through without swiping.
+  **Unreadable Claude (Dec 18 audit):** "Couldn't get it to Claude. The Claude app won't open" (5 tasks, 25-49 s each):
+  Claude's window was there but Electron hadn't built its page's accessibility tree (15 nodes); widening it and toggling
+  AX didn't help, and the reopen gave the keyboard back after 1.2 s. The brain's own `open -a Claude` fixed it each time.
+  Now `ClaudeApp.open`: still unreadable 4 s after the repair (or no window) → Claude comes forward and stays until it
+  can be read (24 s at most), then the app that was in front gets the keyboard back. The error tells the brain not to
+  retry at once (`ClaudeJobs.openError`). Not run live (needs Claude in that state).
 - **Watching chats you started (`ClaudeJobs.watch`):** "let me know when Claude replies" (handled locally in
   `ClaudeJobs.handle`, no model) or `GET /claude/watch[?chat=current|<title words>]`: with no chat, every sidebar chat whose
   status is Running/Needs…, else the open chat. Each is adopted as a job, so Ollie says "Claude's done. …" when it finishes;
@@ -591,12 +619,19 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `--follow` keeps running and prints each new incoming text (for watchers).
   Needs **Full Disk Access** for Ollie; without it it prints `error: Full Disk Access…` and the persona reads the Messages
   window instead. `OLLIE_MESSAGES_DB=<file>` points it at a test database.
+  Under `--follow` its errors go to stderr (exit 3). Without Full Disk Access, `--chat X` prints the command that opens
+  that chat (`open -g "sms:+1…"`) for the window route.
 - **Sending texts (`Resources/send_message.py`, copied into the bundle):** the persona's TEXTING section sends every text
   through it: `--to "Jamal" --text "…"` (several `--text`, `--stdin` one per line, `--repeat N`, `--file <png>`, `--dry-run`).
   It resolves the name to a phone number/email (Contacts databases, else the Contacts app over JXA, which only needs
   Automation; group chats by name via chat.db or Messages) and sends to that handle (iMessage, SMS fallback). Sending to a
   bare name made Messages open a dead chat with no number, so with no good match (score < 60) nothing is sent and it prints
   the closest names; ties go to the most recently texted when chat.db is readable, else it lists them.
+  Dec 18 audit: relationship words resolve ("my dad" → a card named Papa❤️/Dad…, or whoever the me card's Related
+  Names marks as father; mom, bro, sis, grandma, tia…, `RELATIONS`); entries with the same name are one person (Jamie,
+  saved with his email and his number, was "several contacts match"); a lone near-miss with the same first letter is
+  taken ("Jamayo" → jamal); group chats without Full Disk Access are read from Messages as two lists (the old per-chat
+  JXA threw on an unnamed chat, so "Family Chat" was never found). `send_message.py --test` (made-up book + chat.db, 16 cases).
 - **Ollie on iPhone (`PhoneLink`, `PhoneScreen`, `ios/`):** an iPhone app (SwiftUI, `ios/OlliePhone.xcodeproj`, setup in
   `ios/README.md`) to talk to Ollie from anywhere and watch the Mac's screen live. The link is Tailscale (the user's
   choice): `PhoneLink` listens on the screen server's port + 1 (8181; Ollie Local 8191) on all interfaces but drops any

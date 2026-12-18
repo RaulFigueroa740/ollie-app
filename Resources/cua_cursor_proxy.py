@@ -44,6 +44,9 @@ import time
 
 SESSION = os.environ.get("OLLIE_CUA_SESSION", "Ollie")  # override only for testing
 NAME = [SESSION]  # the name Cua is told: SESSION, or a stand-in when Cua won't give SESSION back (see claim)
+_ZW = rb"(?:\\u200b|\xe2\x80\x8b)"  # the stand-in's invisible character, JSON-escaped or raw UTF-8
+STANDIN = re.compile(re.escape(SESSION.encode()) + _ZW + b"+")
+SESSION_ARG = re.compile(rb'"session"\s*:\s*"' + re.escape(SESSION.encode()) + _ZW + b'*"')
 SETUP = [
     ("set_agent_cursor_enabled", {"enabled": True}),
     ("set_agent_cursor_motion", {"idle_hide_ms": 0}),
@@ -389,12 +392,19 @@ def main():
             return True
 
     def renamed(line):
-        """A brain line with the session name swapped for the stand-in, when one is in use."""
+        """A brain line with the session name swapped for the stand-in, when one is in use. Also a stand-in the brain
+        copied from an older reply ("Ollie" plus invisible characters) becomes the current one."""
         if NAME[0] == SESSION or b'"session"' not in line:
             return line
-        new = json.dumps(NAME[0]).encode()
-        old = json.dumps(SESSION).encode()
-        return line.replace(b'"session":' + old, b'"session":' + new).replace(b'"session": ' + old, b'"session": ' + new)
+        new = b'"session":' + json.dumps(NAME[0]).encode()
+        return SESSION_ARG.sub(lambda m: new, line)
+
+    def unrenamed(line):
+        """A line for the brain with the stand-in shown as the plain name. Cua's replies name the session (hints,
+        next_call, errors): the brain saw "Ollie\u200b" (Dec 18) and copied it into later calls."""
+        if NAME[0] == SESSION:
+            return line
+        return STANDIN.sub(SESSION.encode(), line)
 
     def refresh_tokens(req):
         """New tokens for the stale ones in this request, from a fresh read of each window. {} = none found."""
@@ -432,6 +442,18 @@ def main():
         line, first = asked[rid][0], asked[rid][2]
         try:
             req = json.loads(line)
+            if kind == "start":
+                # The brain's own start_session, refused while an old connection holds the name ("not available to
+                # this transport": 41 failed steps Dec 15-17). Claim it here and answer for Cua.
+                if not claim(6):
+                    raise ValueError("no session")
+                asked.pop(rid, None)
+                reply = {"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text":
+                         f"session '{SESSION}' is started and ready; pass session '{SESSION}' on every call."}]}}
+                with out_lock:
+                    out.write((json.dumps(reply) + "\n").encode())
+                    out.flush()
+                return
             if kind in ("busy", "session"):
                 # busy: the old brain's connection still owns the name for a moment after a relaunch.
                 # session: the name was ended (idle, or by its old owner).
@@ -450,12 +472,13 @@ def main():
             log(f"recover {kind}: {e!r}")
             asked.pop(rid, None)
             with out_lock:
-                out.write(first)
+                out.write(unrenamed(first))
                 out.flush()
 
     def needs_recovery(line):
         """'session' / 'stale' when this brain reply is an error the proxy can fix, else None."""
-        if b"has ended" not in line and b"stale" not in line and b"live on another connection" not in line:
+        if b"has ended" not in line and b"stale" not in line and b"live on another connection" not in line \
+                and b"not available to this transport" not in line:
             return None, None
         if reply_id(line) not in asked:
             return None, None
@@ -468,6 +491,8 @@ def main():
             return None, None
         done = asked[rid][1]
         text, err = result_text(msg)
+        if "not available to this transport" in text and "start" not in done and b'"start_session"' in asked[rid][0]:
+            return rid, "start"
         if f"session '{NAME[0]}' has ended" in text and "session" not in done:
             return rid, "session"
         if f"session '{NAME[0]}' is live on another connection" in text and "busy" not in done:
@@ -512,7 +537,7 @@ def main():
             if asked:
                 asked.pop(reply_id(line), None)
             with out_lock:
-                out.write(line)
+                out.write(unrenamed(line))
                 out.flush()
 
     reader = threading.Thread(target=pump_out, args=(ch[0],), daemon=True)

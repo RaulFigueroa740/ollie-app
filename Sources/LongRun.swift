@@ -443,10 +443,18 @@ final class Watchers {
                 self.failures[id] = n
                 self.specs[id]?.lastError = "command ended (exit \(dead.terminationStatus)): \(errText.trimmed.suffix(200))"
                 olog("watcher \(id): follow command ended (exit \(dead.terminationStatus))\(errText.isEmpty ? "" : ": \(errText.trimmed.suffix(160))")")
-                if n >= 5 {
+                // A missing permission won't fix itself by restarting: stop now and say which one.
+                let perm = errText.range(of: "Full Disk Access", options: .caseInsensitive) != nil ? "Full Disk Access"
+                    : errText.range(of: "not authorized|permission denied|operation not permitted", options: [.regularExpression, .caseInsensitive]) != nil ? "permission" : nil
+                if n >= 5 || (quick && perm != nil) {
                     let name = self.specs[id]?.name ?? id
                     self.remove(id)
-                    DispatchQueue.main.async { Ollie.shared.sayWhenFree("My watcher for \(name) keeps failing, so I stopped it.") }
+                    let why = perm == "Full Disk Access"
+                        ? "My watcher for \(name) can't read your texts: Ollie needs Full Disk Access in System Settings, Privacy and Security. I stopped it."
+                        : perm != nil ? "My watcher for \(name) is missing a permission, so I stopped it."
+                        : "My watcher for \(name) keeps failing, so I stopped it."
+                    olog("watcher \(id): stopped (\(perm ?? "failed 5 times"))")
+                    DispatchQueue.main.async { Ollie.shared.sayWhenFree(why) }
                     return
                 }
                 self.q.asyncAfter(deadline: .now() + min(60, 3 * pow(2, Double(n - 1)))) { self.startFollow(id, cmd) }
@@ -464,6 +472,12 @@ final class Watchers {
     /// Lines that arrive together (a burst of texts) go out as one wake.
     private func followLine(_ id: String, _ line: String) {
         guard specs[id] != nil else { return }
+        // A command's own error line isn't an event (it used to wake the brain as if a text had come in).
+        if line.hasPrefix("error:") || line.hasPrefix("Traceback") {
+            specs[id]?.lastError = String(line.prefix(300))
+            olog("watcher \(id): command said \(line.prefix(160))")
+            return
+        }
         let first = pendingLines[id] == nil
         pendingLines[id, default: []].append(String(line.prefix(1500)))
         guard first else { return }

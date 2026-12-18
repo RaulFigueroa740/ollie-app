@@ -200,12 +200,14 @@ def main():
                         how = f'open -g "sms:{target}" (opens that chat)'
                 except Exception:
                     pass
-            print("error: Full Disk Access is missing for Ollie, so the Messages database can't be read. "
-                  f"Read the Messages window instead: {how}, then get_window_state on Messages "
-                  "(query the names, previews and times). Sending still works (send_message.py).")
+            msg = ("error: Full Disk Access is missing for Ollie, so the Messages database can't be read. "
+                   f"Read the Messages window instead: {how}, then get_window_state on Messages "
+                   "(query the names, previews and times). Sending still works (send_message.py).")
         else:
-            print(f"error: {e}")
-        return 1
+            msg = f"error: {e}"
+        # --follow runs under a watcher, where every stdout line is a new text: an error there goes to stderr.
+        print(msg, file=sys.stderr if a.follow else sys.stdout)
+        return 3 if a.follow else 1
 
     names = contacts()
     if a.follow:

@@ -1699,6 +1699,8 @@ final class AgentBridge {
     - If it errors, read the error; don't start clicking around. A sign-in: say so. Otherwise the draft is still \
     open with the words in it: click into its text box, /copy the file and press cmd+v (or /pick with \
     click=Add photos or video), check the file shows in the box, wait for the upload, then press Post.
+    - X showing only its logo on black for 10+ s (any X page) means x.com itself isn't loading: reload once, then try \
+    the other browser once; still the logo = say X is down right now and stop (don't keep screenshotting).
     - Other sites (Instagram, TikTok, YouTube, Reddit, LinkedIn): open the site's upload page, attach with /pick, \
     type the caption, post.
     - A post is public: post only when the user asked you to, and only what they asked for.
