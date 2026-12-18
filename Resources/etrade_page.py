@@ -211,7 +211,7 @@ def main():
     try:
         found = tabs()
     except Exception as e:  # Automation permission, Safari busy…
-        print(f"STATE: error\n{e}")
+        print(f"STATE: error\nOllie couldn't read Safari's tabs (not a sign-in problem; he may still be signed in): {e}")
         sys.exit(1)
     if found is None:
         print("STATE: safari-closed")

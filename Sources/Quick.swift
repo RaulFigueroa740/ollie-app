@@ -570,8 +570,8 @@ enum Quick {
         // The stock windows' fast path (checked just before this one) leaves the user's own money to the brain.
         for (t, own) in [("How much did I make today?", true), ("What's my portfolio at?", true), ("How are my stocks doing?", true),
                          ("Am I up today?", true), ("How's my E*TRADE?", true), ("What's my balance?", true),
-                         ("Apple stock.", false), ("How's Tesla doing today?", false), ("Apple, Tesla and Nvidia stock.", false)] {
-            let stock = Stocks.spoken(t.lowercased())
+                         ("Apple stock.", false), ("How's the Dow doing?", false), ("Apple, Tesla and Nvidia stock.", false)] {
+            let stock = Stocks.spoken(t.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces)))   // as Ollie.command does
             let pass = own ? stock == nil : stock != nil
             if !pass { ok = false }
             print(pass ? "ok  " : "FAIL", t, "→", stock.map { "stock window \($0.queries)" } ?? "brain (portfolio)")
