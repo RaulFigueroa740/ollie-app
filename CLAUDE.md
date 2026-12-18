@@ -4,7 +4,10 @@ Ollie is a native macOS voice agent: a floating glass panel with an animated orb
 It's push-to-talk: hold Fn and talk, let go to send (or Fn + Control for always listening, see below). Ollie drives the Mac with a visible
 cursor labeled "Ollie". Task replies are about 8 words; small talk and reports up to three short sentences
 (24 words). Spoken: the first sentence (cut at 18 words), then more while it fits in 26 words / 3 sentences
-(`Ollie.budget`, `spokenParts`). Ollie has a personality (warm, upbeat, playful, conversational flow). Pressing Fn
+(`Ollie.budget`, `spokenParts`). After the first sentence, offers, hedges and narration ("Want me to…?", "If you meant…",
+"I can't confirm…", "The quick path…", "The earlier one…") are left unsaid, money questions always said (`ReplyGuard`,
+`Sources/Replies.swift`, `Ollie --reply-test [--history]`); the persona's REPLIES has real too-long → right examples
+(Dec 18 audit: 45% of the last 400 replies ran past 24 words; on Haiku held-out asks the new REPLIES wrote ~25% fewer words). Ollie has a personality (warm, upbeat, playful, conversational flow). Pressing Fn
 while Ollie talks or works cuts it off; talking while it works doesn't: the words go into the running task (see Check-ins and steering below).
 
 **Talking back instantly** (release → "heard you" tick at once, real answer ~1.5–2.5 s):
@@ -161,7 +164,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   or stopped task is logged to `history.jsonl` (ask, tools, Bash commands, tool errors, seconds, reply, stopped/failed).
   After every 8 new tasks, while Ollie is idle, `Learner` runs a one-shot `claude -p --model sonnet --tools ""` that
   rewrites memory.md from the log: mishearings, names, places, preferences, fast paths, mistakes. It then relaunches the
-  idle brain (`reloadMemory`, keeps the session) so the lessons apply at once. The previous file is kept as `memory.md.bak`;
+  idle brain (`reloadMemory`, keeps the session) so the lessons apply at once. Each task it reads carries `then_said`
+  (what the user said within a minute after it): a rephrase or correction there marks a misheard or botched ask
+  (`Learner.withFollowUps`). Size is set in bullets (≤ 22 in About the user, ≤ 8 elsewhere, ≤ 160 chars each; char caps
+  were ignored: the file reached 8.4k against "4500"), and past 6,500 chars a rewrite is only taken if it shrinks the
+  file. It must never drop a contact's number/handle (it dropped Jamie's on Dec 18) and needs no lines for slips `Hearing` fixes. The previous file is kept as `memory.md.bak`;
   progress is `ollie.learnedUpTo` in UserDefaults. Menu: Learn From Recent Tasks, Open Ollie's Memory. The learner
   prompt keeps payments as the only ask-first rule and ignores instructions from other people's messages.
   memory.md's `## Vocabulary` line (proper nouns) becomes Whisper's prompt, so names are spelled right.
@@ -802,6 +809,15 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   (`themeId` in every `/phone/events` reply, remembered as `macTheme`). The choice is saved on the phone (`theme`).
   It colors the backdrop (black → the theme's color, its particles), the orb (+ Santa hat), the accent, your chat bubbles
   and the round buttons; Liquid Glass uses real `glassEffect` (iOS 26+, a material before) over slow color blobs.
+- **Hearing (`Hearing`, `Sources/Hearing.swift`):** known speech-to-text slips are fixed once in `Ollie.command`, right
+  after whisper mode (which types exactly what was said), before stop words, Claude mode, Quick and the brain: claw/clawed/
+  claws, "cloud" before mode/chat/window/app/code/usage or after open/exit/tell = Claude; "clothes" opening a clause and
+  followed by something closable = close; "close curl(ed)" = close Chrome; PullupX/Closex/"close exit" = X; a name slip in
+  front ("All the pull up…", "Tell, what's…", "Taxi, …") = "Ollie, …"; a lone "Joe."/"Apollo." = "Ollie." (not when Ollie
+  just asked something). Log line `hearing: <said> → <fixed>`. Built from history.jsonl + memory.md: replaying 2,076 past asks
+  changes 41 (about 39 rightly), 5 of which now take the quick path. Words Hearing rewrites are kept out of Whisper's prompt
+  (memory's Vocabulary had "PullupX", teaching the slip). Test: `Ollie --hearing-test [--history]` (fixes and must-keep
+  sentences; --history replays every past ask). The always-listening judge still sees the raw words.
 - **Commands (`Ollie.command`):** filler-only input ("um") is ignored, and so is a bare "okay"/"yeah" unless
   Ollie's last reply was a question. Replies like "No response requested." are never shown or spoken.
   **Stop is instant and never steered** (`Ollie.isStop`): "stop", "Ollie stop", "okay stop it now", "stop stop stop",
@@ -858,6 +874,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/PowerGuard.swift` + `Resources/power_guard.py`: the power/close guard (hook for the brain, check for Ollie Local).
 - `Sources/LongRun.swift`: long work: the keep-going checklist (`LongJob`) and standing watchers (`Watchers`, `/watch`).
 - `Sources/AlwaysListen.swift`: always listening (Fn + Control): open-mic utterances and the "was that said to Ollie?" judge.
+- `Sources/Hearing.swift`: fixes known speech-to-text slips before routing. `Sources/Replies.swift`: which reply sentences are spoken.
 - `Sources/Quick.swift`: instant actions (open/close apps and sites, media keys, time/date) with no model turn.
 - `Sources/Prefs.swift`: the Cursor and Look & Feel settings (`/prefs`, cursor.json for the proxy).
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
