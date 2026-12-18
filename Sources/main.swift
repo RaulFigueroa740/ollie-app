@@ -842,7 +842,8 @@ final class Whisper {
         var words: [String] = []
         let misheard: Set<String> = ["cloud mode", "claw mode", "cloud", "clawed"]   // these would teach Whisper the slip
         for w in ["Ollie", "Claude", "Claude mode", "Mac", "iPhone", "Tailscale"] + Memory.vocabulary()
-        where !words.contains(w) && !misheard.contains(w.lowercased()) && (words.joined(separator: ", ").count + w.count) < 220 {
+        where !words.contains(w) && !misheard.contains(w.lowercased()) && !Hearing.isSlip(w)   // "PullupX" would teach the slip
+            && (words.joined(separator: ", ").count + w.count) < 220 {
             words.append(w)
         }
         return "Hey Ollie. " + words.joined(separator: ", ") + "."
@@ -3379,14 +3380,22 @@ final class Ollie: ObservableObject {
     private func command(_ raw: String) {
         hearing = false
         partial = ""
-        let text = raw.trimmed
-        let norm = text.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
-        let words = norm.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'")).inverted).filter { !$0.isEmpty }
+        var text = raw.trimmed
+        var norm = text.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
+        var words = norm.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'")).inverted).filter { !$0.isEmpty }
         if words.isEmpty || words.allSatisfy({ Self.filler.contains($0) }) {
             if pendingBox != nil, boxVoice { send("") }
             return
         }
         if !textedNow, WhisperMode.shared.handle(text, norm: norm) { return }   // whisper mode: just type what was said (not a text)
+        // Known speech-to-text slips ("Clothes, curl" = close Chrome, "claw mode", "PullupX"): fixed once, here.
+        let fixed = Hearing.fix(text, answering: lastAnswer.hasSuffix("?"))
+        if fixed != text {
+            olog("hearing: \(text) → \(fixed)")
+            text = fixed
+            norm = text.lowercased().trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.whitespaces))
+            words = norm.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'")).inverted).filter { !$0.isEmpty }
+        }
         if Welcome.shared.handle(text, words: words) { return }   // the morning welcome: "ready" closes it
         if let on = AlwaysListen.spokenToggle(norm) { AlwaysListen.shared.set(on); return }   // "always listen" / "stop listening"
         if Self.becomeOffPhrases.contains(norm) { setBecome(false); return }
@@ -6966,6 +6975,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 if CommandLine.arguments.contains("--claude-probe") { ClaudeMode.probe(); exit(0) }
 // `Ollie --route-test [--model]`: check how Claude mode sorts what you say between Claude and Ollie, then quit.
 if CommandLine.arguments.contains("--quick-test") { exit(Quick.selfTest() ? 0 : 1) }
+// `Ollie --hearing-test [--history]`: check the speech-slip fixes (`Hearing`); --history replays every past ask.
+if CommandLine.arguments.contains("--hearing-test") { exit(Hearing.selfTest(history: CommandLine.arguments.contains("--history")) ? 0 : 1) }
 // `Ollie --texts-test`: Text Ollie's reading and filtering on a made-up Messages database. `--texts-probe`: what it sees in
 // the real one (needs Ollie's Full Disk Access: `open -n -W ~/Applications/Ollie.app --args --texts-probe`, result in the log).
 if CommandLine.arguments.contains("--texts-test") { exit(TextsTest.run() ? 0 : 1) }
