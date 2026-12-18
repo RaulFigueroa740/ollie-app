@@ -3,8 +3,7 @@ import UIKit
 
 /// Your Mac's screen, live: one long request to `/phone/screen` that the Mac keeps writing frames to
 /// (4-byte big-endian length + a JPEG each; a 0 length carries an error message). Reconnects when it drops.
-/// Watching another display is another request (`&display=<id>`): the old picture is cleared so it never shows
-/// under the new display's name.
+/// One ScreenFeed per Mac display (`ScreenFeeds`), so its picture stays put while its size changes (All ↔ one).
 final class ScreenFeed: NSObject, ObservableObject, URLSessionDataDelegate {
     @Published private(set) var image: UIImage?
     @Published private(set) var live = false
@@ -25,9 +24,7 @@ final class ScreenFeed: NSObject, ObservableObject, URLSessionDataDelegate {
     func start(_ r: URLRequest?) {
         guard let r else { return }
         if want, request?.url == r.url, task != nil { return }   // already watching this
-        let other = request != nil && request?.url != r.url
         stop()
-        if other { DispatchQueue.main.async { self.image = nil; self.problem = nil } }
         want = true
         request = r
         connect()
@@ -99,6 +96,79 @@ final class ScreenFeed: NSObject, ObservableObject, URLSessionDataDelegate {
     }
 }
 
+/// A live feed per Mac display (key = the display's id; 0 = "the main one" for an Ollie that doesn't list displays).
+/// Feeds not asked for in `run` are stopped; their last picture is kept for when they come back.
+@MainActor
+final class ScreenFeeds: ObservableObject {
+    private var feeds: [Int: ScreenFeed] = [:]
+
+    func feed(_ id: Int) -> ScreenFeed {
+        if let f = feeds[id] { return f }
+        let f = ScreenFeed()
+        feeds[id] = f
+        return f
+    }
+
+    func run(_ want: [Int: URLRequest]) {
+        for (id, f) in feeds where want[id] == nil { f.stop() }
+        for (id, r) in want { feed(id).start(r) }
+    }
+
+    func stopAll() { feeds.values.forEach { $0.stop() } }
+}
+
+/// Every display at once, side by side as they sit on the desk (left to right), each live. Tap one to watch just it.
+struct AllScreensView: View {
+    let displays: [MacLink.Display]
+    let feeds: ScreenFeeds
+    var pick: (Int) -> Void
+    private let gap: CGFloat = 6
+
+    var body: some View {
+        GeometryReader { g in
+            // One height for all, as big as fits: widths follow each display's shape.
+            let total = displays.reduce(0) { $0 + $1.aspect }
+            let h = min(g.size.height, (g.size.width - gap * CGFloat(max(displays.count - 1, 0))) / max(total, 0.1))
+            HStack(spacing: gap) {
+                ForEach(displays) { d in
+                    ScreenTile(feed: feeds.feed(d.id), name: d.name)
+                        .frame(width: h * d.aspect, height: h)
+                        .contentShape(Rectangle())
+                        .onTapGesture { pick(d.id) }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel("\(d.name). Tap to watch just this screen")
+                }
+            }
+            .frame(width: g.size.width, height: g.size.height)
+        }
+    }
+}
+
+/// One display in the All view: its live picture and its name.
+struct ScreenTile: View {
+    @ObservedObject var feed: ScreenFeed
+    let name: String
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            Color(white: 0.12)
+            if let img = feed.image {
+                Image(uiImage: img).resizable().interpolation(.medium).aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text(feed.problem ?? "Connecting…").font(.caption2).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            Text(name).font(.caption2.weight(.semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.7)))
+                .padding(5)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(white: 0.3)))
+    }
+}
+
 /// The live screen in the chat: tap it to turn the app sideways (full screen, with the talk controls).
 /// With more than one display, swipe sideways to go to the next one (left to right, as they sit on the desk).
 struct ScreenPanel: View {
@@ -147,6 +217,8 @@ struct ScreenFullView: View {
     var displayName: String? = nil
     var onSwipe: ((Int) -> Void)? = nil
     var onNext: (() -> Void)? = nil
+    /// Shown instead of the one picture (the All view, every display side by side).
+    var all: AnyView? = nil
     var close: () -> Void
     @State private var zoom: CGFloat = 1
     @State private var baseZoom: CGFloat = 1
@@ -156,7 +228,9 @@ struct ScreenFullView: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            if let img = feed.image {
+            if let all {
+                all.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let img = feed.image {
                 Image(uiImage: img).resizable().aspectRatio(contentMode: .fit)
                     .scaleEffect(zoom)
                     .offset(offset)

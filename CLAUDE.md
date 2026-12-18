@@ -617,9 +617,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   and at `GET /phone/displays`; no id or a gone one = the main display (reply header `X-Ollie-Display` says which).
   Plug/unplug (`didChangeScreenParametersNotification`, settled 0.6 s): the list is re-sent to the phones at once,
   viewers of a gone display are hung up (their reconnect lands on the main one), a resized display restarts. The phone
-  shows a MacBook | InnoView segmented picker under the screen (only with 2+ displays), a sideways swipe on the picture
-  steps left/right, and sideways full screen has a name chip top left (tap = next). The choice is kept by id
-  (`screenDisplay`), so a monitor plugged back in comes back. Verified Dec 18 in the Simulator (picker, swipe, chip) and
+  shows an All | MacBook | InnoView segmented picker under the screen (only with 2+ displays), a sideways swipe on the
+  picture steps left/right, and sideways full screen has a name chip top left (tap = next, cycling through All).
+  **All** (`AllScreensView`): every display live side by side at one height (smaller frames, 6 fps), tap one to watch
+  just it; one `ScreenFeed` per display (`ScreenFeeds`), so a picture stays up while its size changes. The choice is
+  kept by id (`screenDisplay`, -1 = All), so a monitor plugged back in comes back. Verified Dec 18 in the Simulator (picker, swipe, chip) and
   by curl (each display's frames, the fallback); a real unplug wasn't tried. An IOPM assertion keeps the Mac from idle sleep (see Staying reachable).
   The phone: hold the orb (`Orb.swift`, a port of `OrbView`, colors from the Mac's theme) to talk, quick tap = hands-free;
   live text from the phone's recognizer while you talk; Ollie's lines spoken for 15 min after a phone ask; stop button;

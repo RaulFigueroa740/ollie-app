@@ -12,6 +12,8 @@ final class MacLink: ObservableObject {
         let name: String
         let builtin: Bool
         let main: Bool
+        var width = 16, height = 10   // points, for laying them out side by side
+        var aspect: CGFloat { CGFloat(max(width, 1)) / CGFloat(max(height, 1)) }
     }
 
     struct Line: Identifiable, Equatable {
@@ -148,7 +150,8 @@ final class MacLink: ObservableObject {
             let list = ds.compactMap { d -> Display? in
                 guard let id = d["id"] as? Int else { return nil }
                 return Display(id: id, name: d["name"] as? String ?? "Screen", builtin: d["builtin"] as? Bool ?? false,
-                               main: d["main"] as? Bool ?? false)
+                               main: d["main"] as? Bool ?? false,
+                               width: d["width"] as? Int ?? 16, height: d["height"] as? Int ?? 10)
             }
             if list != displays { displays = list }
         }

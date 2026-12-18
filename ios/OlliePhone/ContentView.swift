@@ -15,10 +15,10 @@ struct ContentView: View {
     @State private var wantStart = false
     @State private var micProblem: String?
     @FocusState private var draftFocused: Bool
-    @StateObject private var feed = ScreenFeed()
+    @StateObject private var screens = ScreenFeeds()
     @AppStorage("showScreen") private var showScreen = true
-    /// Which of the Mac's displays to watch (its id; 0 = the main one). Kept when that monitor is unplugged, so
-    /// plugging it back in goes back to it.
+    /// Which of the Mac's displays to watch (its id; 0 = the main one; -1 = All, side by side). Kept when that
+    /// monitor is unplugged, so plugging it back in goes back to it.
     @AppStorage("screenDisplay") private var chosenDisplay = 0
     @Environment(\.verticalSizeClass) private var vSize
     @State private var captionShown = false
@@ -55,19 +55,27 @@ struct ContentView: View {
         .onChange(of: mac.lines.count) { _, _ in showCaption() }
         .onChange(of: showScreen) { _, _ in updateFeed() }
         .onChange(of: mac.paired) { _, _ in updateFeed() }
-        .onChange(of: mac.online) { _, on in if on, showScreen, !feed.live { updateFeed() } }
+        .onChange(of: mac.online) { _, on in if on, showScreen { updateFeed() } }
         .onChange(of: mac.displays) { _, _ in updateFeed() }
         .onChange(of: chosenDisplay) { _, _ in updateFeed() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in feed.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in screens.stopAll() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in updateFeed() }
     }
 
     private func updateFeed() {
         if mac.paired, showScreen {
             let px = Int(max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale)
-            feed.start(mac.screenRequest(width: min(1600, max(900, px)), display: shownDisplay?.id))
+            var want: [Int: URLRequest] = [:]
+            if showingAll {
+                // Smaller pictures each, so all of them together cost about what one big one does.
+                let w = min(1200, max(640, px / mac.displays.count))
+                for d in mac.displays { want[d.id] = mac.screenRequest(width: w, fps: 6, display: d.id) }
+            } else {
+                want[shownDisplay?.id ?? 0] = mac.screenRequest(width: min(1600, max(900, px)), display: shownDisplay?.id)
+            }
+            screens.run(want)
         } else {
-            feed.stop()
+            screens.stopAll()
         }
     }
 
@@ -79,23 +87,30 @@ struct ContentView: View {
     }
 
     private var manyDisplays: Bool { mac.displays.count > 1 }
+    /// Every display side by side (only when there's more than one).
+    private var showingAll: Bool { manyDisplays && chosenDisplay == -1 }
+    private var feed: ScreenFeed { screens.feed(shownDisplay?.id ?? 0) }
 
     /// A swipe: +1 = the display to the right, -1 = to the left (they're listed left to right); `wrap` for the chip.
     private func stepDisplay(_ dir: Int, wrap: Bool = false) {
-        let ds = mac.displays
-        guard ds.count > 1, let i = ds.firstIndex(where: { $0.id == shownDisplay?.id }) else { return }
-        var j = i + dir
-        if wrap { j = (j + ds.count) % ds.count }
-        guard ds.indices.contains(j) else {
+        // The chip cycles All → each display → All; swipes go display to display.
+        let ids = (wrap ? [-1] : []) + mac.displays.map(\.id)
+        guard mac.displays.count > 1 else { return }
+        let cur = showingAll ? -1 : (shownDisplay?.id ?? 0)
+        var j: Int
+        if let i = ids.firstIndex(of: cur) { j = i + dir } else { j = dir > 0 ? 0 : ids.count - 1 }
+        if wrap { j = (j + ids.count) % ids.count }
+        guard ids.indices.contains(j) else {
             UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.5)
             return
         }
         UISelectionFeedbackGenerator().selectionChanged()
-        chosenDisplay = ds[j].id
+        chosenDisplay = ids[j]
     }
 
     private var displayPicker: some View {
-        Picker("Display", selection: Binding(get: { shownDisplay?.id ?? 0 }, set: { chosenDisplay = $0 })) {
+        Picker("Display", selection: Binding(get: { showingAll ? -1 : (shownDisplay?.id ?? 0) }, set: { chosenDisplay = $0 })) {
+            Text("All").tag(-1)
             ForEach(mac.displays) { d in Text(d.name).tag(d.id) }
         }
         .pickerStyle(.segmented)
@@ -107,9 +122,17 @@ struct ContentView: View {
         VStack(spacing: 0) {
             header
             if showScreen {
-                ScreenPanel(feed: feed, onTap: { Orientation.go(landscape: true) },
-                            onSwipe: manyDisplays ? { stepDisplay($0) } : nil)
-                    .padding(.horizontal, 12).padding(.bottom, 6)
+                Group {
+                    if showingAll {
+                        // As tall as the side-by-side pictures need, no empty band above and below.
+                        AllScreensView(displays: mac.displays, feeds: screens) { chosenDisplay = $0 }
+                            .aspectRatio(mac.displays.reduce(0) { $0 + $1.aspect } * 0.98, contentMode: .fit)
+                    } else {
+                        ScreenPanel(feed: feed, onTap: { Orientation.go(landscape: true) },
+                                    onSwipe: manyDisplays ? { stepDisplay($0) } : nil)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.bottom, 6)
                 if manyDisplays {
                     displayPicker.padding(.horizontal, 12).padding(.bottom, 6)
                 }
@@ -169,10 +192,17 @@ struct ContentView: View {
     /// what you're saying / what Ollie's doing / Ollie's latest reply as a caption at the bottom.
     private var stage: some View {
         ZStack {
-            ScreenFullView(feed: feed, closeIcon: "rectangle.portrait.rotate",
-                           displayName: manyDisplays ? shownDisplay?.name : nil,
-                           onSwipe: manyDisplays ? { stepDisplay($0) } : nil,
-                           onNext: manyDisplays ? { stepDisplay(1, wrap: true) } : nil) { Orientation.go(landscape: false) }
+            if showingAll {
+                ScreenFullView(feed: feed, closeIcon: "rectangle.portrait.rotate", displayName: "All screens",
+                               onNext: { stepDisplay(1, wrap: true) },
+                               all: AnyView(AllScreensView(displays: mac.displays, feeds: screens) { chosenDisplay = $0 }
+                                   .padding(.leading, 60).padding(.trailing, 96).padding(.vertical, 50))) { Orientation.go(landscape: false) }
+            } else {
+                ScreenFullView(feed: feed, closeIcon: "rectangle.portrait.rotate",
+                               displayName: manyDisplays ? shownDisplay?.name : nil,
+                               onSwipe: manyDisplays ? { stepDisplay($0) } : nil,
+                               onNext: manyDisplays ? { stepDisplay(1, wrap: true) } : nil) { Orientation.go(landscape: false) }
+            }
             HStack(alignment: .bottom, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
                     Spacer()
