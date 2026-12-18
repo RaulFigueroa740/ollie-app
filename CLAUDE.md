@@ -155,6 +155,25 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `/ask` pairs: "also do Pictures" taken 1.1 s later mid-task; "forget that" said as the reply ended ran as the next turn;
   a 30 s step fell back to the cut-in after 8 s and the brain did both. Ollie Local does the same in its own loop
   (`LocalBridge.steer`, taken before the next model call).
+  **Multitasking (Dec 18 audit, `Sources/Multitask.swift`):** in the log, 15 of 94 steers hit the 8 s cut-in and it
+  killed good work (a /post upload, a /claude/send, a 514 s build, a game being written) for additions like "get X to
+  load though" or "his name is Jamie"; only 3 were corrections. Now only a **correction** (`Multitask.urgent`: no /
+  don't / stop / wrong / instead / forget / cancel / allow / deny / wait / "not that" / "I said" / "actually…") cuts in
+  after 8 s (25 s behind a slow model); anything else waits for the running step, 60 s at most (a model still writing,
+  `modelStreaming`, up to 2 min; `shouldCutIn`). **Beside the task**: "what time is it", pause/play/next/volume and
+  "pull up <app/site>" (`Multitask.sideAction`: Quick, minus close/quit/full screen/games, and no "pull up" right after
+  an untaken steer) and stock windows run at once while a task works (`quick(beside:)`, `stock(beside:)`: said aside,
+  the orb's state untouched, history `beside: true`); the brain hears it in its next steer or ask (`quickDone`).
+  **"What's running?"** (`isJobsAsk`; idle "what are you doing?" only when something runs in the background) →
+  `jobsReport`: one line ("I'm on “…”, <step>. Also watching Mom's texts and Claude on …") plus a plain "Running" card:
+  the task, a paused big job (tasks/current.md), watchers, Claude jobs, a screen recording, the /play bot, reminders
+  (`nohup … /say` processes), and modes (eyes, always listening, whisper, game). A check-in mid-task adds up to two
+  background jobs. **One job at a time** (`Multitask.stopOne`, before the stop check): "stop Claude" presses Stop in the
+  running Claude job's chat (not "Claude mode"), "stop playing" ends /play, "stop, but keep the watcher / leave Claude
+  going" stops only Ollie's task and says what's still running; "stop the watcher but keep going" stops just the watcher
+  (`Watchers.dropKeepGoing`; it used to look for a watcher named "but keep going"). Test: `Ollie --multitask-test`
+  (real utterances from the log). No second brain process: about 1 in 8 mid-task words was an independent ask, mostly
+  the instant kinds above; a second agent driving the same Mac would fight the first over focus and Cua's "Ollie" session.
 - **Owner vs. other Macs:** `AgentBridge.ownerPersona` and `Memory.ownerSeed` are written for Raul (his name, school portal +
   grades, Vega, Atlas, family chat names, his Chrome profile). On any other account (`isOwner` = `NSUserName()` is
   `yourname`), `forOthers` swaps those for neutral text using the Mac account's own name, drops the portal/Vega lines, and
@@ -936,6 +955,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/Reporter.swift`: "reporter mode" (camera window, live captions, tags on things, graphics of what you say).
 - `Sources/PowerGuard.swift` + `Resources/power_guard.py`: the power/close guard (hook for the brain, check for Ollie Local).
 - `Sources/LongRun.swift`: long work: the keep-going checklist (`LongJob`) and standing watchers (`Watchers`, `/watch`).
+- `Sources/Multitask.swift`: words said mid-task (which cut in, which wait), instant asks beside a task, "what's running?", stopping one job.
 - `Sources/AlwaysListen.swift`: always listening (Fn + Control): open-mic utterances and the "was that said to Ollie?" judge.
 - `Sources/Hearing.swift`: fixes known speech-to-text slips before routing. `Sources/Replies.swift`: which reply sentences are spoken.
 - `Sources/Quick.swift`: instant actions (open/close apps and sites, media keys, time/date) with no model turn.

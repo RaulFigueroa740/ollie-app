@@ -274,6 +274,8 @@ final class Watchers {
     }
 
     var count: Int { q.sync { specs.count } }
+    /// Names of the running watchers, oldest first ("what's running?").
+    var names: [String] { q.sync { specs.values.sorted { $0.created < $1.created }.map(\.name) } }
 
     private static func words(_ s: String) -> [String] {
         s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
@@ -502,6 +504,17 @@ final class Watchers {
 
     /// "stop watching", "stop replying to Mama", "stop all watchers", "cancel the download watcher": no model turn.
     /// Returns the line to say, or nil if it isn't one of these.
+    /// "stop the watcher but keep going": the tail is about the task, not which watcher ("" = no name left).
+    static func dropKeepGoing(_ s: String) -> String {
+        var what = s
+        for tail in ["but keep going", "and keep going", "but keep working", "and keep working", "but dont stop",
+                     "but keep doing", "and keep doing", "but carry on", "and carry on", "keep going", "keep working"] {
+            if let r = what.range(of: tail) { what = String(what[..<r.lowerBound]).trimmed; break }
+        }
+        if what.hasSuffix(" but") || what.hasSuffix(" and") { what = String(what.dropLast(4)).trimmed }
+        return ["but", "and"].contains(what) ? "" : what
+    }
+
     func spokenStop(_ text: String) -> String? {
         let s = text.lowercased().filter { $0.isLetter || $0.isNumber || $0 == " " }
             .replacingOccurrences(of: "  ", with: " ").trimmed
@@ -513,7 +526,7 @@ final class Watchers {
                         "stop responding", "no more auto replies", "stop keeping an eye on"]
         // With nothing running these aren't about watchers ("stop answering" mid-task): leave them to the rest.
         guard count > 0, let t = triggers.first(where: { rest.hasPrefix($0) }) else { return nil }
-        var what = String(rest.dropFirst(t.count)).trimmed
+        var what = Self.dropKeepGoing(String(rest.dropFirst(t.count)).trimmed)
         for filler in ["to ", "for ", "on ", "the ", "my ", "messages ", "texts ", "from ", "please", "now"] where what.hasPrefix(filler) {
             what = String(what.dropFirst(filler.count)).trimmed
         }
