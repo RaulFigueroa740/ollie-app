@@ -54,6 +54,9 @@ enum Quick {
         while w.count > 1, let f = w.first, leadFiller.contains(f) || (f == "go" && w[1] != "to") { w.removeFirst() }
         guard !w.isEmpty, w.count <= 9 else { return nil }
         let s = w.joined(separator: " ")
+        // "Start the journal" is Ollie's daily X journal (the brain's /journal), not Apple's Journal app: Dec 18 it
+        // opened the app. Only "journal app" / "the Journal app" means Apple's.
+        if w.contains("journal") || w.contains("journaling"), !s.contains("journal app") { return nil }
 
         if let a = clockAnswer(s) { return a }
         if let a = mediaAction(s) { return a }

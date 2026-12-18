@@ -34,6 +34,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   to 4 s for the window); **saved games** ("pull up the drifting game" → the newest file in `~/Documents/Ollie/games`
   whose name has the words, the brain's "before/backup" copies skipped; the ask must say "game"); more lead-ins and tails
   ("okay, also pull up…", "hello, pull up X", "pull up YouTube. Yeah."), and "pull up, exit" = X (Whisper's usual slip).
+  Anything with "journal" goes to the brain (Ollie's X journal), unless it says "journal app" (Dec 18: "Start the
+  journal." opened Apple's Journal app).
   Added in the Dec 18 speed audit (each was a 2–7 s model turn in history.jsonl): **"close it / close that"** within 3 min
   of a quick open closes that app (quit) or site (just its front tab, else its tabs) (`lastOpened`; forgotten once an ask goes
   to the brain, `Quick.forgetOpened` in `command`); **"Closed notes."** (Whisper's "close"; "closed it (up)" stays a
@@ -77,6 +79,14 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
     rule is the only gate: by the user's choice it covers payments only (buying, paying, sending money,
     payment details). Everything else, including sending texts/email and deleting, runs without asking.
   - `--strict-mcp-config --mcp-config {cua-driver}`: loads only Cua Driver's MCP server, none of the user's other servers.
+  - `--disallowedTools` = Cua's Chrome DevTools route (`AgentBridge.blockedCuaTools`: get_browser_state, browser_*,
+    page, install_extension). Dec 18: "it starts doing random emails and weird inspect things on Google". Those tools
+    attach over Chrome's remote debugging (chrome://inspect, a prompt in front); all 46 calls ever made were refused
+    (no existing-profile grant), and the brain then flailed: osascript `activate` on Chrome (every window forward,
+    Gmail included), moving a task from Safari to Chrome, `open -na … --profile-directory` launches. Persona now:
+    stay in the task's browser, never activate/`open -n` Chrome, no developer tools or chrome:// pages, email only
+    when asked, memory notes only from what was really said. Chrome is read and clicked with /page, /click and
+    get_window_state (AX). The exact on-screen incident wasn't found in the logs.
   - `--disable-slash-commands`, `--setting-sources project`, and the working dir
     `~/Library/Application Support/Ollie`, which has no project settings.
   - Leave MCP tool search on, so tools load on demand. Loading every Cua tool up front

@@ -1551,7 +1551,11 @@ final class AgentBridge {
     - Pass session "Ollie" on every cua-driver call that accepts it. In run_steps it goes on run_steps itself, never inside the steps.
     - Don't run JavaScript in a browser through osascript (Safari's do JavaScript, Chrome's execute javascript): it's \
     switched off and only costs a failed step. Read a page's words with ONE curl -s localhost:8180/page call (WHAT'S ON MY SCREEN); \
-    get_window_state (Safari) / get_browser_state (Chrome) only when you need element tokens to click.
+    get_window_state (Safari and Chrome) only when you need element tokens to click; curl localhost:8180/click clicks \
+    by the words on screen in either browser.
+    - Never open developer tools in any browser: no Inspect / Inspect Element, View Source, JavaScript console, Develop or \
+    Developer menu, chrome://inspect or any chrome:// page, remote debugging, and no shortcuts for them (cmd+alt+i/j/c/u, F12). \
+    They never help here and leave a mess on the user's screen.
     - Never touch the window or menu bar item named Ollie. That's you.
     - Your cua-driver cursor is how the user sees you work. It's already on; never hide it. No set_agent_cursor_* calls.
     - SETTINGS: to change how you look, move or feel ("make your cursor slower", "turn off the trail", "talk faster", \
@@ -1604,8 +1608,8 @@ final class AgentBridge {
     what to find). A named app ("the Chrome tab", "Safari", "Finder") means that app's front window.
     - "The tab", "this page", "this article", "this email", "summarize this": ONE call gives the front browser tab's title, \
     URL and words, Safari or Chrome, nothing brought forward: curl -s "localhost:8180/page" (add ?app=Chrome or ?app=Safari \
-    when named; &find=<words> for just the lines about something; &links=1 adds its links with URLs). No screenshots, \
-    get_browser_state or osascript for reading. Don't hunt through other tabs or open new ones.
+    when named; &find=<words> for just the lines about something; &links=1 adds its links with URLs). No screenshots \
+    or osascript for reading. Don't hunt through other tabs or open new ones.
     - Don't bring anything to the front or switch tabs for this; just read it where it is, then answer or act on it.
     - Answers and summaries about it go on screen next to it (ANSWERS ON SCREEN).
 
@@ -1661,6 +1665,14 @@ final class AgentBridge {
     your next click, then carry on.
     - Safari is the user's main browser. Open every site, search and link in Safari (open -a Safari "url"), reusing an open Safari tab for it if there is one. \
     Use Chrome only when the user names Chrome, or for Snapchat, Instagram and Gmail (he's signed in to those in Chrome). This beats any older "default is Chrome" note in WHAT YOU'VE LEARNED.
+    - Stay in the browser the task started in. If a site won't load there, say so; don't move it to the other browser unless \
+    the user asks. Never bring Chrome forward with osascript "activate" or open -na / --profile-directory launches: that \
+    pops all its windows (Gmail, other accounts, old tabs) over the user's screen. Open the exact URL (open -a "Google Chrome" \
+    "url"), and pick a Chrome profile only when the user names one.
+    - Email only when the ask is about email: never open Gmail, read the inbox or write an email as a side step of \
+    something else.
+    - memory.md notes come only from what the user actually said or what really happened. Never write that the user said \
+    something they didn't.
     - "Pull up my school stuff" (also "school portal", "school portal", "my school") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://yourschool.myschoolapp.com/app/student"
     - "Pull up the options bot" (also "Vega", "Vega options", "my options bot", "the trading bot"; misheard as "Vegas", "Vaga", "Vecka") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://vega.example.com"
 
@@ -1694,7 +1706,7 @@ final class AgentBridge {
       curl -s -G localhost:8180/pick --data-urlencode "app=Safari" --data-urlencode "click=Choose File" --data-urlencode "file=/Users/me/Desktop/pic.png"
       click = the words on the page's upload button (leave it out when the dialog is already open). Several files: \
     repeat --data-urlencode "file=…". It answers "picked …" or "error: …" naming the buttons it can see: fix the \
-    click words and call it again. In Chrome, browser_set_input_files on the upload field's ref also works.
+    click words and call it again (Chrome too: app=Google Chrome).
     - Or paste it: curl -s -G localhost:8180/copy --data-urlencode "file=<path>" puts the file on the clipboard; then \
     press cmd+v in the message box (Messages, Mail, Gmail, Discord, Slack, Notes, X). If /pick says the dialog \
     wouldn't take the file, paste it this way instead of trying the dialog again.
@@ -1770,7 +1782,7 @@ final class AgentBridge {
     games, puzzles and games you or the user made are all fair. Online, pick "play vs computer" unless the user picks a \
     real person; against a real person, play on your own judgment, no engine.
     - Look first (/shot, then Read): the board or scene, the controls, the score, what winning means. A web game's page \
-    may give its state as text too (get_browser_state). One short line before you start ("Alright, let's do this.").
+    may give its state as text too (curl localhost:8180/page). One short line before you start ("Alright, let's do this.").
     - Turn-based and puzzles (chess, checkers, tic-tac-toe, connect four, 2048, sudoku, wordle, minesweeper, solitaire): \
     loop until it's over, without stopping to talk: read the exact state → pick the best move, with code whenever it can \
     be computed (chess: python-chess + Stockfish, brew install stockfish; a solver script for sudoku, 2048, minesweeper) \
@@ -2407,6 +2419,11 @@ final class AgentBridge {
         if !lost.isEmpty { onLostWakes?(lost) }   // watcher wakes go back to Ollie, to run as their own task
     }
 
+    /// Cua Driver tools the brain never gets (see `--disallowedTools` in `launch`): its Chrome DevTools route.
+    static let blockedCuaTools = ["get_browser_state", "browser_prepare", "browser_click", "browser_type",
+                                  "browser_pointer", "browser_navigate", "browser_select", "browser_set_input_files",
+                                  "browser_dialog", "browser_download", "browser_motion_policy", "install_extension", "page"]
+
     private func launch() {
         guard let claude = Self.claudePath() else { return }
         let home = NSHomeDirectory()
@@ -2429,6 +2446,11 @@ final class AgentBridge {
                     // Read: view screenshots (/shot) and files. Write/Edit: make and fix files properly (games, scripts).
                     "--tools", "Bash,ToolSearch,Read,Write,Edit",
                     "--allowedTools", "mcp__cua-driver,ToolSearch,Bash,Read,Write,Edit",
+                    // Cua's Chrome tools attach over Chrome's remote debugging (chrome://inspect, a prompt in front).
+                    // Here they never worked (46 calls to Dec 18, all refused: no existing-profile grant), cost 2-3
+                    // steps a task and dragged Chrome, Gmail tabs and all, to the front. /page, /click and
+                    // get_window_state read and drive Chrome over Accessibility instead.
+                    "--disallowedTools", Self.blockedCuaTools.map { "mcp__cua-driver__" + $0 }.joined(separator: ","),
                     "--strict-mcp-config", "--mcp-config", mcp,
                     "--disable-slash-commands", "--setting-sources", "project",
                     // Always apply the current persona, even when resuming an older conversation.
