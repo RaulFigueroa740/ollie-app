@@ -523,17 +523,23 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     func speak(_ text: String, voice: VoiceChoice) {
         stopSpeaking()
         speakGen += 1
-        sayLine(text, voice: voice, gen: speakGen)
+        // A long line ("Claude's done. …", 300+ chars) took Kokoro 3.3–3.7 s as one clip, past the 3 s cutoff, so
+        // it came out in the system voice. Said a sentence at a time, the first starts in ~0.3 s (SpeedTweaks).
+        let parts = SpeedTweaks.voiceChunks(text)
+        sayLine(parts[0], voice: voice, gen: speakGen)
+        for p in parts.dropFirst() { speakNext(p, voice: voice) }
     }
 
     /// Say this right after whatever is being said now (or at once if Ollie is quiet). The line is
     /// rendered now, so it plays without a gap when its turn comes.
     func speakNext(_ text: String, voice: VoiceChoice) {
         guard speaking else { speak(text, voice: voice); return }
-        lineQueue.append((text, voice))
         // Rendered ahead, behind the lines before it (the server does one at a time), so give it time:
         // with the usual 3 s, the third sentence of a reply timed out and came out in the system voice.
-        if case .kokoro(let id) = voice { Kokoro.shared.synth(text, voice: id, timeout: 15) { _ in } }
+        for part in SpeedTweaks.voiceChunks(text) {
+            lineQueue.append((part, voice))
+            if case .kokoro(let id) = voice { Kokoro.shared.synth(part, voice: id, timeout: 15) { _ in } }
+        }
     }
 
     private func sayLine(_ text: String, voice: VoiceChoice, gen: Int) {
@@ -933,6 +939,18 @@ final class Whisper {
     /// Transcribe mono float samples. Calls back on the main queue with nil on any failure.
     func transcribe(_ samples: [Float], rate: Double, timeout: TimeInterval = 5, _ done: @escaping (String?) -> Void) {
         guard ready else { done(nil); return }
+        // Push-to-talk and phone clips go one at a time, newest wins (WhisperLane); long jobs (the journal) don't.
+        guard timeout > 10 else {
+            let deadline = Date().addingTimeInterval(timeout)
+            WhisperLane.shared.submit(deadline: deadline, run: { finished in
+                self.post(samples, rate: rate, timeout: max(0.5, deadline.timeIntervalSinceNow)) { text in finished(); done(text) }
+            }, drop: { DispatchQueue.main.async { done(nil) } })
+            return
+        }
+        post(samples, rate: rate, timeout: timeout, done)
+    }
+
+    private func post(_ samples: [Float], rate: Double, timeout: TimeInterval, _ done: @escaping (String?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             guard let wav = Whisper.wav16k(samples, rate: rate) else {
                 DispatchQueue.main.async { done(nil) }
@@ -1626,6 +1644,7 @@ final class AgentBridge {
     - Whatever the user asks you to open or show must end up in front, visible on screen.     open -a / open "url" already brings it forward; for an app or window that's already open, use bring_to_front.
     - Opening is one step, then reply. After open / open -a, don't sleep, don't check the front app or the URL, don't take a \
     screenshot: open already did it. Only wait (curl localhost:8180/wait, not sleep) when your NEXT step needs the page loaded.
+    - Closing is one step too: quit or close, then reply. No sleep, pgrep or tab check after it, and no trailing "wait" in /input.
     - A note "[Done instantly by Ollie's quick path …]" lists what Ollie did by itself without you (opened an app or site, \
     quit an app, paused, changed the volume). It already happened: don't redo it; use it for "it", "that", "close it".
     - Safari is the user's main browser. Open every site, search and link in Safari (open -a Safari "url"), reusing an open Safari tab for it if there is one. \
@@ -3451,6 +3470,7 @@ final class Ollie: ObservableObject {
         if agent.isRunning, pendingBox == nil, Self.isCheckIn(words) { checkIn(words); return }
         // "Pull up X", "open Messages", "quit Chrome", "pause", "what time is it": done here at once, no model turn.
         if !agent.isRunning, !agent.steerPending, let q = Quick.match(text) { quick(text, q); return }
+        Quick.forgetOpened()   // "close it" after this may mean what the brain does now
         send(text)
     }
 
@@ -6966,6 +6986,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 if CommandLine.arguments.contains("--claude-probe") { ClaudeMode.probe(); exit(0) }
 // `Ollie --route-test [--model]`: check how Claude mode sorts what you say between Claude and Ollie, then quit.
 if CommandLine.arguments.contains("--quick-test") { exit(Quick.selfTest() ? 0 : 1) }
+if CommandLine.arguments.contains("--speed-test") { exit(SpeedTweaks.selfTest() ? 0 : 1) }
 // `Ollie --texts-test`: Text Ollie's reading and filtering on a made-up Messages database. `--texts-probe`: what it sees in
 // the real one (needs Ollie's Full Disk Access: `open -n -W ~/Applications/Ollie.app --args --texts-probe`, result in the log).
 if CommandLine.arguments.contains("--texts-test") { exit(TextsTest.run() ? 0 : 1) }

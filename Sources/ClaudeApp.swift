@@ -485,6 +485,10 @@ enum ClaudeApp {
             }
             guard let box else { return nil }
             if attempt == 0 { old = box.value.trimmingCharacters(in: .whitespacesAndNewlines) }
+            // Focus the box first (no app comes forward): unfocused, the first set never landed (48 of 54 background
+            // sends logged "didn't land (try 1)", ~1.5–3 s each, and then Send did nothing and Return had to send it).
+            AXUIElementSetAttributeValue(box.el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+            Thread.sleep(forTimeInterval: 0.05)
             guard AXUIElementSetAttributeValue(box.el, kAXValueAttribute as CFString, text as CFString) == .success else {
                 Thread.sleep(forTimeInterval: 0.4); continue
             }
