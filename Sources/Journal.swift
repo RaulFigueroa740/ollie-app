@@ -4,7 +4,7 @@ import AVFoundation
 /// The daily X journal: Raul talks to Ollie while the screen is recorded with his camera in a small box in the corner;
 /// then the brain posts the video on X (`/post`). Ollie keeps it going with a daily reminder.
 ///
-/// `GET /journal?start=1[&seconds=N][&long=1]`  camera box bottom right + screen recording with the Mac's sound and the mic,
+/// `GET /journal?start=1[&seconds=N][&long=1][&sysaudio=0 (mic only)]`  camera box bottom right + screen recording with the Mac's sound and the mic,
 ///                                              up to 2:15 (X's limit for a free account is 2:20; long=1 allows 10 min)
 /// `GET /journal?stop=1`                        stop, close the box, transcribe it (Whisper) → path, seconds, day, transcript
 ///                                              (when already stopped: the last one again)
@@ -48,7 +48,7 @@ final class Journal {
         if q["start"] != nil {
             let long = ["1", "true", "yes"].contains(q["long"] ?? "")
             let secs = min(long ? 600 : Self.freeLimit, max(10, q["seconds"].flatMap(Double.init) ?? Self.freeLimit))
-            return try start(seconds: secs)
+            return try start(seconds: secs, systemAudio: !["0", "false", "no"].contains(q["sysaudio"] ?? "1"))
         }
         return status
     }
@@ -78,7 +78,7 @@ final class Journal {
 
     // MARK: recording
 
-    private func start(seconds: Double) throws -> String {
+    private func start(seconds: Double, systemAudio: Bool = true) throws -> String {
         guard #available(macOS 15.0, *) else { throw PlayError.msg("recording needs macOS 15 or later") }
         lock.lock()
         if recording { lock.unlock(); return "already recording the journal. Stop: /journal?stop=1" }
@@ -95,7 +95,7 @@ final class Journal {
         Thread.sleep(forTimeInterval: 0.8)                           // the camera's first frames
         let msg: String
         do {
-            msg = try ScreenRecorder.shared.start(app: "screen", seconds: seconds + 20, audio: true, out: out, mic: true)
+            msg = try ScreenRecorder.shared.start(app: "screen", seconds: seconds + 20, audio: systemAudio, out: out, mic: true)
         } catch {
             onMain { self.box.hide() }
             throw error
