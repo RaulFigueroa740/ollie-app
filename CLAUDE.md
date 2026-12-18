@@ -31,10 +31,19 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   to 4 s for the window); **saved games** ("pull up the drifting game" → the newest file in `~/Documents/Ollie/games`
   whose name has the words, the brain's "before/backup" copies skipped; the ask must say "game"); more lead-ins and tails
   ("okay, also pull up…", "hello, pull up X", "pull up YouTube. Yeah."), and "pull up, exit" = X (Whisper's usual slip).
+  Added in the Dec 18 speed audit (each was a 2–7 s model turn in history.jsonl): **"close it / close that"** within 3 min
+  of a quick open closes that app (quit) or site (just its front tab, else its tabs) (`lastOpened`; forgotten once an ask goes
+  to the brain, `Quick.forgetOpened` in `command`); **"Closed notes."** (Whisper's "close"; "closed it (up)" stays a
+  statement); **which screen**: "pull up Notes on my monitor", "… on my main screen", and alone "on the monitor", "move it
+  to my monitor", "my main screen, not the monitor" move the app's focused window onto that display over AX
+  (`Quick.Display`, `moveWindow`: centered, shrunk to fit, out of full screen first); **games without "game"**: "pull up
+  the little drifting car", "put the drift game on my screen" (a noun like car + words in one game's file name).
 - *No cold brain when you speak*: a conversation that passed 60k tokens is replaced 1.5 s after its reply, and an idle one
   after 15 minutes (`freshenWhenIdle`), not at the next ask (that cost seconds, once 14 s+, re-reading a long uncached
   prompt). `ollie.lastActivity` is saved, so a launch after a long break starts fresh too.
-- The persona's OPENING THINGS says: open is one step, then reply (no sleep, front-app check or screenshot after it).
+- The persona's OPENING THINGS says: open is one step, then reply (no sleep, front-app check or screenshot after it);
+  closing too (no sleep/pgrep/tab check, no trailing /input wait: 1–2 s each in the transcripts).
+- `Ollie --speed-test`: voice chunking and the Whisper lane (no servers needed).
 - Test without speaking: `curl 127.0.0.1:8180/ask -d "open calculator"` (handled as if said; careful: while a task runs it
   is steered into that task). The log has ms
   timestamps and a `voice: "…"` line when each clip starts.
@@ -227,7 +236,10 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   left running by an earlier Ollie is reused). VoiceIO keeps the whole hold's audio (`captureAudio`, with
   preroll); on release it's posted as a 16 kHz WAV to `/inference`. Whisper's text wins and is sent as soon as
   it's back; Apple's recognizer still shows live text while holding and is the fallback if Whisper is off,
-  loading, fails or takes over 5 s. Silent clips and taps (a hold under 0.25 s) skip Whisper, and if Apple heard nothing while Whisper returned only prompt words ("Ollie."),
+  loading, fails or takes over 5 s. Push-to-talk/phone clips go one at a time, newest wins (`WhisperLane`, in
+  `Sources/SpeedTweaks.swift`): the server works through requests in order, even ones Ollie gave up on, so a burst of Fn
+  taps (Dec 16: six in 4 s) timed out every one and the next real ask with them. A waiting clip that outlives its own
+  5 s goes to Apple's text. Silent clips and taps (a hold under 0.25 s) skip Whisper, and if Apple heard nothing while Whisper returned only prompt words ("Ollie."),
   it's treated as silence (`isPromptEcho`). Menu → Whisper Transcription toggles it
   (`ollie.noWhisper`). Server log: `~/Library/Logs/Ollie-whisper.log`. `Info.plist` allows local networking.
   That `bin/whisper-server` is built for this Mac only (GGML_NATIVE, macOS 26); `dist/build_whisper.sh` makes a portable one
@@ -237,7 +249,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `models/kokoro-v1.0.onnx` + `voices-v1.0.bin`). `Resources/kokoro_server.py` (copied into the app bundle) is
   launched at app start on 127.0.0.1:8179 and kept warm; `POST /tts {text, voice, speed}` returns a 24 kHz WAV.
   `VoiceIO.speak` plays it through the engine's player node when echo cancellation is on, else via `AVAudioPlayer`.
-  Last 40 renders are cached. If Kokoro isn't ready, fails or takes over 3 s, the system voice speaks instead (3 s counted
+  Last 40 renders are cached. A line over 160 chars is said in pieces (`SpeedTweaks.voiceChunks`: sentences, the first
+  under 100 chars, none over 200): a 300-char "Claude's done. …" took 3.3–3.7 s as one clip and fell to the system voice;
+  now the first piece starts in ~0.2 s. If Kokoro isn't ready, fails or takes over 3 s, the system voice speaks instead (3 s counted
   from when the line's turn comes; `speakNext` pre-renders with a 15 s timeout, so a reply's later sentences don't time out
   waiting behind the earlier ones and switch voices).
   `ollie.voice` holds `kokoro:<id>` (default `af_heart`) or an Apple voice id; Menu → Voice lists both.
@@ -600,7 +614,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   **Claude stays in the background** (it sits full screen on its own desktop, and bringing it forward swiped the user
   over there): `/claude/send` opens Claude only if it isn't running (`ClaudeApp.open(activate: false)`), clicks the
   sidebar over AX, and `ClaudeApp.send` sets the prompt box's AXValue and presses Send over AX (`sendQuietly`; no
-  clipboard). A box that was swapped out (a new chat still loading) is set again (up to 3 tries). While Claude is mid-turn
+  clipboard). The box is focused (AXFocused, nothing comes forward) before the value is set: unfocused, the first set
+  never landed (48 of 54 sends logged "didn't land (try 1)", ~3 s lost each; Dec 18, not yet seen live). A box that was swapped out (a new chat still loading) is set again (up to 3 tries). While Claude is mid-turn
   the box has a Stop button and no Send, so Return is posted to Claude's pid only (`keyToPid`: nothing comes forward, the
   front app gets no key) and Claude queues it into the turn. A background send never falls back to bringing Claude forward:
   it fails and the card says so (only Claude mode, `activate: true`, still pastes with Claude in front). Log: `claude app:

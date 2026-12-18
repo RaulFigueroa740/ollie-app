@@ -35,7 +35,17 @@ enum Quick {
         ["launch"], ["start"], ["go", "to"], ["take", "me", "to"], ["show", "me"], ["get", "me"], ["put", "on"],
         ["i", "want"], ["lets", "go", "to"],
     ]
-    private static let closeVerbs: [[String]] = [["close", "out"], ["close"], ["quit"], ["exit"], ["kill"], ["shut", "down"]]
+    // "closed" = Whisper's usual spelling of a quick "close" ("Closed notes." went to the brain, 2.8 s).
+    private static let closeVerbs: [[String]] = [["close", "out"], ["close"], ["closed"], ["quit"], ["exit"], ["kill"], ["shut", "down"]]
+
+    /// The last app or site the quick path opened, for "close it" / "close that" right after (a model turn took
+    /// 2–6 s for it, often with a sleep + pgrep check after). Forgotten after 3 minutes or once the brain gets an ask
+    /// (`forgetOpened`), since "it" may then mean what the brain did. Main thread only.
+    private static var lastOpened: (app: (name: String, url: URL)?, site: Site?, at: Date)?
+    static func forgetOpened() { lastOpened = nil }
+    private static func remember(app: (name: String, url: URL)? = nil, site: Site? = nil) {
+        DispatchQueue.main.async { lastOpened = (app, site, Date()) }
+    }
 
     /// What `text` asks for, if it's one of the instant actions. Nil = give it to the brain.
     static func match(_ text: String) -> Action? {
@@ -48,10 +58,18 @@ enum Quick {
         if let a = clockAnswer(s) { return a }
         if let a = mediaAction(s) { return a }
         if let a = fullScreenAction(s) { return a }
+        if let a = moveAction(w) { return a }
+        // "Put the drift game on my screen" (a model turn each time, 2–5 s)
+        if w.first == "put", var rest = Optional(Array(w.dropFirst())), dropScreenTail(&rest) {
+            trimTail(&rest)
+            return gameAction(rest)
+        }
 
         for v in closeVerbs where w.starts(with: v) {
             var rest = Array(w.dropFirst(v.count))
             trimTail(&rest)
+            // "Closed it (up)." is the user telling Ollie, not asking (memory.md): only "closed <name>" is an ask.
+            if v == ["closed"], let f = rest.first, ["it", "that", "this", "them"].contains(f) { return nil }
             return closeAction(rest)
         }
         for v in openVerbs where w.starts(with: v) {
@@ -63,9 +81,13 @@ enum Quick {
                 full = true
                 break
             }
+            // "pull up Notes on my monitor": open it, then move its window to that screen
+            let display = displayTail(&rest)
             trimTail(&rest)
-            if let a = openAction(rest, fullScreen: full) { return a }
-            return full ? nil : gameAction(rest)
+            if let a = openAction(rest, fullScreen: full, display: display) { return a }
+            if full || display != nil { return nil }
+            _ = dropScreenTail(&rest)
+            return gameAction(rest)
         }
         return nil
     }
@@ -87,7 +109,7 @@ enum Quick {
 
     // MARK: opening
 
-    private static func openAction(_ raw: [String], fullScreen: Bool = false) -> Action? {
+    private static func openAction(_ raw: [String], fullScreen: Bool = false, display: Display? = nil) -> Action? {
         var w = raw
         var browser: String?   // "in chrome" / "on safari"
         if w.count >= 3, ["in", "on"].contains(w[w.count - 2]), ["chrome", "safari"].contains(w[w.count - 1]) {
@@ -99,25 +121,33 @@ enum Quick {
         let flat = w.joined()
 
         // Sites first for words that are both ("x"), apps for names that are installed apps ("spotify", "discord").
-        if browser == nil, let app = appNamed(key) ?? appNamed(flat) { return openApp(app, fullScreen: fullScreen) }
+        if browser == nil, let app = appNamed(key) ?? appNamed(flat) { return openApp(app, fullScreen: fullScreen, display: display) }
         if let site = site(key) ?? site(flat) {
             if site.ownerOnly && !AgentBridge.isOwner { return nil }
             let inChrome = browser.map { $0 == "chrome" } ?? site.chrome
-            return openSite(site, chrome: inChrome, fullScreen: fullScreen)
+            return openSite(site, chrome: inChrome, fullScreen: fullScreen, display: display)
         }
         return nil
     }
 
-    private static func openApp(_ app: (name: String, url: URL), fullScreen: Bool = false) -> Action {
+    private static func openApp(_ app: (name: String, url: URL), fullScreen: Bool = false, display: Display? = nil) -> Action {
         let name = app.name
         let running = NSWorkspace.shared.runningApplications.contains { $0.bundleURL == app.url }
-        let reply = fullScreen ? pick(["\(name)'s up, full screen.", "\(name), full screen."])
-                               : pick(["\(name)'s up.", "Here's \(name).", "\(name), up front.", "\(name)'s open."])
+        let reply = display.map { "\(name)'s up on \($0.spoken)." }
+            ?? (fullScreen ? pick(["\(name)'s up, full screen.", "\(name), full screen."])
+                           : pick(["\(name)'s up.", "Here's \(name).", "\(name), up front.", "\(name)'s open."]))
         return Action(reply: reply,
-                      log: "opened \(name)\(running ? " (brought it to the front)" : "")\(fullScreen ? ", full screen" : "")") { done in
+                      log: "opened \(name)\(running ? " (brought it to the front)" : "")\(display.map { " on \($0.spoken)" } ?? "")\(fullScreen ? ", full screen" : "")") { done in
+            remember(app: app)
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
             NSWorkspace.shared.openApplication(at: app.url, configuration: cfg) { opened, err in
+                if err == nil, let display {
+                    let moved = moveWindow(pid: opened?.processIdentifier, to: display, wait: 4)
+                    let full = !fullScreen || setFullScreen(true, pid: opened?.processIdentifier, wait: 2)
+                    DispatchQueue.main.async { done(moved == nil ? (full ? nil : "\(name)'s on \(display.spoken), but it wouldn't go full screen.") : "\(name)'s up, but \(moved!)") }
+                    return
+                }
                 if err == nil, fullScreen {
                     let ok = setFullScreen(true, pid: opened?.processIdentifier, wait: 4)
                     DispatchQueue.main.async { done(ok ? nil : "\(name)'s up, but it wouldn't go full screen.") }
@@ -128,18 +158,21 @@ enum Quick {
         }
     }
 
-    private static func openSite(_ site: Site, chrome: Bool, fullScreen: Bool = false) -> Action {
+    private static func openSite(_ site: Site, chrome: Bool, fullScreen: Bool = false, display: Display? = nil) -> Action {
         let browser = chrome ? "Google Chrome" : "Safari"
-        let reply = fullScreen ? pick(["\(site.name)'s up, full screen.", "\(site.name), full screen."])
-                               : pick(["\(site.name)'s up.", "Here's \(site.name).", "\(site.name), right there.", "\(site.name)'s open."])
-        return Action(reply: reply, log: "opened \(site.url) in \(browser)\(fullScreen ? ", full screen" : "")") { done in
+        let reply = display.map { "\(site.name)'s up on \($0.spoken)." }
+            ?? (fullScreen ? pick(["\(site.name)'s up, full screen.", "\(site.name), full screen."])
+                           : pick(["\(site.name)'s up.", "Here's \(site.name).", "\(site.name), right there.", "\(site.name)'s open."]))
+        return Action(reply: reply, log: "opened \(site.url) in \(browser)\(display.map { " on \($0.spoken)" } ?? "")\(fullScreen ? ", full screen" : "")") { done in
+            remember(site: site)
             DispatchQueue.global(qos: .userInitiated).async {
                 // Reuse an open tab for it (the user wants tidy tabs), else a new tab.
                 let found = focusTab(browser: browser, prefixes: site.prefixes)
                 if !found { _ = shell("/usr/bin/open", ["-a", browser, site.url]) }
                 var alt: String?
+                let pid = NSWorkspace.shared.runningApplications.first { $0.localizedName == browser }?.processIdentifier
+                if let display, let why = moveWindow(pid: pid, to: display, wait: 4) { alt = "\(site.name)'s up, but \(why)" }
                 if fullScreen {
-                    let pid = NSWorkspace.shared.runningApplications.first { $0.localizedName == browser }?.processIdentifier
                     if !setFullScreen(true, pid: pid, wait: 4) { alt = "\(site.name)'s up, but \(browser) wouldn't go full screen." }
                 }
                 DispatchQueue.main.async { done(alt) }
@@ -218,9 +251,14 @@ enum Quick {
     /// "Pull up the drifting game": a game in ~/Documents/Ollie/games whose file name matches the words (newest wins),
     /// put on screen like `/game?file=`. Only when the ask says "game"; just "the game" = the loaded or newest one.
     private static func gameAction(_ raw: [String]) -> Action? {
-        guard raw.contains("game"), raw.count <= 5 else { return nil }
+        guard raw.count <= 5 else { return nil }
         let skip: Set<String> = ["game", "the", "my", "a", "that", "this", "little", "new", "one"]
-        let want = raw.filter { !skip.contains($0) }
+        // Without "game", a game is still meant when its name is said with a noun like "car" ("pull up the little
+        // drifting car" went to the brain four times): the other words must all be in one game's file name.
+        let saysGame = raw.contains("game")
+        let nouns: Set<String> = ["car", "racer", "runner", "thing"]
+        let want = raw.filter { !skip.contains($0) && (saysGame || !nouns.contains($0)) }
+        guard saysGame || (!want.isEmpty && raw.contains(where: nouns.contains) && want.allSatisfy { $0.count >= 4 }) else { return nil }
         let fm = FileManager.default
         let dir = GameOverlay.folder
         let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
@@ -305,11 +343,137 @@ enum Quick {
         return shell("/usr/bin/osascript", ["-e", script], timeout: 2.5)?.contains("found") == true
     }
 
+    // MARK: which screen
+
+    /// The two screens people name: the plugged-in monitor and the MacBook's own. "Pull up Notes on my monitor",
+    /// "on the monitor", "my main screen, not the monitor" each took the brain 2 steps, 4–7 s (Dec 18, a new monitor).
+    enum Display {
+        case external, builtin
+        var spoken: String { self == .external ? "your monitor" : "your MacBook screen" }
+    }
+
+    private static let externalWords: [[String]] = [
+        ["on", "my", "monitor"], ["on", "the", "monitor"], ["on", "my", "other", "screen"], ["on", "the", "other", "screen"],
+        ["on", "my", "right", "monitor"], ["on", "the", "right", "monitor"], ["on", "my", "left", "monitor"],
+        ["on", "the", "left", "monitor"], ["on", "my", "external", "monitor"], ["on", "the", "external", "monitor"],
+        ["on", "my", "second", "screen"], ["on", "the", "second", "screen"], ["on", "the", "big", "screen"],
+        ["on", "my", "big", "screen"], ["on", "monitor"], ["to", "my", "monitor"], ["to", "the", "monitor"],
+        ["to", "the", "other", "screen"], ["to", "my", "other", "screen"], ["onto", "my", "monitor"], ["onto", "the", "monitor"],
+    ]
+    private static let builtinWords: [[String]] = [
+        ["on", "my", "main", "screen"], ["on", "the", "main", "screen"], ["on", "my", "laptop"], ["on", "my", "laptop", "screen"],
+        ["on", "the", "laptop", "screen"], ["on", "my", "macbook"], ["on", "my", "macbook", "screen"], ["on", "the", "macbook", "screen"],
+        ["on", "my", "computer", "screen"], ["to", "my", "main", "screen"], ["to", "the", "main", "screen"], ["to", "my", "laptop"],
+        ["to", "my", "macbook"], ["back", "to", "my", "laptop"], ["back", "to", "my", "main", "screen"], ["back", "on", "my", "laptop"],
+    ]
+
+    /// Take "on my monitor" (etc.) off the end of `w`, if it's there. "not the monitor" after a main-screen tail is
+    /// dropped first ("my main screen, not the monitor").
+    private static func displayTail(_ w: inout [String]) -> Display? {
+        if w.count > 3, w.suffix(3).elementsEqual(["not", "the", "monitor"]) { w.removeLast(3) }
+        for (list, d) in [(externalWords, Display.external), (builtinWords, .builtin)] {
+            for t in list.sorted(by: { $0.count > $1.count }) where w.count > t.count && w.suffix(t.count).elementsEqual(t) {
+                w.removeLast(t.count)
+                return d
+            }
+        }
+        return nil
+    }
+
+    /// Take "on my screen" / "on the screen" off the end (for games put on screen).
+    private static func dropScreenTail(_ w: inout [String]) -> Bool {
+        for t in [["on", "my", "screen"], ["on", "the", "screen"], ["on", "screen"], ["on", "my", "desktop"]]
+        where w.count > t.count && w.suffix(t.count).elementsEqual(t) {
+            w.removeLast(t.count)
+            return true
+        }
+        return false
+    }
+
+    /// "On the monitor", "move it to my monitor", "my main screen": the front app's window goes to that screen.
+    private static func moveAction(_ w: [String]) -> Action? {
+        var rest = w
+        while let f = rest.first, ["move", "put", "throw", "send", "it", "that", "this", "no", "not", "i", "want", "the",
+                                    "window", "screen", "app"].contains(f), rest.count > 1 { rest.removeFirst() }
+        if rest.count > 2, rest.suffix(3).elementsEqual(["not", "the", "monitor"]) { rest.removeLast(3) }
+        let s = rest.joined(separator: " ")
+        let d: Display?
+        if externalWords.contains(where: { $0.joined(separator: " ") == s }) || ["monitor", "my monitor", "the monitor"].contains(s) { d = .external }
+        else if builtinWords.contains(where: { $0.joined(separator: " ") == s })
+                    || ["main screen", "my main screen", "the main screen", "my laptop", "my laptop screen", "my macbook"].contains(s) { d = .builtin }
+        else { d = nil }
+        guard let d else { return nil }
+        let name = NSWorkspace.shared.frontmostApplication?.localizedName ?? "It"
+        return Action(reply: "\(name)'s on \(d.spoken).", log: "moved \(name)'s window to \(d.spoken)") { done in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let why = moveWindow(pid: nil, to: d, wait: 1)
+                DispatchQueue.main.async { done(why.map { "Couldn't move it: \($0)" }) }
+            }
+        }
+    }
+
+    /// The screen's usable area in Accessibility coordinates (top-left origin of the main screen, y down).
+    static func screenRect(_ d: Display) -> CGRect? {
+        let screens = NSScreen.screens
+        guard let main = screens.first else { return nil }
+        func builtin(_ s: NSScreen) -> Bool {
+            guard let id = s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+            return CGDisplayIsBuiltin(CGDirectDisplayID(id.uint32Value)) != 0
+        }
+        guard let target = d == .external ? screens.first(where: { !builtin($0) }) : (screens.first(where: builtin) ?? main) else { return nil }
+        let v = target.visibleFrame
+        return CGRect(x: v.minX, y: main.frame.maxY - v.maxY, width: v.width, height: v.height)
+    }
+
+    /// Move an app's focused window (`pid` nil = the front app) onto that screen, shrunk to fit if it's bigger.
+    /// Waits up to `wait` s for a window. Nil when done, else why not (spoken after "but"). Call off the main thread.
+    static func moveWindow(pid: pid_t?, to d: Display, wait: TimeInterval) -> String? {
+        guard let r = screenRect(d) else { return d == .external ? "there's no monitor plugged in." : "I couldn't find that screen." }
+        if d == .external, NSScreen.screens.count < 2 { return "there's no monitor plugged in." }
+        let deadline = Date().addingTimeInterval(wait)
+        repeat {
+            if let p = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier {
+                let app = AXUIElementCreateApplication(p)
+                AXUIElementSetMessagingTimeout(app, 1)
+                var win: CFTypeRef?
+                for attr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] where win == nil {
+                    AXUIElementCopyAttributeValue(app, attr as CFString, &win)
+                }
+                if let w = win, CFGetTypeID(w) == AXUIElementGetTypeID() {
+                    let el = w as! AXUIElement
+                    var fs: CFTypeRef?
+                    AXUIElementCopyAttributeValue(el, "AXFullScreen" as CFString, &fs)
+                    if (fs as? Bool) == true {   // a full-screen window can't be moved: out of full screen first
+                        AXUIElementSetAttributeValue(el, "AXFullScreen" as CFString, kCFBooleanFalse)
+                        usleep(900_000)
+                    }
+                    var sizeRef: CFTypeRef?
+                    var size = CGSize(width: 900, height: 700)
+                    if AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeRef) == .success, let sr = sizeRef {
+                        AXValueGetValue(sr as! AXValue, .cgSize, &size)
+                    }
+                    var fit = CGSize(width: min(size.width, r.width), height: min(size.height, r.height))
+                    var origin = CGPoint(x: r.minX + (r.width - fit.width) / 2, y: r.minY + (r.height - fit.height) / 2)
+                    if let pos = AXValueCreate(.cgPoint, &origin), AXUIElementSetAttributeValue(el, kAXPositionAttribute as CFString, pos) == .success {
+                        if fit != size, let sz = AXValueCreate(.cgSize, &fit) { AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, sz) }
+                        NSRunningApplication(processIdentifier: p)?.activate()
+                        return nil
+                    }
+                }
+            }
+            usleep(150_000)
+        } while Date() < deadline
+        return "its window wouldn't move."
+    }
+
     // MARK: closing
 
     private static func closeAction(_ w: [String]) -> Action? {
         guard !w.isEmpty, w.count <= 4 else { return nil }
         let key = w.joined(separator: " ")
+        if ["it", "that", "this", "that tab", "this tab", "it out", "that out", "this one", "that one"].contains(key) {
+            return closeLastOpened()
+        }
         let flat = w.joined()
         if let app = appNamed(key) ?? appNamed(flat) {
             guard app.name != "Finder" else { return nil }
@@ -332,6 +496,44 @@ enum Quick {
             }
         }
         return nil
+    }
+
+    /// "Close it" right after the quick path opened something: that app (quit) or site (its tabs).
+    private static func closeLastOpened() -> Action? {
+        guard let last = lastOpened, Date().timeIntervalSince(last.at) < 180 else { return nil }
+        if let app = last.app {
+            let k = norm(app.name)
+            return closeAction([k]) ?? closeAction(app.name.lowercased().split(separator: " ").map(String.init))
+        }
+        if let site = last.site {
+            // Just the tab Ollie brought up (memory.md: "don't touch earlier tabs"), else its tabs.
+            return Action(reply: pick(["Closed \(site.name).", "\(site.name)'s closed."]),
+                          log: "closed the \(site.name) tabs") { done in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let n = closeFrontTab(prefixes: site.prefixes) ? 1 : closeTabs(prefixes: site.prefixes)
+                    DispatchQueue.main.async { done(n == 0 ? "\(site.name) wasn't open." : nil) }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Close the front browser window's current tab if it's on one of `prefixes`. False if it isn't (or no browser is in front).
+    private static func closeFrontTab(prefixes: [String]) -> Bool {
+        guard let front = NSWorkspace.shared.frontmostApplication?.localizedName, ["Safari", "Google Chrome"].contains(front) else { return false }
+        let cond = prefixes.map { "u starts with \"\($0)\"" }.joined(separator: " or ")
+        let tab = front == "Safari" ? "current tab of front window" : "active tab of front window"
+        let script = """
+        tell application "\(front)"
+          set u to URL of \(tab)
+          if \(cond) then
+            close \(tab)
+            return "closed"
+          end if
+        end tell
+        return "no"
+        """
+        return shell("/usr/bin/osascript", ["-e", script], timeout: 2.5)?.contains("closed") == true
     }
 
     /// Close every Safari and Chrome tab whose URL starts with one of `prefixes`. Returns how many.
@@ -558,6 +760,13 @@ enum Quick {
             ("Pull up X and full screen it.", "opened https://x.com in Safari, full screen"),
             ("Pull up camera, full screen.", "opened Photo Booth"), ("Pull up X fullscreen.", "opened https://x.com in Safari, full screen"),
             ("Full screen it.", "made "), ("Fullscreen.", "made "), ("Exit full screen.", "took "),
+            // Dec 18 speed audit (from history.jsonl: each went to the brain at 2–7 s)
+            ("Closed notes.", "quit Notes"), ("Pull up Notes on my monitor.", "opened Notes"),
+            ("Pull up messages on the monitor.", "opened Messages"), ("Alright, pull up YouTube on my right monitor.", "opened https://www.youtube.com in Safari on your monitor"),
+            ("Pull up camera on my main screen.", "opened Photo Booth"), ("On the monitor.", "moved "),
+            ("My main screen, not the monitor.", "moved "), ("Move it to my monitor.", "moved "), ("Put it on the monitor.", "moved "),
+            ("Pull up the little drifting car.", "put the game drift-core"), ("Put the drift game on my screen.", "put the game drift-core"),
+            ("Okay, put the little drifting car on my screen.", "put the game drift-core"), ("Pull up the drifting game.", "put the game drift-core"),
         ]
         let leave = ["Pull up X and make a post.", "Close it.", "Pull it up.", "Pull it back.", "Closex.",
                      "Open up camera and record me.", "Close everything.", "Fullscreen X.", "Pull up eggs.",
@@ -565,8 +774,25 @@ enum Quick {
                      "Close down.", "Open legs.", "Pull up X, find a post about skydive.", "Go to sleep.",
                      "Open my homework folder.", "Show me my grades.", "Send my dad a text.", "Open Ollie.",
                      "Full screen the video.", "Exit.", "Pull up a game for me to play.", "Pull up the zzqx game.",
-                     "It's not full screen. Full screen it."]
+                     "It's not full screen. Full screen it.", "Pull up car.", "Pull up the red car.", "Closed, the tone tabs are gone and only your X tab is left.",
+                     "I closed YouTube in my monitor.", "Put it on my screen.", "Pull up X on my monitor and make a post.", "The monitor is broken."]
         var ok = true
+        // "Close it" / "close that" right after a quick open closes that; with nothing opened by the quick path, the brain.
+        let notes = appNamed("notes")!
+        lastOpened = (notes, nil, Date())
+        for (t, want) in [("Close it.", "quit Notes"), ("Alright, close that.", "quit Notes"), ("Close this one.", "quit Notes")] {
+            let got = match(t)?.log
+            let pass = got.map { $0.hasPrefix(want) } ?? false
+            if !pass { ok = false }
+            print(pass ? "ok  " : "FAIL", t, "(after opening Notes) →", got ?? "nil")
+        }
+        if match("Closed it up.") != nil || match("Closed it.") != nil { ok = false; print("FAIL Closed it. is a statement") } else { print("ok   Closed it. / Closed it up. (after opening Notes) → brain") }
+        lastOpened = (nil, sites["x"], Date())
+        if match("Close that.")?.log != "closed the X tabs" { ok = false; print("FAIL Close that. (after X)") } else { print("ok   Close that. (after opening X) → closed the X tabs") }
+        lastOpened = (notes, nil, Date().addingTimeInterval(-200))
+        if match("Close it.") != nil { ok = false; print("FAIL Close it. (3+ min later) should go to the brain") } else { print("ok   Close it. (3+ min later) → brain") }
+        lastOpened = nil
+        print("screens:", NSScreen.screens.count, "external", screenRect(.external).map { "\($0)" } ?? "none", "builtin", screenRect(.builtin).map { "\($0)" } ?? "none")
         // The stock windows' fast path (checked just before this one) leaves the user's own money to the brain.
         for (t, own) in [("How much did I make today?", true), ("What's my portfolio at?", true), ("How are my stocks doing?", true),
                          ("Am I up today?", true), ("How's my E*TRADE?", true), ("What's my balance?", true),
