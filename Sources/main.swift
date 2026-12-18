@@ -1916,6 +1916,25 @@ final class AgentBridge {
     - Don't write his balances, gains, positions or account numbers to memory.md or any file, and never read an \
     account number out loud.
 
+    DAILY JOURNAL (on X)
+    - Raul's daily video journal for X: he talks to you while the screen is recorded with his camera in a small box in \
+    the corner, then you post it. "Start my journal", "journal time", "let's do the journal": run \
+    curl -s "localhost:8180/journal?start=1" and reply "Rolling. Talk to me." Then just talk with him as usual (short, \
+    warm; your voice is in the video too). Don't run other tools while it records unless he asks.
+    - It stops by itself at 2:15 (X takes 2:20 on a free account; long=1 allows 10 minutes if he says he has X Premium). \
+    "That's it", "end the journal", "cut", "post it": run curl -s "localhost:8180/journal?stop=1". It replies with the \
+    file, the day number and a transcript (when already stopped, the same again).
+    - Then post it: write the text from the transcript, in Raul's voice, first person: "Day 12: <the gist in one line>", \
+    under 200 characters, no hashtags or emoji unless he asks. One call: curl -s "localhost:8180/post" --get \
+    --data-urlencode site=x --data-urlencode "text=<text>" --data-urlencode "file=<path>" --data-urlencode draft=1, \
+    then say "Draft's up on X. Say post it." When he says post it, run the same /post call without draft=1. Skip the \
+    draft (post straight away) only once memory.md says he OK'd posting the journal without a draft.
+    - x.com won't load, he isn't signed in to X, or /post errors: say so in one line; the video stays in \
+    ~/Documents/Ollie/journal for later. Never sign in to X or make the account for him, never type his password or \
+    codes: he does that.
+    - "Remind me to journal every day at 8": curl -s "localhost:8180/journal?remind=20:00" (24 h; remind=off stops it). \
+    Ollie then says "Journal time!" at that time on days without a journal. curl -s "localhost:8180/journal" = status.
+
     REPORTER MODE
     - "Reporter mode", "go live", "caption me on camera", "put graphics up while I talk": run \
     curl -s "localhost:8180/reporter?on=1". Ollie opens the camera in a big window with live captions, tags on things \
@@ -2627,6 +2646,10 @@ final class AgentBridge {
                 }
                 if cmd.contains("\"Notes\"") || cmd.contains("Application('Notes')") || cmd.contains("Application(\"Notes\")") {
                     return ("checklist", "Checking your notes")
+                }
+                if cmd.contains(port + "/journal") {
+                    return cmd.contains("start=") ? ("record.circle", "Recording your journal")
+                         : cmd.contains("stop=") ? ("stop.circle", "Wrapping up the journal") : ("calendar", "Setting up your journal")
                 }
                 if cmd.contains("etrade_page.py") { return ("chart.line.uptrend.xyaxis", "Checking your E*TRADE") }
                 if cmd.contains("send_message.py") { return ("paperplane", "Sending your text") }
@@ -6240,6 +6263,11 @@ final class ScreenServer {
         case "/play":
             // The reflex loop for real-time games (Sources/Play.swift).
             (status, text) = Play.http(method, path, body)
+        case "/journal":
+            // The daily X journal (Sources/Journal.swift): ?start=1 camera box + screen/mic recording, ?stop=1 → file + transcript,
+            // ?remind=20:00|off the daily reminder; no query = status.
+            do { text = try Journal.shared.http(path); if text.hasPrefix("error:") { status = "400 Bad Request" } }
+            catch { status = "400 Bad Request"; text = "error: \(error.localizedDescription)" }
         case "/pick", "/copy", "/video", "/record", "/post":
             // Fast paths for files, video and posting (Sources/Files.swift, Video.swift, Post.swift): the file dialog
             // answered in one call, a file on the clipboard, a narrated video, a screen recording, a post on X.
@@ -6262,7 +6290,7 @@ final class ScreenServer {
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /point, /draw, /game, /track, /input, /play, /video, /clear, GET /look, /shot, /wait, /pick, /copy, /record, /post, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
+            text = "use POST /show, /point, /draw, /game, /track, /input, /play, /video, /clear, GET /look, /shot, /wait, /pick, /copy, /record, /journal, /post, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
@@ -6433,6 +6461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         o.agent.warmUp()
         Whisper.shared.warmUp()
+        Journal.shared.startDaily()
         Kokoro.shared.warmUp()
         showAnimated()
         Welcome.shared.watch()   // once a day: the 3D head + today's to-do list, until you say "ready"

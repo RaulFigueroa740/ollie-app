@@ -847,7 +847,8 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
         return last.isEmpty ? "not recording. Start: /record?seconds=15 (&app=Safari for one window)" : "not recording. Last: \(last)"
     }
 
-    func start(app: String, seconds: Double, audio: Bool, out: String?) throws -> String {
+    /// mic: also record the microphone (the journal: his voice, not just the Mac's sound).
+    func start(app: String, seconds: Double, audio: Bool, out: String?, mic: Bool = false) throws -> String {
         lock.lock()
         if stream != nil { lock.unlock(); throw PlayError.msg("already recording; /record?stop=1 ends it") }
         lock.unlock()
@@ -879,6 +880,10 @@ final class ScreenRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: 30)
         cfg.showsCursor = true
         cfg.capturesAudio = audio
+        if mic {
+            cfg.captureMicrophone = true
+            if let m = AVCaptureDevice.default(for: .audio) { cfg.microphoneCaptureDeviceID = m.uniqueID }
+        }
         cfg.queueDepth = 6
 
         let dest: URL
