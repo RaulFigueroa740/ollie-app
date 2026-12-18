@@ -359,7 +359,16 @@ enum Shot {
         let grid = q["grid"] != "0"
         let out = grid || up > 1 ? (grid ? gridded(img, units: r, upscale: up, smooth: true)
                                          : gridded(img, units: .zero, upscale: up, smooth: true)) ?? img : img
-        let path = try save(out)
+        var path = try save(out)
+        // out=<path>: a copy where the brain wants it. The reply is always this text line, never the PNG: the brain
+        // kept running `curl /shot -o x.png` and then Read a "PNG" holding "saved /Users/…" (5 failed Reads, Dec 16-18).
+        if let want = q["out"], !want.isEmpty {
+            let dest = URL(fileURLWithPath: (want as NSString).expandingTildeInPath)
+            try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.copyItem(atPath: path, toPath: dest.path)
+            path = dest.path
+        }
         return "saved \(path) (\(out.width)x\(out.height) px) of \(t.name), screen area \(desc(r))" +
             (grid ? "; grid labels are screen points (every \(Int(step(for: max(r.width, r.height)))))" : "") +
             ". Look at it with the Read tool. Click/drag those screen points with /input. Window: \(desc(t.frame)), pid \(t.pid)."
@@ -380,6 +389,19 @@ enum Shot {
     /// Bumped when the brain is stopped or relaunched: its waits end (a 30 min wait mustn't outlive the task).
     private(set) static var waitGen = 0
     static func cancelWaits() { waitGen &+= 1 }
+
+    /// GET /pause?seconds=N (≤1800): just wait. Claude Code's Bash refuses a command that starts with a long `sleep`
+    /// ("Blocked: standalone sleep 40", "sleep 75 followed by: curl …": 9 refused steps Dec 15-17), and the brain has
+    /// no Monitor tool. Ends early when the brain is stopped or relaunched. Call off the main thread.
+    static func pause(_ q: [String: String]) -> String {
+        let secs = max(0, min(1800, Double(q["seconds"] ?? q["s"] ?? "") ?? 5))
+        let gen = waitGen, end = Date().addingTimeInterval(secs)
+        while Date() < end {
+            if waitGen != gen { return "cancelled: the task that was waiting was stopped" }
+            usleep(200_000)
+        }
+        return "waited \(Int(secs)) s"
+    }
 
     /// GET /wait: until the window (or region) changes by at least `min` of its pixels, then holds still for `settle` s.
     /// stable=1: only wait until it holds still. Call off the main thread.

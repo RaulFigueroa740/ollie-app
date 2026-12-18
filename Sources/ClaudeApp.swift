@@ -47,11 +47,26 @@ enum ClaudeApp {
         // and `open -g` doesn't make Electron build a new one. Then: unhide/unminimize (still background), and if
         // that isn't enough after a few seconds, reopen it for real (that makes a window), then hand the keyboard
         // back to whatever app was in front. Failing to send was worse than a brief swipe.
+        //
+        // Dec 17-18 audit: "Couldn't get it to Claude. The Claude app won't open" (25-49 s tasks, 5 times). Claude had a
+        // window whose page Electron hadn't built an accessibility tree for (15 nodes: "Window:Claude, Group:Claude").
+        // Widening it and toggling AX didn't help, and the reopen gave the keyboard back after 1.2 s, before the page
+        // was up. The brain's own `open -a Claude` (front, and left there) made it readable within 3 s each time. So
+        // now: still unreadable 4 s after the repair (or no window at all), Claude comes forward and stays until it can
+        // be read; then whatever was in front gets the keyboard back.
         func ready(escalated: Bool) {
             let start = Date()
             let screen = primaryScreen()
             var unhid = false
-            var repaired = false
+            var repaired: Date?
+            var forced = escalated
+            var front: NSRunningApplication?
+            var noted = false
+            func giveBack() {
+                guard let f = front, f.bundleIdentifier != bundleID, f.processIdentifier != getpid() else { return }
+                front = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { f.activate() }
+            }
             func check() {
                 DispatchQueue.global(qos: .userInitiated).async {
                     let ok = sidebarReady()
@@ -59,37 +74,38 @@ enum ClaudeApp {
                     let hasWindow = ok || usableWindowCount() > 0
                     // A window that's there but can't be read (it came back too narrow after being closed, so the
                     // sidebar with the Code switcher folded away, or its accessibility tree went stale): widen it,
-                    // open the sidebar and refresh accessibility, all in the background. Reopening doesn't help here.
-                    if !ok && hasWindow && !repaired && Date().timeIntervalSince(start) > 1.0 {
-                        repaired = true
+                    // open the sidebar and refresh accessibility, all in the background.
+                    if !ok && hasWindow && repaired == nil && Date().timeIntervalSince(start) > 1.0 {
+                        repaired = Date()
                         olog("claude app: window there but unreadable (\(windowReport())); repairing it")
                         repairWindows(screen: screen)
                     }
                     DispatchQueue.main.async {
                         let waited = Date().timeIntervalSince(start)
                         if ok {
-                            if escalated || repaired {
-                                olog("claude app: readable after \(repaired ? "repairing" : "reopening") (\(String(format: "%.1f", waited)) s)")
+                            if forced || repaired != nil {
+                                olog("claude app: readable after \(forced ? "bringing it forward" : "repairing") (\(String(format: "%.1f", waited)) s)")
                             }
+                            giveBack()
                             done(true)
-                        } else if !escalated && !hasWindow && waited > 3.5 {
-                            olog("claude app: can't read it in the background (\(windowReport())); reopening it")
-                            let front = NSWorkspace.shared.frontmostApplication
+                        } else if !forced && ((!hasWindow && waited > 3.5)
+                                              || (repaired.map { Date().timeIntervalSince($0) > 4 } ?? false)) {
+                            forced = true
+                            olog("claude app: can't read it in the background (\(windowReport())); bringing it forward")
+                            front = NSWorkspace.shared.frontmostApplication
                             let c = NSWorkspace.OpenConfiguration()
                             c.activates = true
                             NSWorkspace.shared.openApplication(at: url, configuration: c) { _, _ in
-                                DispatchQueue.main.async {
-                                    ready(escalated: true)
-                                    // Give the keyboard back once Claude has made its window.
-                                    if let front, front.bundleIdentifier != bundleID, front.processIdentifier != getpid() {
-                                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { front.activate() }
-                                    }
-                                }
+                                DispatchQueue.main.async { check() }
                             }
-                        } else if waited > 15 {
+                        } else if waited > 24 {
                             olog("claude app: still can't read it (\(windowReport())); sees: \(describeWindows())")
+                            giveBack()
                             done(false)
-                        } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: check) }
+                        } else {
+                            if !noted && waited > 2 { noted = true; olog("claude app: not readable yet (\(windowReport()))") }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: check)
+                        }
                     }
                 }
             }

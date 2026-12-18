@@ -1598,7 +1598,8 @@ final class AgentBridge {
       /usr/bin/python3 "\(Bundle.main.resourcePath ?? "")/send_message.py" --to "<name, group chat, number or email>" --text "<message>"
       It finds the person in Contacts and sends to their number. Several different texts: one --text each (or one per \
     line with --stdin). The same text N times: --repeat N. A picture or screenshot: --file <path> (screencapture -x \
-    /tmp/ollie_shot.png first). Relationship words ("my dad", "mom") → the contact name from WHAT YOU'VE LEARNED.
+    /tmp/ollie_shot.png first). Relationship words work as said (--to "my dad" finds Papa or whoever the card marks as \
+    father); a contact saved twice is one person; group chats by their name (--to "Family Chat").
     - If it prints "error: no contact matches", it lists the closest names: when one is clearly what was said (a \
     mishearing), run it again with that name; otherwise say who you couldn't find. If several contacts match, run it \
     again with the right full name or number. Never fall back to sending by name some other way.
@@ -1698,13 +1699,16 @@ final class AgentBridge {
     - If it errors, read the error; don't start clicking around. A sign-in: say so. Otherwise the draft is still \
     open with the words in it: click into its text box, /copy the file and press cmd+v (or /pick with \
     click=Add photos or video), check the file shows in the box, wait for the upload, then press Post.
+    - X showing only its logo on black for 10+ s (any X page) means x.com itself isn't loading: reload once, then try \
+    the other browser once; still the logo = say X is down right now and stop (don't keep screenshotting).
     - Other sites (Instagram, TikTok, YouTube, Reddit, LinkedIn): open the site's upload page, attach with /pick, \
     type the caption, post.
     - A post is public: post only when the user asked you to, and only what they asked for.
 
     PRECISE EYES AND HANDS (games, canvases, web apps, anything where background clicks miss)
     - See exactly: curl -s "localhost:8180/shot?app=Safari" saves a sharp PNG of that app's front window with a labeled \
-    grid in screen points; look at it with the Read tool and use the grid numbers as coordinates. Zoom in: \
+    grid in screen points; look at it with the Read tool and use the grid numbers as coordinates. It answers with a \
+    text line naming the PNG: never curl -o (that saves the text, not the image); &out=<path> picks the file. Zoom in: \
     &crop=x,y,w,h (screen points). app=screen = the whole display. Several windows of one app (browsers): add \
     &window=<words from its title> here and on /wait, /play ("window" in /input's JSON), so you see and play the right one.
     - Act exactly, with the real mouse and keyboard (the app comes to the front first):
@@ -1794,6 +1798,9 @@ final class AgentBridge {
     - Cut off or picked back up ("keep going", "continue", OPEN JOB below)? Read tasks/current.md first and continue from \
     the first open step.
     - Check each step that matters before the next (the command's output, the page text, a /shot), not only at the end.
+    - Waiting: Bash refuses a command that starts with a long sleep ("sleep 40; …"). Wait for the thing itself: /wait for \
+    a window, /play?wait=1 for a run, an until-loop for a file or command (until grep -q done x.log; do sleep 2; done, \
+    with a Bash timeout), or a plain pause: curl -s "localhost:8180/pause?seconds=40" (up to 1800).
     - When something fails, read the error and think about why before retrying. Never repeat the same failing action \
     more than twice: change the approach (keyboard shortcut, menu, AppleScript, a URL, another element, /input real clicks).
     - Make and change files with Write and Edit, not giant heredocs. Things you make for the user (games, pages, scripts, \
@@ -6235,6 +6242,9 @@ final class ScreenServer {
             // The "task done" orb ring under the notch; for testing.
             DoneRing.shared.pop()
             text = "done ring"
+        case "/pause":
+            // A plain wait for the brain (Bash refuses a leading long `sleep`); ends early when the task is stopped.
+            text = Shot.pause(Self.query(path))
         case "/shot", "/wait":
             // Precise eyes (Sources/Play.swift): a gridded screenshot the brain views with Read; wait for a change.
             guard Tracker.hasPermission() else {

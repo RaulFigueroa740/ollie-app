@@ -122,18 +122,54 @@ enum Poster {
             return out
         }
 
-        // 2. Wait for the box to load (its media button is the sign).
+        /// The page shows nothing but the site's splash (X's logo on black): no text, links or buttons in the page.
+        /// Dec 18: x.com sat on that screen in Safari and Chrome for minutes; the brain spent 2 minutes on screenshots.
+        func splash(_ nodes: [AXQ.Node]) -> Bool {
+            guard let i = nodes.firstIndex(where: { $0.role == "AXWebArea" }) else { return false }
+            let d = nodes[i].depth
+            var content = 0
+            for n in nodes[(i + 1)...] {
+                if n.depth <= d { break }
+                if ["AXStaticText", "AXLink", "AXButton", "AXTextArea", "AXTextField"].contains(n.role) { content += 1 }
+            }
+            return content < 3
+        }
+
+        // 2. Wait for the box to load (its media button is the sign). Stuck on the splash: reload once.
         var nodes: [AXQ.Node] = []
         var mediaButton: AXQ.Node?
         var deadline = Date().addingTimeInterval(20)
+        var reloaded = false
         while Date() < deadline {
             nodes = snapshot()
             mediaButton = AXQ.find(nodes, site.media)
             if mediaButton != nil { break }
+            if !reloaded, Date().timeIntervalSince(started) > 9, splash(nodes) {
+                reloaded = true
+                // The browser's own Reload button, over Accessibility (no keys, no pointer); else open the link again.
+                if let r = nodes.first(where: { $0.role == "AXButton" && AXQ.norm($0.name + " " + $0.alt).contains("reload") }),
+                   AXQ.press(r.el) {
+                    olog("post: \(site.name) stuck on its loading screen; pressed Reload")
+                } else {
+                    olog("post: \(site.name) stuck on its loading screen; opening it again")
+                    DispatchQueue.main.async {
+                        let cfg = NSWorkspace.OpenConfiguration()
+                        cfg.activates = true
+                        NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: cfg)
+                    }
+                }
+                deadline = Date().addingTimeInterval(14)
+            }
             usleep(400_000)
         }
         guard mediaButton != nil else {
             let signIn = nodes.contains { AXQ.norm($0.name).contains("sign in") || AXQ.norm($0.name).contains("log in") }
+            if !signIn, splash(nodes) {
+                throw PlayError.msg("\(site.name) is stuck on its own loading screen (just its logo) in \(appName), even after " +
+                    "a reload: the site isn't loading right now, not something Ollie can fix. Nothing was posted. Try " +
+                    "browser=\(appName == "Safari" ? "Google Chrome" : "Safari") once; if that's stuck too, tell the user X " +
+                    "is down and to try later")
+            }
             let seen = AXQ.names(nodes)
             throw PlayError.msg(signIn ? "\(site.name) wants a sign-in in \(appName) first"
                 : "\(site.name)'s compose box didn't load in \(appName)" + (seen.isEmpty ? "" : ". I can see: \(seen)"))

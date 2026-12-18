@@ -317,6 +317,15 @@ enum FilePicker {
     }
 
     /// GET /pick. Call off the main thread.
+    /// The dialog didn't take the file. On Dec 16 the same pick went through on the next try 2 times out of 2 (the
+    /// dialog was still settling), and "wrong kind of file" sent the brain off converting files. So: what to do.
+    static func refused(_ appName: String, _ path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        return "\(appName)'s file dialog didn't take \(name) (its Open/Upload button stayed off; the dialog was cancelled). " +
+            "Run the same /pick once more: it usually goes through the second time. If it fails again the page doesn't " +
+            "accept .\((path as NSString).pathExtension.lowercased()) files: use a PNG/JPG picture or an MP4 video instead"
+    }
+
     static func http(_ path: String) throws -> String {
         let q = ScreenServer.query(path)
         let files = ScreenServer.queryAll(path, "file") + ScreenServer.queryAll(path, "path")
@@ -503,7 +512,7 @@ enum FilePicker {
         guard pressed else {
             let b = buttons(app)
             trace.append(b.ok == nil ? "no OK button found" : "\(b.ok!.name) stayed off")
-            throw fail("\(appName)'s file dialog wouldn't take \((paths[0] as NSString).lastPathComponent) (wrong kind of file for this page, or it's greyed out)")
+            throw fail(Self.refused(appName, paths[0]))
         }
 
         // Done when the dialog is gone, seen three times in a row (a busy app not answering doesn't count).
@@ -522,7 +531,7 @@ enum FilePicker {
                 return "picked \(what) in \(appName)'s file dialog"
             }
         }
-        throw fail("\(appName)'s file dialog wouldn't take \((paths[0] as NSString).lastPathComponent) (wrong kind of file for this page, or it's greyed out)")
+        throw fail(Self.refused(appName, paths[0]))
     }
 
     // MARK: /copy

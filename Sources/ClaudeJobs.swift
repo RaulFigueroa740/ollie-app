@@ -79,7 +79,7 @@ final class ClaudeJobs {
         if !paths.isEmpty {
             text += "\n\n" + (paths.count == 1 ? "File: " : "Files:\n") + paths.map { paths.count == 1 ? $0 : "- \($0)" }.joined(separator: "\n")
         }
-        guard Self.openClaude() else { return (false, "error: couldn't open the Claude app") }
+        guard Self.openClaude() else { return (false, Self.openError) }
         ClaudeApp.ensureCodeTab()
         var projects = ClaudeApp.projects()
         guard !projects.isEmpty else { return (false, "error: can't read Claude's sidebar (is the Code tab showing?)") }
@@ -171,11 +171,20 @@ final class ClaudeJobs {
     }
 
     /// Open Claude if it isn't (without bringing it forward) and wait until its sidebar can be read.
+    /// What the brain gets when Claude can't be read: it used to retry the same send 2-3 times (15-20 s each).
+    static var openError: String {
+        ClaudeApp.running == nil
+            ? "error: couldn't open the Claude app. Nothing was sent."
+            : "error: the Claude app is running but its window can't be read, even brought to the front for 24 s. " +
+              "Nothing was sent. Don't retry now: tell the user Claude's window isn't responding (clicking into it " +
+              "or reopening Claude fixes it), then send again when they say."
+    }
+
     private static func openClaude() -> Bool {
         let sem = DispatchSemaphore(value: 0)
         var ok = false
         DispatchQueue.main.async { ClaudeApp.open(activate: false) { r in ok = r; sem.signal() } }
-        return sem.wait(timeout: .now() + 20) == .success && ok
+        return sem.wait(timeout: .now() + 30) == .success && ok   // ClaudeApp.open gives up at 24 s
     }
 
     // MARK: following jobs
@@ -522,7 +531,7 @@ final class ClaudeJobs {
         case "/claude/status", "/claude":
             return ("200 OK", status(full: qy["full"] != nil))
         case "/claude/projects":
-            guard Self.openClaude() else { return ("400 Bad Request", "error: couldn't open the Claude app") }
+            guard Self.openClaude() else { return ("400 Bad Request", Self.openError) }
             ClaudeApp.ensureCodeTab()
             let ps = ClaudeApp.projects()
             let current = ClaudeApp.currentChat()
@@ -540,7 +549,7 @@ final class ClaudeJobs {
             }
             let mm = m.flatMap { ClaudeMode.modelName($0) }, ee = e.flatMap { ClaudeMode.effortName($0) }
             guard mm != nil || ee != nil else { return ("400 Bad Request", "error: give model (Opus, Sonnet, Haiku) and/or effort (low, medium, high, max)") }
-            guard Self.openClaude() else { return ("400 Bad Request", "error: couldn't open the Claude app") }
+            guard Self.openClaude() else { return ("400 Bad Request", Self.openError) }
             let r = ClaudeApp.setModel(mm, effort: ee)
             let ok = (mm == nil || r.model) && (ee == nil || r.effort)
             return (ok ? "200 OK" : "400 Bad Request", ok ? "set \([mm, ee].compactMap { $0 }.joined(separator: ", ")) on the open chat" : "error: couldn't change it in the model menu (model set: \(r.model), effort set: \(r.effort))")
