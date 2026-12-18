@@ -17,7 +17,12 @@ which cost a wasted step each time, so the label is moved to where Cua wants it.
 
 Clicks that miss are retried here, so the brain never spends a model step (1.5-4 s) on them (Dec 16):
 - "session 'Ollie' has ended": Cua never revives an ended name by itself, and that error cost 60+ failed steps in
-  the log. The session is started again (cursor settings re-applied) and the call re-sent.
+  the log. The session is started again (cursor settings re-applied) and the call re-sent. Dec 17: that still
+  failed 80 more times, because Cua then refused start_session too ("session is not available to this transport").
+  Cua refuses for as long as the connection that last owned the name is open, even after that connection ended
+  it. So now (1) a read every two quiet minutes keeps the session from being ended for idleness, (2) starting is
+  retried while the old owner goes away (6 s for a call, 12 s at setup: the cursor settings were silently dropped
+  then), and (3) if it never does, the proxy works under a stand-in name and renames the brain's calls (`claim`).
 - "element_token is stale": the window was read again since. The element is found again by its line in the old tree
   (role, label, id) in a fresh read of the same window, and the call is re-sent with the new token.
 - In a run_steps batch, a click followed by another click on an element already known skips Cua's 300 ms wait for
@@ -38,9 +43,10 @@ import threading
 import time
 
 SESSION = os.environ.get("OLLIE_CUA_SESSION", "Ollie")  # override only for testing
+NAME = [SESSION]  # the name Cua is told: SESSION, or a stand-in when Cua won't give SESSION back (see claim)
 SETUP = [
-    ("set_agent_cursor_enabled", {"session": SESSION, "enabled": True}),
-    ("set_agent_cursor_motion", {"session": SESSION, "idle_hide_ms": 0}),
+    ("set_agent_cursor_enabled", {"enabled": True}),
+    ("set_agent_cursor_motion", {"idle_hide_ms": 0}),
 ]
 KEEPALIVE = float(os.environ.get("OLLIE_CUA_KEEPALIVE", "120"))  # seconds of quiet before a keep-alive read
 PREFS = os.environ.get("OLLIE_CURSOR_PREFS",
@@ -305,7 +311,7 @@ def read_prefs():
 
 
 def main():
-    child = subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    ch = [subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)]  # the live cua-driver
     out = sys.stdout.buffer
     out_lock = threading.Lock()
     lock = threading.Lock()
@@ -314,29 +320,33 @@ def main():
     meta = {}  # the brain's request `_meta` (protocol version, client), copied onto our own calls
     asked = {}  # id of a brain tools/call -> [request line, retries]
     counter = [0]
+    closing = [False]  # the brain closed the connection
     active = [time.time()]  # when the session last did something (a brain call, or our keep-alive)
 
     def send_child(data: bytes):
         with lock:
-            child.stdin.write(data)
-            child.stdin.flush()
+            ch[0].stdin.write(data)
+            ch[0].stdin.flush()
 
     def call(tool, args, wait=0.0):
         """One of our own tools/call requests; its reply never reaches the brain."""
         counter[0] += 1
         rid = f"ollie-cursor-{counter[0]}"
         ev = threading.Event()
-        waiting[rid] = ev
+        if wait:
+            waiting[rid] = ev  # only a reply someone waits for is kept (every cursor move's reply used to pile up)
         params = {"name": tool, "arguments": args}
         if meta:
             params["_meta"] = meta  # the 2026 MCP era: every request says its protocol version and client
         req = {"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": params}
         try:
             send_child((json.dumps(req) + "\n").encode())
-        except (BrokenPipeError, OSError):
+        except (BrokenPipeError, OSError, ValueError):
+            waiting.pop(rid, None)
             return
         if wait:
             ev.wait(wait)
+            waiting.pop(rid, None)
             return replies.pop(rid, None)
 
     def result_text(msg):
@@ -347,13 +357,44 @@ def main():
             text += " " + json.dumps(msg["error"])
         return text, bool(res.get("isError")) or "error" in msg
 
-    def revive():
-        """Start session Ollie again and put its cursor back as it was."""
-        r = call("start_session", {"session": SESSION}, wait=5)
-        for tool, args in SETUP:
-            call(tool, args)
-        apply_prefs(read_prefs() or {}, None)
-        log("session ended: started it again" + ("" if r else " (no reply)"))
+    def started(r):
+        return r is not None and not result_text(r)[1]
+
+    claim_lock = threading.Lock()
+
+    def claim(patience):
+        """Make the session ours: start it, trying for `patience` seconds while Cua refuses, then put the cursor
+        back as it was. Cua refuses ("session is not available to this transport") for as long as the connection
+        that last owned the name is still open, also after that connection ended the name; then every call here
+        failed with "has ended" (reproduced Dec 17: that pair was 100+ failed steps in the log). If the old owner
+        doesn't go away in time, work under a stand-in name it never owned (same letters plus an invisible
+        character, so the cursor's label reads the same); brain calls are renamed on their way through."""
+        with claim_lock:
+            end = time.time() + patience
+            while not closing[0]:
+                r = call("start_session", {"session": NAME[0]}, wait=3)
+                if started(r):
+                    break
+                if time.time() >= end:
+                    if len(NAME[0]) - len(SESSION) >= 4:
+                        log("no session name could be started: " + (result_text(r)[0][:120] if r else "no reply"))
+                        return False
+                    NAME[0] += "\u200b"
+                    log(f"'{SESSION}' is held by another connection: using a stand-in name")
+                    continue
+                time.sleep(0.4)
+            for tool, args in SETUP:
+                call(tool, dict(args, session=NAME[0]))
+            apply_prefs(read_prefs() or {}, None)
+            return True
+
+    def renamed(line):
+        """A brain line with the session name swapped for the stand-in, when one is in use."""
+        if NAME[0] == SESSION or b'"session"' not in line:
+            return line
+        new = json.dumps(NAME[0]).encode()
+        old = json.dumps(SESSION).encode()
+        return line.replace(b'"session":' + old, b'"session":' + new).replace(b'"session": ' + old, b'"session": ' + new)
 
     def refresh_tokens(req):
         """New tokens for the stale ones in this request, from a fresh read of each window. {} = none found."""
@@ -368,12 +409,12 @@ def main():
             info = snapshots.get(snap)
             if not info or not info.get("pid"):
                 continue
-            args = {"pid": info["pid"], "session": SESSION, "include_screenshot": False}
+            args = {"pid": info["pid"], "session": NAME[0], "include_screenshot": False}
             if info.get("window_id"):
                 args["window_id"] = info["window_id"]
             r = call("get_window_state", args, wait=8)
-            if r and f"session '{SESSION}' has ended" in result_text(r)[0]:
-                revive()
+            if r and f"session '{NAME[0]}' has ended" in result_text(r)[0] and claim(6):
+                args["session"] = NAME[0]
                 r = call("get_window_state", args, wait=8)
             if not r:
                 continue
@@ -391,8 +432,11 @@ def main():
         line, first = asked[rid][0], asked[rid][2]
         try:
             req = json.loads(line)
-            if kind == "session":
-                revive()
+            if kind in ("busy", "session"):
+                # busy: the old brain's connection still owns the name for a moment after a relaunch.
+                # session: the name was ended (idle, or by its old owner).
+                if not claim(6):
+                    raise ValueError("no session")
             else:
                 mapping = refresh_tokens(req)
                 if not mapping:
@@ -401,7 +445,7 @@ def main():
                 params["arguments"] = remap(params.get("arguments"), mapping)
                 log(f"stale token: re-found {len(mapping)} element(s), retrying {params.get('name')}")
                 line = (json.dumps(req) + "\n").encode()
-            send_child(line)
+            send_child(renamed(line))
         except Exception as e:  # anything goes wrong: the brain gets the original error, as before
             log(f"recover {kind}: {e!r}")
             asked.pop(rid, None)
@@ -411,7 +455,7 @@ def main():
 
     def needs_recovery(line):
         """'session' / 'stale' when this brain reply is an error the proxy can fix, else None."""
-        if b"has ended" not in line and b"stale" not in line:
+        if b"has ended" not in line and b"stale" not in line and b"live on another connection" not in line:
             return None, None
         if reply_id(line) not in asked:
             return None, None
@@ -424,14 +468,16 @@ def main():
             return None, None
         done = asked[rid][1]
         text, err = result_text(msg)
-        if f"session '{SESSION}' has ended" in text and "session" not in done:
+        if f"session '{NAME[0]}' has ended" in text and "session" not in done:
             return rid, "session"
+        if f"session '{NAME[0]}' is live on another connection" in text and "busy" not in done:
+            return rid, "busy"
         if "element_token is stale" in text and "stale" not in done \
                 and ("0 step(s) ran before it" in text or "run_steps" not in text):
             return rid, "stale"
         return None, None
 
-    def pump_out():
+    def pump_out(child):
         for line in child.stdout:
             if b"ollie-cursor-" in line[:200]:
                 try:
@@ -469,7 +515,7 @@ def main():
                 out.write(line)
                 out.flush()
 
-    reader = threading.Thread(target=pump_out, daemon=True)
+    reader = threading.Thread(target=pump_out, args=(ch[0],), daemon=True)
     reader.start()
 
     def apply_prefs(p, last):
@@ -477,33 +523,33 @@ def main():
         motion = p.get("motion")
         if isinstance(motion, dict) and (last is None or motion != last.get("motion")):
             args = dict(motion)
-            args["session"] = SESSION
+            args["session"] = NAME[0]
             args["idle_hide_ms"] = 0  # never hide (see SETUP)
             call("set_agent_cursor_motion", args)
         badge = p.get("badge")
         if isinstance(badge, bool) and (last is None or badge != last.get("badge")):
-            call("set_agent_cursor_badge", {"session": SESSION, "show_session_label": badge})
+            call("set_agent_cursor_badge", {"session": NAME[0], "show_session_label": badge})
         return p
 
     def preview(path):
         # Waits for each move to land before the next, so the motion style shows whole.
         for pt in path[:8]:
             if isinstance(pt, list) and len(pt) == 2:
-                call("move_cursor", {"session": SESSION, "x": pt[0], "y": pt[1]}, wait=5)
+                call("move_cursor", {"session": NAME[0], "x": pt[0], "y": pt[1]}, wait=5)
                 time.sleep(0.25)
 
     def watch_prefs():
         last = apply_prefs(read_prefs() or {}, None)
         seen_preview = last.get("preview", 0)
         stamp = None
-        while child.poll() is None:
+        while not closing[0]:
             time.sleep(0.4)
             # Cua ends a session that did nothing for five minutes, and the brain's next call then failed with
             # "session 'Ollie' has ended" (and its own start_session with "not available to this transport"): 100+
             # failed steps on Dec 16-17, each a wasted model step. A cheap read every two minutes keeps it alive.
             if time.time() - active[0] > KEEPALIVE:
                 active[0] = time.time()
-                call("get_agent_cursor_state", {"session": SESSION})
+                call("get_agent_cursor_state", {"session": NAME[0]})
             try:
                 st = os.stat(PREFS)
                 now = (st.st_mtime_ns, st.st_size)
@@ -534,15 +580,22 @@ def main():
         except OSError as e:
             log(f"mover: {e!r}")
             return
-        while child.poll() is None:
+        while not closing[0]:
             try:
                 data, _ = sock.recvfrom(2048)
                 o = json.loads(data)
-                call("move_cursor", {"session": SESSION, "x": float(o["x"]), "y": float(o["y"])})
+                call("move_cursor", {"session": NAME[0], "x": float(o["x"]), "y": float(o["y"])})
             except (ValueError, KeyError, TypeError, OSError):
                 continue
 
-    started = [False]
+    def setup():
+        # An ended session name stays ended in Cua's daemon (across brain relaunches) until started again. And right
+        # after a relaunch the old brain's connection can still own the name for a moment: Cua then refuses
+        # start_session and the cursor settings ("session is live on another connection"), so try until it's ours.
+        claim(12)
+        watch_prefs()
+
+    begun = [False]
     try:
         for line in sys.stdin.buffer:
             line = fix_batch(line)
@@ -551,7 +604,7 @@ def main():
                 try:
                     m = json.loads(line)
                     if m.get("id") is not None and (m.get("params") or {}).get("name") != "ToolSearch":
-                        asked[m["id"]] = [line, set(), None]
+                        asked[m["id"]] = [line, set(), None, time.time()]
                         if len(asked) > 200:
                             for k in list(asked)[:100]:
                                 asked.pop(k, None)
@@ -575,29 +628,26 @@ def main():
                     meta.update(((json.loads(line).get("params") or {}).get("_meta")) or {})
                 except (ValueError, AttributeError, TypeError):
                     pass
-            send_child(line)
+            send_child(renamed(line))
             # Set up once the connection is open. The old MCP handshake ends with notifications/initialized; the
             # 2026 era (Claude Code 2.1.3+) has no handshake and starts with server/discover, so this never ran
             # there (Dec 16): the cursor kept Cua's defaults (slow, hides when idle) and the user's settings.
-            if not started[0] and (b"notifications/initialized" in line or b'"server/discover"' in line
-                                   or b'"tools/list"' in line or b'"tools/call"' in line):
-                started[0] = True
-                # An ended session name stays ended in Cua's daemon (across brain relaunches) until started again.
-                call("start_session", {"session": SESSION})
-                for tool, args in SETUP:
-                    call(tool, args)
-                threading.Thread(target=watch_prefs, daemon=True).start()
+            if not begun[0] and (b"notifications/initialized" in line or b'"server/discover"' in line
+                                 or b'"tools/list"' in line or b'"tools/call"' in line):
+                begun[0] = True
+                threading.Thread(target=setup, daemon=True).start()
                 threading.Thread(target=mover, daemon=True).start()
-    except (BrokenPipeError, OSError, KeyboardInterrupt):  # Claude Code ends MCP servers with SIGINT
+    except (BrokenPipeError, OSError, KeyboardInterrupt, ValueError):  # Claude Code ends MCP servers with SIGINT
         pass
     finally:
+        closing[0] = True
         try:
-            child.stdin.close()
+            ch[0].stdin.close()
         except OSError:
             pass
-    child.wait()
+    ch[0].wait()
     reader.join(timeout=2)
-    sys.exit(child.returncode or 0)
+    sys.exit(ch[0].returncode or 0)
 
 
 if __name__ == "__main__":

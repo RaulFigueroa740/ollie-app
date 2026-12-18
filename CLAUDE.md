@@ -25,6 +25,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   settings…). Logged to history.jsonl (`"quick": true`) and passed to the brain with the next ask as a
   "[Done instantly by Ollie's quick path …]" note (`quickDone`), so "close it" still knows "it". Owner-only sites (school
   portal, Vega) are skipped on other Macs. `Ollie --quick-test` checks the matching (nothing is run).
+  Added in the Dec 17 audit (from history.jsonl: these still went to the brain at 2–15 s each): **full screen** ("full
+  screen it", "make it full screen", "exit full screen" → the front app's focused window, `AXFullScreen` over AX,
+  `Quick.setFullScreen`; also as a tail, "pull up X and full screen it", "open the camera, full screen", which waits up
+  to 4 s for the window); **saved games** ("pull up the drifting game" → the newest file in `~/Documents/Ollie/games`
+  whose name has the words, the brain's "before/backup" copies skipped; the ask must say "game"); more lead-ins and tails
+  ("okay, also pull up…", "hello, pull up X", "pull up YouTube. Yeah."), and "pull up, exit" = X (Whisper's usual slip).
 - *No cold brain when you speak*: a conversation that passed 60k tokens is replaced 1.5 s after its reply, and an idle one
   after 15 minutes (`freshenWhenIdle`), not at the next ask (that cost seconds, once 14 s+, re-reading a long uncached
   prompt). `ollie.lastActivity` is saved, so a launch after a long break starts fresh too.
@@ -51,6 +57,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
     Pick them in menu → Model (Presets / Model / Effort), with the notch panel's model and effort chips (tap to cycle), or by
     voice (`Ollie.spokenBrain`, short asks only): "switch to Opus", "effort high", "Opus max effort", "turbo mode".
     A change relaunches the brain with `--resume` (one relaunch for model + effort); mid-task it waits for the task to end.
+    The relaunch waits 0.7 s for the taps to stop (`settingsTimer`; tapping through the chips made 9 launches in 6 s);
+    an ask sent in that window relaunches at once (`settingsStale`).
   - `--system-prompt` (`AgentBridge.persona`): replaces Claude Code's large default prompt.
   - `--tools Bash,ToolSearch,Read,Write,Edit`, with the same in `--allowedTools` plus `mcp__cua-driver`: any shell command
     runs without a permission prompt (there's no way to answer one by voice). The persona's ask-first
@@ -178,6 +186,21 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   on a known token gets `post_action_wait: none` (Cua's 300 ms wait for a new window). Ollie moves this cursor too: UDP
   `{"x","y"}` to the port in `cursor.port` (data dir) → `move_cursor` (overlay only; `SmartClick.showCursor`).
   Test: a stdio MCP client through the proxy (initialize, get_window_state twice, click with the old token; end_session then click).
+  **Dec 17 audit:** "session 'Ollie' has ended" still reached the brain 80+ times after that fix, each followed by the
+  brain's own `start_session` failing with "session is not available to this transport" (2+ wasted model steps a task).
+  Reproduced: Cua refuses `start_session` for as long as the connection that last owned the name is open, even after
+  that connection ended it (or Cua ended it for 5 idle minutes). So a lingering owner (the old brain's connection, or
+  another Claude session that used the name "Ollie"; a dozen `cua-driver mcp` connections were open) left the new
+  brain with "has ended" forever. The proxy now (`claim`): (1) *keep-alive*: `get_agent_cursor_state` after 2 quiet
+  minutes (`OLLIE_CUA_KEEPALIVE` seconds; `get_session` does not count as activity, checked); (2) *waits for the old
+  owner*: start_session retried for 6 s on a failed call ("has ended" or "live on another connection"), 12 s at
+  setup (the cursor settings used to be silently lost there), then the call is re-sent; (3) *stand-in name*: if the
+  owner never goes, it works under "Ollie" + an invisible character (the cursor label reads the same) and renames
+  the session in the brain's calls on the way through (`renamed`). Tested on throwaway labels (`OLLIE_CUA_SESSION`):
+  owner gone after 3 s → the call answered in 3 s; owner never gone → answered under the stand-in. Replies to the
+  proxy's own un-awaited calls (every cursor move) are no longer kept forever. Proxy log lines are in Claude Code's
+  MCP log only when it captures stderr; the errors themselves
+  show in `~/Library/Caches/claude-cli-nodejs/-Users-…-Application-Support-Ollie/mcp-logs-cua-driver/`.
 - **Ears and mouth (`VoiceIO`):** a single `AVAudioEngine` with voice processing (echo
   cancellation) on the input. Speech: `AVSpeechSynthesizer.write`, converted to 48 kHz mono and
   played through an `AVAudioPlayerNode` on the same engine, so the mic cancels it.
@@ -216,7 +239,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   127.0.0.1:8180. Two kinds, by what's shown:
   - Lists and data: `POST /show` JSON `{title, subtitle, items, position, seconds, style}` → a plain card (`PlainCardView`:
     solid dark box, white text, gray bullets, no theme/orb/gradient/glow) in a small non-activating panel (click to dismiss;
-    `seconds` defaults to enough time to read, 0 = until clicked). `style:"themed"` gives the old themed card (`ShowCardView`),
+    `seconds` defaults to enough time to read, 0 = until clicked).
+    **Only this Mac's own tools may call the server** (Dec 17 audit): a request with a non-local `Host`, an `Origin`
+    that isn't localhost/127.0.0.1, or `Sec-Fetch-Site: cross-site` gets 403 (`ScreenServer.refusal`). Before, any web
+    page open in a browser could `fetch("http://127.0.0.1:8180/ask", …)` and have Ollie run its words (shell commands
+    included, no prompt anywhere). curl, the brain and Ollie's own pages (served from this port) are unaffected. `style:"themed"` gives the old themed card (`ShowCardView`),
     only when the user asks. The persona tells the agent every graphic is simple by default: no "AI slop" (gradients, glows, glass, sparkles, emoji).
   - Everything else (labels, drawings, a stick figure waving, any animation): `POST /draw?seconds=N` with an HTML body
     the agent writes (SVG/CSS/JS). It's loaded into a transparent, click-through, full-screen `WKWebView`, with nothing
@@ -764,8 +791,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 ## Layout
 
 - `Sources/main.swift`: the app, except Claude mode (`build.sh` compiles `Sources/*.swift`). Sections in order: state/colors · VoiceIO · AgentBridge
-  (+ `describe`, which turns tool calls into chat chips) · Ollie (coordinator) · OrbView/Waveform · panel chrome ·
-  chat rows · FullView · CompactView · open/close animation (IrisReveal, OrbPop, Shockwave) ·
+  (+ `describe`, which turns tool calls into chat chips) · Ollie (coordinator) · OrbView · panel chrome ·
+  NotchView · open/close animation (NotchReveal, Shockwave) ·
   FnKeyWatcher · OrbCursor (unused) · ScreenShow/ScreenServer · AppDelegate (panel, menu bar, hotkey).
 - `Sources/ClaudeApp.swift`: Claude desktop driver (Accessibility), fuzzy name matching, transcript watcher, spoken digest.
 - `Sources/Eyes.swift`: camera hand gestures: the camera, the onboarding's plumbing, what each gesture does.
@@ -819,7 +846,10 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - When you change shared code, make sure both build: `./build_local.sh` doesn't touch Ollie.app.
 
 - Log: `~/Library/Logs/Ollie.log`: launch with Accessibility and Input Monitoring status, key tap and HID status,
-  each talk-key down/up, and what was heard (chars, mic buffers, peak level).
+  each talk-key down/up, and what was heard (chars, mic buffers, peak level). `olog` keeps the file open (it used to
+  open, seek and close it per line) and starts a new one past 8 MB (the old one is kept as `Ollie.log.1`).
+- history.jsonl only grows: read its end (`Memory.recentEpisodes(n)`) or count its lines (`Memory.episodeCount()`),
+  never parse all of it on the main thread (the after-every-task learner check and each fresh conversation did).
 - Wispr Flow and Pearl (dictation apps) are installed. Pearl's key hook can block keys but only ever blocks
   Space and Escape. Neither is what hides Fn.
 - Screenshot only Ollie's window: get its id with CGWindowListCopyWindowInfo (owner "Ollie"),
@@ -849,7 +879,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   rolls and bounces off the edges with a squish, hops, spins then gets dizzy, smiles, winks, looks around, naps (floating z's).
   Click-through; any state change (Fn, a task, speaking) brings the orb back to its spot and the text back.
   `NotchReveal` grows a mask from the notch's own size to the strip and shrinks it back on hide. The old chat window
-  (`FullView`, `CompactView`, `IrisReveal`) is unused. Macs without a notch get a 24 pt top-center island.
+  (`FullView`, `CompactView`, `IrisReveal`, `ItemRow`, … 480 lines) was removed in the Dec 17 audit. Macs without a notch get a 24 pt top-center island.
   With sound off (`Ollie.notchChat`: muted and there's a conversation), the strip grows by `NotchView.chatHeight` and shows
   the back-and-forth (your messages right, Ollie's left, newest at the bottom, auto-scrolling); the line under it then says
   "Sound off · hold Fn to talk" or the live status. It folds back 10 s after the last message (`chatAwake`; not while
