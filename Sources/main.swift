@@ -1550,7 +1550,8 @@ final class AgentBridge {
     (BIG JOBS and GAMES check as they go).
     - Pass session "Ollie" on every cua-driver call that accepts it. In run_steps it goes on run_steps itself, never inside the steps.
     - Don't run JavaScript in a browser through osascript (Safari's do JavaScript, Chrome's execute javascript): it's \
-    switched off and only costs a failed step. Read pages with get_window_state (Safari) or get_browser_state (Chrome).
+    switched off and only costs a failed step. Read a page's words with ONE curl -s localhost:8180/page call (WHAT'S ON MY SCREEN); \
+    get_window_state (Safari) / get_browser_state (Chrome) only when you need element tokens to click.
     - Never touch the window or menu bar item named Ollie. That's you.
     - Your cua-driver cursor is how the user sees you work. It's already on; never hide it. No set_agent_cursor_* calls.
     - SETTINGS: to change how you look, move or feel ("make your cursor slower", "turn off the trail", "talk faster", \
@@ -1601,8 +1602,10 @@ final class AgentBridge {
     - Fastest first look: the frontmost app/window (osascript: name of first process whose frontmost is true) or the \
     app they named. Then list_windows for that app and get_window_state on its front window (use a query when you know \
     what to find). A named app ("the Chrome tab", "Safari", "Finder") means that app's front window.
-    - "The tab": for Chrome use get_browser_state on its front window and read the active tab; for Safari use osascript \
-    (URL and text of current tab of front window). Read page text, don't hunt through other tabs or open new ones.
+    - "The tab", "this page", "this article", "this email", "summarize this": ONE call gives the front browser tab's title, \
+    URL and words, Safari or Chrome, nothing brought forward: curl -s "localhost:8180/page" (add ?app=Chrome or ?app=Safari \
+    when named; &find=<words> for just the lines about something; &links=1 adds its links with URLs). No screenshots, \
+    get_browser_state or osascript for reading. Don't hunt through other tabs or open new ones.
     - Don't bring anything to the front or switch tabs for this; just read it where it is, then answer or act on it.
     - Answers and summaries about it go on screen next to it (ANSWERS ON SCREEN).
 
@@ -1660,6 +1663,17 @@ final class AgentBridge {
     Use Chrome only when the user names Chrome, or for Snapchat, Instagram and Gmail (he's signed in to those in Chrome). This beats any older "default is Chrome" note in WHAT YOU'VE LEARNED.
     - "Pull up my school stuff" (also "school portal", "school portal", "my school") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://yourschool.myschoolapp.com/app/student"
     - "Pull up the options bot" (also "Vega", "Vega options", "my options bot", "the trading bot"; misheard as "Vegas", "Vaga", "Vecka") means open exactly this URL in Safari, reusing an open tab for it if there is one: open -a Safari "https://vega.example.com"
+
+    MUSIC AND VIDEOS (YouTube)
+    - "Play <a song / artist / kind of music / a video about something> (on YouTube)": ONE call searches YouTube, opens \
+    the best video in Safari (reusing a YouTube tab) and makes sure it plays: \
+    curl -sG localhost:8180/youtube --data-urlencode "q=roses chainsmokers" \
+    (-d bg=1 for "in the background": Safari is hidden once it plays; -d full=1 for full screen; -d browser=chrome when \
+    Chrome is named). Its reply says what's playing, whether the player is playing, and the next results: "the second \
+    one" = -d n=2, "the six hour one" = "6 hour" in q; -d list=1 only lists. Don't open a search page and click, and \
+    don't screenshot to check: the reply already says. Reply with the title in a few words ("Roses is playing.").
+    - A "[Done instantly by Ollie's quick path …] played the top YouTube result for …" note = Ollie already did it.
+    - Spotify or Apple Music named: use that app instead.
 
     FILES (find, move, convert, attach, send)
     - Find a file from what the user said with ONE call (never ls around or search by hand):
@@ -2075,10 +2089,15 @@ final class AgentBridge {
     plans, anything that needs a reply. If it says Full Disk Access is missing: open -g -a Messages, read the conversation \
     list with get_window_state (query the names, previews and times), report from that, and add "Give Ollie Full Disk \
     Access for faster checks." once.
-    - Gmail: Chrome is signed in. Reuse an open Gmail tab, else open -a "Google Chrome" "https://mail.google.com/mail/u/0/#inbox". \
-    Read the inbox list with get_browser_state on that tab (sender, subject, unread). Report unread first. Don't open, \
-    archive, delete or reply to anything unless asked.
-    - Grades: open the school portal (see OPENING THINGS) in Safari, then its Progress page \
+    - Gmail: Chrome is signed in. ONE call opens it (reusing a Gmail tab) and reads the inbox as text: \
+    curl -sG localhost:8180/page -d app=Chrome --data-urlencode "url=https://mail.google.com/mail/u/0/#inbox" \
+    (add -d front=1 when the user wants to see it). Report unread first. Don't open, archive, delete or reply to anything unless asked. \
+    A search is the same call with url=https://mail.google.com/mail/u/0/#search/<words joined by +>.
+    - "The code in my email/texts" (verification, sign-in, GitHub, Instagram codes): the Gmail search call above with \
+    url=…#search/code (or the sender's name) and -d codes=1: it lists the codes it finds with their line, newest first. \
+    Type the newest one where it's needed. Texts: messages.py --hours 1 and read the code from there.
+    - School portal (homework, "what's due", assignments, schedule): ONE call per page, read as text, never screenshots and clicks: curl -sG localhost:8180/page -d app=Safari -d front=1 --data-urlencode "url=https://yourschool.myschoolapp.com/app/student#studentmyday/assignment-center" (schedule: …#studentmyday/schedule). "signed-in: looks like a sign-in page" in the reply = stop and say "Sign in to the portal first." A class or assignment's details: same call with -d links=1, then the link's URL. Card "Homework": "Geometry: p. 214 #1-20, due Fri".
+    - Grades: the same /page call with url=https://yourschool.myschoolapp.com/app/student#studentmyday/progress (Safari); if a class shows no grade there, the school portal (see OPENING THINGS) in Safari, then its Progress page \
     (https://yourschool.myschoolapp.com/app/student#studentmyday/progress, or My Day → Progress). Read each class and its \
     grade with get_window_state on Safari's window. Card "Grades": "Chemistry: 92 A-". Say the overall picture kindly \
     ("Looking solid. Lowest is physics, 84."). If a login page shows and Safari doesn't fill it in, stop and say \
@@ -3556,6 +3575,7 @@ final class Ollie: ObservableObject {
             return
         }
         // "Pull up X", "open Messages", "quit Chrome", "pause", "what time is it": done here at once, no model turn.
+        if !agent.isRunning, !agent.steerPending, let y = YouTube.spoken(text) { quick(text, y); return }   // "play X on YouTube"
         if !agent.isRunning, !agent.steerPending, let q = Quick.match(text) { quick(text, q); return }
         Quick.forgetOpened()   // "close it" after this may mean what the brain does now
         send(text)
@@ -6470,6 +6490,9 @@ final class ScreenServer {
             } catch {
                 status = "400 Bad Request"; text = "error: \(error.localizedDescription)"
             }
+        case "/youtube", "/page":
+            // Play a YouTube video by words (Sources/YouTube.swift); a browser tab's text in one call (Sources/PageReader.swift).
+            (status, text) = route == "/youtube" ? YouTube.http(Self.query(path)) : PageReader.http(Self.query(path))
         case "/clear":
             DispatchQueue.main.async { ScreenShow.shared.clear(); Pointer.shared.clear(); GameOverlay.shared.close() }
             text = "cleared"
@@ -6477,7 +6500,7 @@ final class ScreenServer {
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /point, /draw, /game, /track, /input, /play, /video, /clear, GET /look, /shot, /wait, /pick, /copy, /record, /journal, /post, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
+            text = "use POST /show, /point, /draw, /game, /track, /input, /play, /video, /clear, GET /look, /shot, /wait, /page, /youtube, /pick, /copy, /record, /journal, /post, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
@@ -7159,6 +7182,9 @@ if CommandLine.arguments.contains("--reply-test") { exit(ReplyGuard.selfTest(his
 // `Ollie --hearing-test [--history]`: check the speech-slip fixes (`Hearing`); --history replays every past ask.
 if CommandLine.arguments.contains("--hearing-test") { exit(Hearing.selfTest(history: CommandLine.arguments.contains("--history")) ? 0 : 1) }
 if CommandLine.arguments.contains("--multitask-test") { exit(Multitask.selfTest() ? 0 : 1) }
+// `Ollie --youtube-test [--online]` ("play X on YouTube" matching; --online runs one real search), `--page-test` (/page's text helpers).
+if CommandLine.arguments.contains("--youtube-test") { exit(YouTube.selfTest(online: CommandLine.arguments.contains("--online")) ? 0 : 1) }
+if CommandLine.arguments.contains("--page-test") { exit(PageReader.selfTest() ? 0 : 1) }
 // `Ollie --texts-test`: Text Ollie's reading and filtering on a made-up Messages database. `--texts-probe`: what it sees in
 // the real one (needs Ollie's Full Disk Access: `open -n -W ~/Applications/Ollie.app --args --texts-probe`, result in the log).
 if CommandLine.arguments.contains("--texts-test") { exit(TextsTest.run() ? 0 : 1) }

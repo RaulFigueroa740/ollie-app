@@ -559,6 +559,29 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Johnson & Johnson, Berkshire, Google); "brk.b" goes straight to BRK-B. Each window refreshes every 15 s while its market is open
   (60 s otherwise), has 1D 5D 1M 6M 1Y 5Y buttons, a dotted previous-close line on 1D (which spans the whole session), and
   shows the price and time under the mouse. Esc or × closes one; "close stocks" closes all. Menu → Stocks.
+- **YouTube in one call (`YouTube`, `Sources/YouTube.swift`; persona MUSIC AND VIDEOS):** added Dec 18 (history.jsonl: ~30
+  "play X on YouTube" asks at 4–21 s, several left on the search page or "can't confirm it's playing"). `GET /youtube?q=<words>`
+  fetches YouTube's results page (no key; `videoRenderer`s from `ytInitialData`, ~0.7 s), takes the first video (`n=2`…; "6 hour"
+  in q = the one closest to 6 h; `list=1` only lists; `id=` a video id/URL), opens it in Safari reusing a YouTube tab (Chrome with
+  `browser=chrome`), then checks the player over AX: "Pause (k)" = playing, a paused "Play (k)" is pressed once (AXPress, no
+  mouse); `bg=1` hides Safari once it plays, `full=1` full screen. The reply lists what plays, the player state and the next 5
+  results. Spoken, no model (`YouTube.spoken`, a `Quick.Action`, checked in `Ollie.command` right before `Quick.match`): only a
+  bare "play <x> on YouTube" / "play some <x> music" / "play a video about <x>" (+ "in the background", "full screen", "in
+  Chrome"); "and/then", pointing words ("play that again", "the video"), Spotify/Apple Music go to the brain. Replays 7 of the
+  history's asks (65 s of model time). Test: `Ollie --youtube-test [--online]` (23 phrasings, picks, one real search). Not run
+  live (needs a rebuild): opening a video and the player check on a real YouTube page.
+- **Page reader (`PageReader`, `Sources/PageReader.swift`):** a browser tab's words in one call, for the school portal, Gmail and
+  "summarize this page" (history: "what homework I have" 112 s / 30 steps, "my grades" 152 s / 29 steps, both with no reply,
+  "the GitHub code in my email" 20–92 s: all screenshots + clicks). `GET /page?app=Safari|Chrome[&url=…][&reuse=<prefix>]
+  [&front=1][&wait=12][&settle=1.4][&find=words][&codes=1][&links=1][&max=6000]`: with `url`, a tab on the same site (or
+  `reuse` prefix) is pointed at it, else a new tab, not brought forward unless `front=1`; then it waits until the text holds
+  still. Safari's text from its AppleScript `text of tab`; Chrome's from the page's AX tree (static text, fields, image alts;
+  Chrome has no text command and its Apple Events JavaScript is off). `links=1` = label → URL from AX, `find=` keeps matching
+  lines ±1, `codes=1` lists one-time codes (4–8 digits, "077 431", "K7Q-2M9") on or after a line about a code (years, money
+  skipped), and "signed-in: looks like a sign-in page" tells the brain to stop. Persona: WHAT'S ON MY SCREEN, REPORTS (Gmail,
+  codes; the portal's assignment-center/schedule/progress URLs are owner-only lines with "yourschool."). Test: `Ollie
+  --page-test` (helpers). Verified read-only from a scratch build: Safari's AX text 2.2k chars in 0.08 s, links with URLs.
+  Not run live: Chrome reads, opening a URL, the portal and Gmail pages.
 - **Portfolio (E*TRADE, `Resources/etrade_page.py`, persona PORTFOLIO (E*TRADE), owner only):** "how much did I make
   today", "what's my portfolio at", "how are my stocks doing", "am I up": the brain runs `etrade_page.py --fresh 10 --open`
   (one Bash call, ~2.7 s for the whole ask) and answers from the page: Day's Gain, Total Assets / Net Account Value. Raul
@@ -960,6 +983,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/Hearing.swift`: fixes known speech-to-text slips before routing. `Sources/Replies.swift`: which reply sentences are spoken.
 - `Sources/Quick.swift`: instant actions (open/close apps and sites, media keys, time/date) with no model turn.
 - `Sources/Prefs.swift`: the Cursor and Look & Feel settings (`/prefs`, cursor.json for the proxy).
+- `Sources/YouTube.swift`: play a YouTube video by words (`/youtube`, spoken "play X on YouTube").
+- `Sources/PageReader.swift`: a browser tab's text, links and codes in one call (`/page`).
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
 - `Sources/Welcome.swift`: the daily welcome screen (grey 3D head, today's to-do list, "ready" closes it).
 - `Resources/avatar/`: the 3D head (`head.js`, three.js), `welcome.html`, the talking-head page, `make_head.py`.
