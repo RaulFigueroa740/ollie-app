@@ -1,7 +1,7 @@
 # Ollie
 
 Ollie is a native macOS voice agent: a floating glass panel with an animated orb.
-It's push-to-talk: hold Fn and talk, let go to send. Ollie drives the Mac with a visible
+It's push-to-talk: hold Fn and talk, let go to send (or Fn + Control for always listening, see below). Ollie drives the Mac with a visible
 cursor labeled "Ollie". Task replies are about 8 words; small talk and reports up to three short sentences
 (24 words). Spoken: the first sentence (cut at 18 words), then more while it fits in 26 words / 3 sentences
 (`Ollie.budget`, `spokenParts`). Ollie has a personality (warm, upbeat, playful, conversational flow). Pressing Fn
@@ -721,6 +721,28 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `qwen3:8b`. Missing Ollama/model → `LocalSetup` card with steps (and starts Ollama if installed). The Learner uses
   `LocalBridge.complete`. Test headless: `OllieLocal --local-ask "…"` (prints steps + per-round timings);
   `--persona-local` prints the prompt. Both apps listen to Fn: run one at a time or change one's Talk Key.
+- **Always listening (`AlwaysListen`, `Sources/AlwaysListen.swift`):** Fn + Control (the talk key + Control, either
+  order; `FnKeyWatcher.onCombo`, from HID usage 0xE0/0xE4 while Fn is down, or Control already held at Fn down) turns it
+  on, the same turns it off; also menu → Always Listening, saying "always listen" / "stop listening" / "mic off"
+  (`spokenToggle`), or `GET /listen?on=1|0`. Starts off at every launch. While on, nobody holds Fn: a 0.12 s loop opens
+  VoiceIO captures itself (`io.beginCapture`, with Ollie's `holding` left false so Ollie can still talk), ends an
+  utterance after 1 s with no new words from Apple's recognizer (30 s max), starts over every 15 s of silence, and trims
+  each clip to 2 s before the first words (`io.trimCapture`; before that, earlier talk ran into the next ask). Whisper
+  transcribes as usual. Then the **judge**: Ollie's name first or last ("Ollie, …", "thanks Ollie"; not "ask Ollie") →
+  for Ollie at once; a stop word while it works/talks too; else a warm Haiku (`RouterBrain.listener`, `judgePrompt`)
+  answers OLLIE or OTHER from Ollie's state, how long ago it spoke, the last 6 lines with it and what was overheard
+  lately, given Apple's words at the pause so it runs while Whisper works (~0.5–0.8 s; 3.5 s cap, then a rule guess).
+  For Ollie → `Ollie.typed` (the usual `command` path: quick actions, steering a running task…); not → logged
+  (`listen: not for me`) and shown 5 s in the notch line ("Not for me: “…”"). The mic closes while Ollie speaks and
+  reopens 0.8 s after (no echo cancellation here). Paused while Fn is held (a hold is always for Ollie, no judge; it
+  takes over the open capture, keeping its last 0.45 s), in whisper / reporter mode, and while Text Ollie's away mode is
+  on (asks from the iPhone: the room isn't you then; the line says "paused"). An Fn tap doesn't hide the panel while
+  it's on; hiding Ollie turns it off. The idle buddy stays away so the line shows "Always listening". `GET
+  /listen?judge=<words>` = the verdict only (nothing runs). Test: `Ollie --listen-test [--model]` (name/toggle rules;
+  with `--model`, 14 scenarios for the judge, 14/14 on Dec 18). Verified Dec 18 with `say` through the speakers:
+  "did you finish your homework?" and "we're having chicken for dinner" ignored, "Ollie, what time is it?" answered
+  instantly, "and what's the date today?" (no name, right after) judged for Ollie in 530 ms. The Fn + Control key
+  combo itself was not pressed in testing (no fake key events). Anyone in the room can talk to Ollie while it's on.
 - **Push-to-talk (`FnKeyWatcher` → `AppDelegate.fnDown/fnUp/fnCancel` → `Ollie.pttBegin/pttEnd`):**
   On this Mac, Fn never arrives as a key event (not even to a session event tap), so Fn is read
   straight from the keyboard over IOKit HID (`installHID`: Apple vendor page 0xFF / 0xFF01,
@@ -817,6 +839,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/Reporter.swift`: "reporter mode" (camera window, live captions, tags on things, graphics of what you say).
 - `Sources/PowerGuard.swift` + `Resources/power_guard.py`: the power/close guard (hook for the brain, check for Ollie Local).
 - `Sources/LongRun.swift`: long work: the keep-going checklist (`LongJob`) and standing watchers (`Watchers`, `/watch`).
+- `Sources/AlwaysListen.swift`: always listening (Fn + Control): open-mic utterances and the "was that said to Ollie?" judge.
 - `Sources/Quick.swift`: instant actions (open/close apps and sites, media keys, time/date) with no model turn.
 - `Sources/Prefs.swift`: the Cursor and Look & Feel settings (`/prefs`, cursor.json for the proxy).
 - `Sources/Stocks.swift`: stock windows (Yahoo Finance prices + chart, several at once, voice phrases).
