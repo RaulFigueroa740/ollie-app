@@ -153,6 +153,7 @@ final class Journal {
             Whisper.shared.transcribe(samples, rate: 16000, timeout: 240) { t in text = t; sem.signal() }
         }
         _ = sem.wait(timeout: .now() + 250)
+        if let t = text, Whisper.shared.isPromptEcho(t) { return "" }   // only Whisper's own prompt words: nothing was said
         return text
     }
 

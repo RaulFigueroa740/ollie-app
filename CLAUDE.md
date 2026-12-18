@@ -513,6 +513,19 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   my stocks doing" used to look up a ticker "are my"); `Ollie --quick-test` checks it. "Pull up E*TRADE" is a Quick site
   (owner only). On other Macs `forOthers` drops the whole section. Verified Dec 18 via `/ask` on Raul's signed-in Complete
   View (two accounts): day's gain and total spoken, also with the tab closed first.
+- **Daily X journal (`Journal`, `CameraBox`, in `Sources/Journal.swift`; persona DAILY JOURNAL):** Raul's plan (Dec 18):
+  an X account for him + Ollie, a video journal each day. "Start my journal" → `GET /journal?start=1`: his camera in a
+  plain 256×192 rounded box bottom right of the target screen (floating, non-activating, draggable, "● 0:42 / 2:15"
+  tag; Reporter's mirrored `ReporterPreviewView`) and the screen recorded with the Mac's sound + the mic
+  (`ScreenRecorder.start(…, mic: true)` = `captureMicrophone`, mixed into one AAC track) to
+  `~/Documents/Ollie/journal/journal-<date>.mp4`. Stops itself at 2:15 (X's free-account limit is 2:20; `long=1` → 10 min)
+  and says "Say post it". `?stop=1` → file, journal day number, Whisper transcript of the recording (prompt echoes
+  dropped); the brain writes "Day N: …" and posts with `/post … draft=1` until memory.md says Raul OK'd posting without
+  a draft. `?remind=HH:MM|off` = a daily "Journal time!" (checked every 30 s, once a day, skipped on days with a journal;
+  `ollie.journalTime`, `ollie.journalDays`, `ollie.journalReminded`). `sysaudio=0` records the mic only. Verified Dec 18:
+  box on screen during recording, mic track present with the Mac's sound off, stop + transcript in < 1 s for 9 s.
+  Not run yet: posting (x.com doesn't load in Safari), a 2:15 auto-stop, the reminder firing. Raul makes the X account and
+  signs in himself; the 3D profile picture isn't built.
 - **Daily welcome (`Welcome`, in `Sources/Welcome.swift`):** the first time Ollie opens each day (launch, or the Mac waking /
   unlocking on a new day; `ollie.welcomeDay`), a full-screen transparent window (level floating, under the notch panel)
   shows a centered HUD card: the user's 3D head in grey, spinning, with "USER" over it, then today's to-do list (the
@@ -866,6 +879,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/Files.swift`: the file dialog in one call (`/pick`), files on the clipboard (`/copy`), `AXQ` (Accessibility reader), `Toolbox`.
 - `Sources/Video.swift`: narrated videos (`/video`), HTML → picture, screen recording (`/record`).
 - `Sources/Post.swift`: posting to X in one call (`/post`).
+- `Sources/Journal.swift`: the daily X journal (`/journal`: camera box + screen/mic recording, transcript, daily reminder).
 - `Resources/find_file.py`: finds files from spoken words.
 - `Resources/etrade_page.py`: reads the E*TRADE tab in Safari (state, as-of time, page text) for portfolio questions.
 - `Sources/GameOverlay.swift`: games Ollie makes, played on screen (`/game`).
