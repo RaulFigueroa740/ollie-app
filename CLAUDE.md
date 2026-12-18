@@ -497,6 +497,22 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Johnson & Johnson, Berkshire, Google); "brk.b" goes straight to BRK-B. Each window refreshes every 15 s while its market is open
   (60 s otherwise), has 1D 5D 1M 6M 1Y 5Y buttons, a dotted previous-close line on 1D (which spans the whole session), and
   shows the price and time under the mouse. Esc or × closes one; "close stocks" closes all. Menu → Stocks.
+- **Portfolio (E*TRADE, `Resources/etrade_page.py`, persona PORTFOLIO (E*TRADE), owner only):** "how much did I make
+  today", "what's my portfolio at", "how are my stocks doing", "am I up": the brain runs `etrade_page.py --fresh 10 --open`
+  (one Bash call, ~2.7 s for the whole ask) and answers from the page: Day's Gain, Total Assets / Net Account Value. Raul
+  signs in to E*TRADE in Safari himself; Ollie never signs in, never touches the log-on fields or saved passwords, never
+  presses Trade/Buy/Sell/Transfer/Log Off, gives no advice, and never writes the numbers to memory.md (the Learner prompt
+  says so too). The script reads E*TRADE tabs through Safari's own AppleScript `text of tab` (no page JavaScript, no
+  clicks), prints `STATE: signed-in | signed-out | not-loaded | unknown | no-tab | safari-closed | error`, URL, AS OF (the
+  page's own "Refresh …" time) and the text. `--fresh N` reloads the tab (Safari reload) when that time is over N minutes old
+  while the market is open; `--open`: no tab → `open -g` us.etrade.com/home and read that (a live session lands on his
+  accounts; Raul closes tabs a lot, and the first version wrongly said "sign in" then); a log-on/public page (no "Log Off",
+  URL not under `/etx/`) is brought forward for him. `--show` makes an unloaded tab current, `--all` prints every tab,
+  `--test` checks the guesses. Positions beyond the Complete View's top movers: the brain clicks the page's own "View full
+  portfolio" link and reads again. `Stocks.isPortfolioAsk` keeps these asks away from the stock-window fast path ("how are
+  my stocks doing" used to look up a ticker "are my"); `Ollie --quick-test` checks it. "Pull up E*TRADE" is a Quick site
+  (owner only). On other Macs `forOthers` drops the whole section. Verified Dec 18 via `/ask` on Raul's signed-in Complete
+  View (two accounts): day's gain and total spoken, also with the tab closed first.
 - **Daily welcome (`Welcome`, in `Sources/Welcome.swift`):** the first time Ollie opens each day (launch, or the Mac waking /
   unlocking on a new day; `ollie.welcomeDay`), a full-screen transparent window (level floating, under the notch panel)
   shows a centered HUD card: the user's 3D head in grey, spinning, with "USER" over it, then today's to-do list (the
@@ -851,6 +867,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/Video.swift`: narrated videos (`/video`), HTML → picture, screen recording (`/record`).
 - `Sources/Post.swift`: posting to X in one call (`/post`).
 - `Resources/find_file.py`: finds files from spoken words.
+- `Resources/etrade_page.py`: reads the E*TRADE tab in Safari (state, as-of time, page text) for portfolio questions.
 - `Sources/GameOverlay.swift`: games Ollie makes, played on screen (`/game`).
 - `Sources/Play.swift`: precise eyes and real hands (`/shot`, `/wait`, `/input`) and the `/play` reflex loop for games.
 - `Sources/Click.swift`: smart clicks (`/click`: Accessibility → verify → real mouse → screen text) and notification buttons (`/notify`).

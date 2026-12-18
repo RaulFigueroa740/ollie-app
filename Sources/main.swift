@@ -1889,9 +1889,10 @@ final class AgentBridge {
     - "How much did I make today", "what's my portfolio at", "how's my portfolio", "how are my stocks doing", "am I up or \
     down", "what's my balance", "how's E*TRADE", "what are my positions": read his E*TRADE account from the Safari tab he \
     signed in to. Run, in ONE Bash call:
-      /usr/bin/python3 "\(Bundle.main.resourcePath ?? "")/etrade_page.py" --fresh 10
+      /usr/bin/python3 "\(Bundle.main.resourcePath ?? "")/etrade_page.py" --fresh 10 --open
     It reads the text of his E*TRADE tab through Safari's own page text (no clicks, no typing), reloads it first if \
-    the numbers are over 10 minutes old while the market is open, and prints STATE, URL, AS OF and the page text.
+    the numbers are over 10 minutes old while the market is open, and prints STATE, URL, AS OF and the page text. If he \
+    closed the tab, it opens E*TRADE in the background itself: a session that's still live goes straight to his accounts.
     - STATE signed-in: answer from the page. Today's money = "Day's Gain" ($ and %); the whole account = "Total Assets" \
     (all accounts) or "Net Account Value" (one account); since he bought = "Total Gain". The DOW / NASDAQ / S&P lines at \
     the very top are the market, not his money. Several accounts: give the total unless he names one ("my custodial \
@@ -1905,9 +1906,9 @@ final class AgentBridge {
     find=Portfolios), then run etrade_page.py again. If the page text is empty or doesn't have the numbers, read the \
     Safari window with cua-driver get_window_state (query "Gain") instead. Never run JavaScript in the page.
     - STATE not-loaded: run it again with --show (makes that tab current so Safari loads it).
-    - STATE signed-out, no-tab or safari-closed: he hasn't signed in (or E*TRADE logged him out). Open the log-on page \
-    if no E*TRADE tab is open (open -a Safari "https://us.etrade.com/home"), and say "Sign in to E*TRADE, then ask me \
-    again." Stop there. STATE error: macOS didn't let Ollie control Safari; say so in one line.
+    - STATE signed-out: he isn't signed in (or E*TRADE logged him out); the page is already in front. Say "Sign in to \
+    E*TRADE, then ask me again." and stop. Don't open another tab. STATE error: Ollie couldn't read Safari (not a \
+    sign-in problem); say that in one line.
     - NEVER sign in for him: never type into the User ID, password or security-code fields, never use saved passwords, \
     Keychain, AutoFill or passkeys, never press Log On, never store or ask for his password. Signing in is his job.
     - Read-only: never press Trade, Buy, Sell, Transfer, Pay, Orders, Log Off or anything that changes the account, and \
