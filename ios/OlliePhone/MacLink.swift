@@ -40,6 +40,8 @@ final class MacLink: ObservableObject {
     @Published private(set) var pending: String?
     /// The Mac's displays, left to right (empty until the Mac says, or an older Ollie that doesn't list them).
     @Published private(set) var displays: [Display] = []
+    /// Questions Ollie is waiting on you for (Questions.swift): cards above the chat, and notifications.
+    @Published private(set) var questions: [Question] = []
     /// The orb's colors per state, from the Mac's current theme.
     @Published private(set) var theme: [String: [Color]] = [:]
 
@@ -113,6 +115,7 @@ final class MacLink: ObservableObject {
     func pause() {
         polling?.cancel()
         polling = nil
+        QuestionAlerts.schedule()   // look for Ollie's questions now and then while the app is closed
     }
 
     private func pollLoop() async {
@@ -154,6 +157,10 @@ final class MacLink: ObservableObject {
                                width: d["width"] as? Int ?? 16, height: d["height"] as? Int ?? 10)
             }
             if list != displays { displays = list }
+        }
+        if let qs = QuestionAlerts.parse(o) {
+            if qs != questions { questions = qs }
+            QuestionAlerts.notify(qs)
         }
         let new = (o["lines"] as? [[String: Any]]) ?? []
         for l in new {
@@ -207,6 +214,41 @@ final class MacLink: ObservableObject {
             pending = nil
             problem = Self.explain(error)
         }
+    }
+
+    /// Answer a question Ollie asked (a card's button or reply box).
+    func answer(_ q: Question, _ text: String) {
+        questions.removeAll { $0.id == q.id }
+        QuestionAlerts.clear(q.id)
+        askedAt = Date()
+        Task {
+            do {
+                let body = try JSONSerialization.data(withJSONObject: ["id": q.id, "text": text])
+                let (d, code) = try await request("/phone/answer", method: "POST", body: body,
+                                                  headers: ["Content-Type": "application/json"], timeout: 20)
+                if code != 200 { problem = Self.message(d).isEmpty ? "Your Mac didn't take that answer." : Self.message(d) }
+            } catch {
+                problem = Self.explain(error)
+            }
+        }
+    }
+
+    /// A request with the saved pairing, for when the app isn't running in front (a notification's answer, a
+    /// background refresh): no MacLink object may exist then.
+    nonisolated static func standalone(_ path: String, method: String = "GET", body: Data? = nil,
+                                       timeout: TimeInterval) async throws -> (Data, Int) {
+        let host = UserDefaults.standard.string(forKey: "mac.host") ?? ""
+        let p = UserDefaults.standard.integer(forKey: "mac.port")
+        guard let key = Keychain.get("mac.key"), !host.isEmpty else { throw LinkError.notPaired }
+        let h = host.contains(":") ? "[\(host)]" : host
+        guard let url = URL(string: "http://\(h):\(p == 0 ? 8181 : p)\(path)") else { throw LinkError.notPaired }
+        var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        r.httpMethod = method
+        r.httpBody = body
+        r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        if body != nil { r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        let (d, resp) = try await URLSession.shared.data(for: r)
+        return (d, (resp as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
     func stop() {

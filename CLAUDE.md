@@ -429,6 +429,31 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   before. Verified Dec 16 via `/ask`: "work out 12 times 4 by clicking" = 5 clicks in one Bash call, 0.13–0.16 s each,
   7.7 s for the whole task; "close that notification" 1.6 s. The mouse fallback was not run live (tests never post real
   mouse events).
+- **Looking everywhere before "it's not there" (`Seek`, `Sources/Seek.swift`; persona BEFORE YOU SAY IT'S NOT THERE):**
+  Dec 18: "hit X on that agent call notification" → `/notify?press=Close&match=agent+call` said "no notification is on
+  screen" and the brain told the user (twice) it had slid away. It was a pill drawn by another app's own floating window
+  ("agent call ✕ Take notes", top right), not a Notification Center banner; the user had to make it screenshot, and a
+  click at the ✕ (1380,65) worked. `GET /find?find=<words>[&app=…][&close=1]` (`Seek.search`) checks, in order: the
+  named app's AX tree, Notification Center's banners, every other app's on-screen windows over AX (pills and panels; AX
+  turned on for Electron), the front app's menu bar and every app's status items (`AXExtrasMenuBar`), and the words on
+  every display (Vision, Ollie's windows left out; exact via `Pointer.locate`, else word by word with OCR slips allowed),
+  and always saves a gridded screenshot + a zoomed crop (around the hit, else the top-right corner) for the brain to Read.
+  No hit → "not found yet … that is NOT proof it isn't there", the list of places checked and the two image paths. No
+  `find` = the floating banners/pills near the top with their text (`floatersReport`). **Close buttons**
+  (`closeButton`): a close/dismiss/× button (or `AXCloseButton` of a small window) in the hit's AX window, else an ✕ read
+  as text next to it, else an ✕ found as a *shape* (`xShape`: light or dark strokes 4–24 pt, both diagonals covered,
+  not inside a text line; text recognition never reads an ✕ inside a round button), else a small unlabeled button beside
+  it. On the incident's screenshot it finds the ✕ at the spot that worked, and nothing on the shot without the pill
+  (`Ollie --seek-test <png>`). **Click ladder** (`Seek.press`): Accessibility press → real mouse → keyboard (focus +
+  Space/Return, or Escape for a close when its app is in front), each checked by looking again (`before`/`changed`: a
+  capture around the spot without Ollie or Cua's cursor, the element gone or moved; a close only counts once the words
+  are gone from that spot, re-read). `/click` uses the same three routes for its own hits (keyboard added after the
+  mouse), checks the spot as well as the window, and when the label isn't in the named app (or `app=screen`) runs
+  `Seek.search` and clicks what it finds there; `at=x,y` with no app clicks whoever owns that spot. `/notify?press=` falls
+  back the same way: a banner whose AX action didn't make it leave, or no Notification Center match → Seek, the close
+  button by looking, the ladder, gone-check; `/notify` alone also lists other apps' floating pills. `/shot` gained
+  `&around=x,y[&r=160]` and `&find=<words>` (zoomed crops); `/input` takes `"verify":true` (the last click's spot is
+  looked at again). Not run live yet: a real pill closed through `/notify` (tests post no real mouse events).
 - **Answers on screen (`Pointer`, in `Sources/Pointer.swift`):** questions about what the user is looking at ("summarize
   this article", "what does this email want", "where do I click") are answered right next to it. `POST /point` JSON
   `{app, title, text, items, highlight:[…], circle:[…], underline:[…], box:[…], arrow:[…], marks:[{find, kind, label, color,
@@ -1022,7 +1047,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Resources/etrade_page.py`: reads the E*TRADE tab in Safari (state, as-of time, page text) for portfolio questions.
 - `Sources/GameOverlay.swift`: games Ollie makes, played on screen (`/game`).
 - `Sources/Play.swift`: precise eyes and real hands (`/shot`, `/wait`, `/input`) and the `/play` reflex loop for games.
-- `Sources/Click.swift`: smart clicks (`/click`: Accessibility → verify → real mouse → screen text) and notification buttons (`/notify`).
+- `Sources/Click.swift`: smart clicks (`/click`: Accessibility → real mouse → keyboard, each verified → screen text → everywhere) and notification/pill buttons (`/notify`).
+- `Sources/Seek.swift`: looking everywhere (`/find`), close buttons by looking (✕ glyphs and shapes), the shared click ladder.
 - `Sources/Pointer.swift`: answers on screen (`/point`: note beside the window, highlights/circles/arrows on found text).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/IdleBuddy.swift`: the idle orb with a face that plays in the line under the notch.

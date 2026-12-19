@@ -31,7 +31,7 @@ PL="$APP/Contents/Info.plist"
 cp Resources/Info.plist "$PL"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName $NAME" -c "Set :CFBundleDisplayName $NAME" \
   -c "Set :CFBundleIdentifier $BUNDLE_ID" -c "Set :CFBundleExecutable $EXE" -c "Set :CFBundleIconFile $EXE" "$PL"
-cp Resources/kokoro_server.py Resources/install_kokoro.sh Resources/messages.py Resources/send_message.py Resources/etrade_page.py Resources/find_file.py Resources/cua_cursor_proxy.py Resources/power_guard.py "$APP/Contents/Resources/"
+cp Resources/kokoro_server.py Resources/install_kokoro.sh Resources/messages.py Resources/notifications.py Resources/gmail_watch.py Resources/send_message.py Resources/etrade_page.py Resources/find_file.py Resources/cua_cursor_proxy.py Resources/power_guard.py "$APP/Contents/Resources/"
 cp -R Resources/avatar "$APP/Contents/Resources/avatar"
 
 echo "==> signing (ad-hoc)"

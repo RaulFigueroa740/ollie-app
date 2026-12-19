@@ -302,6 +302,9 @@ struct ContentView: View {
                             .frame(maxWidth: .infinity).padding(.top, 40)
                     }
                     ForEach(mac.lines) { LineView(line: $0, theme: th) }
+                    ForEach(mac.questions) { q in
+                        QuestionCard(question: q, accent: th.accentColor) { mac.answer(q, $0) }
+                    }
                     if let p = mac.pending {
                         LineView(line: .init(id: "pending", seq: 0, kind: "you", text: p, icon: ""), theme: th).opacity(0.5)
                     }
@@ -311,6 +314,7 @@ struct ContentView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: mac.lines.count) { _, _ in withAnimation { proxy.scrollTo("end") } }
+            .onChange(of: mac.questions.count) { _, _ in withAnimation { proxy.scrollTo("end") } }
             .onChange(of: mac.pending) { _, _ in withAnimation { proxy.scrollTo("end") } }
             .onAppear { proxy.scrollTo("end") }
         }

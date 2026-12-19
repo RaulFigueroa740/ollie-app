@@ -402,6 +402,13 @@ final class PhoneLink {
             var s = MacControls.snapshot()
             if let err { s["error"] = err; olog("phone: controls \(q) → \(err)") }
             reply(c, 200, json: s)
+        case ("POST", "/phone/answer"):
+            // A question Ollie asked (Questions.swift), answered in the app: JSON {id, text}.
+            let o = (try? JSONSerialization.jsonObject(with: r.body)) as? [String: Any] ?? [:]
+            let id = o["id"] as? String ?? "", text = (o["text"] as? String ?? "").trimmed
+            guard !id.isEmpty, !text.isEmpty else { reply(c, 400, text: "send {id, text}"); return }
+            let ok: Bool = onMain { olog("phone: answer \(id): \(text.prefix(60))"); return Questions.shared.answer(id, text, via: "app") }
+            reply(c, ok ? 200 : 404, json: ok ? ["ok": true] : ["error": "that question was already answered"])
         case ("POST", "/phone/stop"):
             onMain { olog("phone: stop"); Ollie.shared.stop() }
             reply(c, 200, json: ["ok": true])
@@ -502,6 +509,9 @@ final class PhoneLink {
         seq = Int(Date().timeIntervalSince1970 * 10) % 1_000_000_000   // new numbers after a relaunch, so phones catch up
         o.$items.receive(on: DispatchQueue.main).sink { [weak self] items in self?.took(items) }.store(in: &subs)
         o.$state.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.bump() }.store(in: &subs)
+        // A question asked or answered (Questions.swift): the phone's question cards change.
+        NotificationCenter.default.publisher(for: Questions.changed).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.bump() }.store(in: &subs)
         o.$lastAction.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.bump() }.store(in: &subs)
         displays = PhoneScreen.displays()
         // A monitor plugged in or out: the phones get the new list at once (their screen picker follows it).
@@ -588,6 +598,7 @@ final class PhoneLink {
             "theme": Self.themeColors(),
             "themeId": Theme.current.id,
             "displays": displays,
+            "questions": Questions.shared.forPhone,
             "lines": new.map { ["seq": $0.seq, "id": $0.id.uuidString, "kind": $0.kind, "text": $0.text, "icon": $0.icon] },
         ]
     }

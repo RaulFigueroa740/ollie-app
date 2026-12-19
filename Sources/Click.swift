@@ -238,20 +238,21 @@ enum SmartClick {
     static func http(_ q: [String: String]) throws -> String {
         let t0 = Date()
         let want = (q["find"] ?? q["text"] ?? q["label"] ?? q["name"] ?? "").trimmingCharacters(in: .whitespaces)
-        let appName = q["app"] ?? ""
-        if ["notification", "notifications", "notificationcenter", "banner"].contains(AXQ.norm(appName).replacingOccurrences(of: " ", with: "")) {
+        var appName = q["app"] ?? ""
+        let appKey = AXQ.norm(appName).replacingOccurrences(of: " ", with: "")
+        if ["notification", "notifications", "notificationcenter", "banner", "pill"].contains(appKey) {
             var nq = q
             nq["press"] = q["press"] ?? (want.isEmpty ? "open" : want)
             return try notify(nq)
         }
+        // "screen" / "anywhere": not one app; look everywhere (Seek).
+        let everywhere = ["screen", "anywhere", "everywhere", "any"].contains(appKey)
+        if everywhere { appName = "" }
         let at = q["at"].flatMap { s -> CGPoint? in
             let v = s.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
             return v.count == 2 ? CGPoint(x: v[0], y: v[1]) : nil
         }
         guard !want.isEmpty || at != nil else { throw PlayError.msg("say what to click: find=<its label or the words on it>, or at=x,y") }
-        let run = try AXQ.running(appName)
-        let name = run.localizedName ?? appName
-        let app = AXQ.app(run)
         let method = AXQ.norm(q["method"] ?? "auto")
         let right = q["right"] == "1" || q["button"] == "right"
         let count = max(1, min(3, Int(q["count"] ?? (q["double"] == "1" ? "2" : "1")) ?? 1))
@@ -259,26 +260,45 @@ enum SmartClick {
         let stay = q["stay"] == "1"
         let settle = min(3, max(0.15, Double(q["settle"] ?? "") ?? 0.7))
         let nth = max(1, Int(q["nth"] ?? "1") ?? 1)
-        let target = try? Tracker.resolve(appName.isEmpty ? name : appName, wait: 0.4, title: q["window"])
         func ms() -> String { String(format: "%.2f s", Date().timeIntervalSince(t0)) }
         func pt(_ p: CGPoint) -> String { "\(Int(p.x)),\(Int(p.y))" }
 
-        // A plain point: real mouse, verified.
+        // A plain point: real mouse, verified by looking at that spot again. With no app named, the app is whoever
+        // owns the spot (a floating pill, a banner, another app's window), not the front app.
         if let p = at, want.isEmpty {
+            let run: NSRunningApplication
+            if appName.isEmpty, let o = ownerAt(p), let r = NSRunningApplication(processIdentifier: o) { run = r }
+            else { run = try AXQ.running(appName) }
+            let name = run.localizedName ?? appName
             if dry { return "would click \(name) at \(pt(p)) with the mouse" }
+            let app = AXQ.app(run)
+            let target = try? Tracker.resolve(name, wait: 0.3, title: q["window"])
             let before = look(app, name, title: q["window"], target: target)
+            let spot = Seek.before(p, el: nil)
             showCursor(at: p)
             if let why = mouse(p, run: run, right: right, count: count, stay: stay) { return "error: couldn't click: \(why)" }
-            let c = changed(since: before, app: app, settle: settle)
-            return "clicked \(name) at \(pt(p)) with the mouse in \(ms())" + (c.isEmpty ? "; nothing changed on screen yet" : "; \(c)")
+            var c = changed(since: before, app: app, settle: settle)
+            if c.isEmpty { c = Seek.changed(since: spot, el: nil, settle: 0.25) }
+            return "clicked \(name) at \(pt(p)) with the mouse in \(ms())" + (c.isEmpty
+                ? "; nothing changed on screen when I looked again. Look with /shot&crop around \(pt(p)) before saying anything"
+                : "; looked again: \(c)")
         }
+
+        let run: NSRunningApplication? = everywhere ? nil : (try? AXQ.running(appName))
+        if run == nil, !appName.isEmpty, !everywhere {
+            // The named app isn't open; the thing may still be on screen somewhere else.
+            olog("click: \(appName) isn't running; looking everywhere for \"\(want)\"")
+        }
+        let name = run?.localizedName ?? appName
+        let app = run.map(AXQ.app)
+        let target = run == nil ? nil : try? Tracker.resolve(appName.isEmpty ? name : appName, wait: 0.4, title: q["window"])
 
         // 1. Find it in the Accessibility tree: the window in front (or the named one), then the app's other
         //    windows, sheets and open menus.
         var nodes: [AXQ.Node] = []
         var hits: [Hit] = []
         var area: CGRect? = target?.frame
-        if method != "text" && method != "screen" {
+        if let app, method != "text" && method != "screen" {
             var roots = AXQ.windows(app)
             if let words = q["window"].map(AXQ.norm), !words.isEmpty {
                 let named = roots.filter { AXQ.norm(AXQ.str($0, kAXTitleAttribute)).contains(words) }
@@ -295,7 +315,7 @@ enum SmartClick {
             }
         }
 
-        if hits.count >= nth {
+        if let run, let app, hits.count >= nth {
             let hit = hits[nth - 1]
             let n = hit.node
             let label = n.name.isEmpty ? (n.value.isEmpty ? want : n.value) : n.name
@@ -310,11 +330,19 @@ enum SmartClick {
                     + " · found in \(ms())"
             }
             if let c = center { showCursor(at: c) }
-            let before = look(app, name, title: q["window"], target: target)
+            var tried: [String] = []
+            /// Did it take? The window's pixels and the app's windows/focus, then the spot itself (looked at again).
+            func took(_ b: Look, _ spot: Seek.Before?) -> String {
+                let c = changed(since: b, app: app, settle: settle)
+                if !c.isEmpty { return c }
+                return spot.map { Seek.changed(since: $0, el: el, settle: 0.15) } ?? ""
+            }
 
             // 2. Press it over Accessibility.
-            var how = ""
-            if method != "mouse" && count == 1 {
+            if method != "mouse" && method != "keys" && method != "keyboard" && count == 1 {
+                let before = look(app, name, title: q["window"], target: target)
+                let spot = center.map { Seek.before($0, el: el) }
+                var how = ""
                 let acts = actions(el)
                 let role = AXQ.str(el, kAXRoleAttribute)
                 if right, acts.contains("AXShowMenu") {
@@ -325,36 +353,76 @@ enum SmartClick {
                     }
                 } else if !right {
                     for a in ["AXPress", "AXConfirm", "AXPick", "AXOpen"] where acts.contains(a) {
-                        if AXUIElementPerformAction(el, a as CFString) == .success { how = "Accessibility"; break }
+                        let r = AXUIElementPerformAction(el, a as CFString)
+                        if r == .success { how = "Accessibility"; break }
+                        // A press that closes its own window can report a failure although it took: look anyway,
+                        // so the mouse never clicks the spot after the thing is gone.
+                        if frame(el) == nil || r == .cannotComplete { how = "Accessibility"; break }
                     }
                 }
-            }
-            if !how.isEmpty {
-                let c = changed(since: before, app: app, settle: settle)
-                if !c.isEmpty || method == "ax" || center == nil {
-                    olog("click: \(what) in \(name) via \(how) in \(ms())\(c.isEmpty ? ", no change seen" : "")")
-                    return "clicked \(what) in \(name) with \(how) in \(ms())" + others
-                        + (c.isEmpty ? "; nothing changed on screen (it may need a moment, or try method=mouse)" : "; \(c)")
+                if !how.isEmpty {
+                    let c = took(before, spot)
+                    if !c.isEmpty || method == "ax" || center == nil {
+                        olog("click: \(what) in \(name) via \(how) in \(ms())\(c.isEmpty ? ", no change seen" : "")")
+                        return "clicked \(what) in \(name) with \(how) in \(ms())" + others
+                            + (c.isEmpty ? "; nothing changed on screen when I looked again (it may need a moment, or try method=mouse)" : "; looked again: \(c)")
+                    }
+                    tried.append("Accessibility press (no change seen)")
+                    olog("click: \(what) in \(name): AX press showed no change, trying the mouse")
+                } else {
+                    tried.append("Accessibility press (it takes none)")
                 }
-                olog("click: \(what) in \(name): AX press showed no change, trying the mouse")
             }
 
             // 3. The real mouse at its center.
             guard let c = center else {
                 return "error: found \(what) in \(name) but it has no position on screen and doesn't take a press"
             }
-            if let why = mouse(c, run: run, right: right, count: count, stay: stay) {
-                return "error: found \(what) at \(pt(c)) but couldn't click it: \(why)"
+            if method != "keys" && method != "keyboard" {
+                let before = look(app, name, title: q["window"], target: target)
+                let spot = Seek.before(c, el: el)
+                if let why = mouse(c, run: run, right: right, count: count, stay: stay) {
+                    tried.append("mouse (couldn't: \(why))")
+                } else {
+                    let ch = took(before, spot)
+                    if !ch.isEmpty || method == "mouse" || right || count > 1 {
+                        let pre = tried.isEmpty ? "" : tried.joined(separator: ", ") + ", then "
+                        olog("click: \(what) in \(name) with the mouse at \(pt(c)) in \(ms())\(ch.isEmpty ? ", no change seen" : "")")
+                        return "clicked \(what) in \(name): \(pre)the mouse at \(pt(c)) in \(ms())" + others
+                            + (ch.isEmpty ? "; nothing changed on screen when I looked again" : "; looked again: \(ch)")
+                    }
+                    tried.append("mouse at \(pt(c)) (no change seen)")
+                }
             }
-            let ch = changed(since: before, app: app, settle: settle)
-            let pre = how.isEmpty ? "" : "pressed it over Accessibility with no visible change, then "
-            olog("click: \(what) in \(name) with the mouse at \(pt(c)) in \(ms())\(ch.isEmpty ? ", no change seen" : "")")
-            return "clicked \(what) in \(name): \(pre)the mouse at \(pt(c)) in \(ms())" + others
-                + (ch.isEmpty ? "; nothing changed on screen yet" : "; \(ch)")
+
+            // 4. The keyboard: focus it, then Space (Return for links and fields).
+            if !right, count == 1, frame(el) != nil {
+                let before = look(app, name, title: q["window"], target: target)
+                let spot = Seek.before(c, el: el)
+                RealInput.front(pid: run.processIdentifier, title: q["window"])
+                if AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
+                    let role = AXQ.str(el, kAXRoleAttribute)
+                    let key = role == "AXLink" || fields.contains(role) ? "return" : "space"
+                    _ = RealInput.combo(key)
+                    let ch = took(before, spot)
+                    if !ch.isEmpty {
+                        olog("click: \(what) in \(name) with the keyboard (\(key)) in \(ms())")
+                        return "clicked \(what) in \(name): \(tried.joined(separator: ", ")), then the keyboard (focused it + \(key)) in \(ms())"
+                            + others + "; looked again: \(ch)"
+                    }
+                    tried.append("keyboard focus + \(key) (no change seen)")
+                } else {
+                    tried.append("keyboard (it wouldn't take focus)")
+                }
+            }
+            olog("click: \(what) in \(name): no route showed a change (\(tried.joined(separator: ", ")))")
+            return "tried to click \(what) in \(name) at \(pt(c)) every way: \(tried.joined(separator: ", ")). " +
+                "Nothing changed on screen when I looked again after each. It may have worked silently, or a click there " +
+                "doesn't do anything. Look with /shot&crop around \(pt(c)) before saying anything."
         }
 
-        // 4. Not in the tree: find the words on screen and click them with the mouse.
-        if method != "ax", Tracker.hasPermission(), let win = Pointer.window(appName.isEmpty ? name : appName) {
+        // 5. Not in the tree: find the words on screen in that app's window and click them with the mouse.
+        if let run, let app, method != "ax", Tracker.hasPermission(), let win = Pointer.window(appName.isEmpty ? name : appName) {
             let lines = (try? Pointer.shared.ocr(win)) ?? []
             let rects = Pointer.locate(want, in: lines, all: true)
             if rects.count >= nth {
@@ -362,19 +430,42 @@ enum SmartClick {
                 let c = CGPoint(x: r.midX, y: r.midY)
                 if dry { return "would click the words \"\(want)\" seen on screen in \(name) at \(pt(c)) · found in \(ms())" }
                 let before = look(app, name, title: q["window"], target: target)
+                let spot = Seek.before(c, el: nil)
                 showCursor(at: c)
                 if let why = mouse(c, run: run, right: right, count: count, stay: stay) {
                     return "error: saw \"\(want)\" at \(pt(c)) but couldn't click it: \(why)"
                 }
-                let ch = changed(since: before, app: app, settle: settle)
+                var ch = changed(since: before, app: app, settle: settle)
+                if ch.isEmpty { ch = Seek.changed(since: spot, el: nil, settle: 0.2) }
                 olog("click: \"\(want)\" in \(name) by screen text at \(pt(c)) in \(ms())")
                 return "clicked the words \"\(want)\" in \(name) (found on screen, not in Accessibility) with the mouse at \(pt(c)) in \(ms())"
-                    + (ch.isEmpty ? "; nothing changed on screen yet" : "; \(ch)")
+                    + (ch.isEmpty ? "; nothing changed on screen when I looked again" : "; looked again: \(ch)")
             }
         }
+
+        // 6. Not in that app: look everywhere else (other apps' windows and floating pills, notifications, the menu
+        //    bar, the words on every screen) before saying anything.
+        let rep = Seek.search(want, app: appName.isEmpty ? nil : appName, skipApp: true)
+        let checkedApp = run.map { "\($0.localizedName ?? appName)'s Accessibility tree (\(nodes.count) items) and the words in its window" }
+        var report = rep
+        if let c = checkedApp { report.tried.insert(c, at: 0) }
+        if report.hits.count >= nth {
+            let h = report.hits[nth - 1]
+            let c = CGPoint(x: h.rect.midX, y: h.rect.midY)
+            let where_ = "\"\(h.label.prefix(60))\" in the \(h.source)"
+            if dry { return "would click \(where_) at \(pt(c)) · found in \(ms())" }
+            let (how, tried) = Seek.press(el: h.el, at: c, pid: h.pid, settle: settle)
+            olog("click: \"\(want)\" found outside \(name.isEmpty ? "the front app" : name): \(h.source) → \(how.isEmpty ? "no change" : how)")
+            let lead = run == nil ? "" : "it wasn't in \(name); "
+            if how.isEmpty {
+                return lead + "found \(where_) at \(pt(c)) and tried every way: \(tried.joined(separator: "; ")). Nothing changed " +
+                    "when I looked again. Look at \(rep.zoom ?? "a /shot crop") before saying anything."
+            }
+            return lead + "found \(where_) and clicked it with \(how) in \(ms())"
+        }
         let seen = AXQ.names(nodes, limit: 18)
-        return "error: no \"\(want)\" in \(name)" + (seen.isEmpty ? "" : ". I can see: \(seen)")
-            + ". Try other words, role=, window=, or /shot and at=x,y"
+        olog("click: \"\(want)\" not found anywhere (\(report.tried.count) places) in \(ms())")
+        return "error: " + Seek.describe(report, want: want) + (seen.isEmpty ? "" : "\nIn \(name) I can see: \(seen)")
     }
 
     // MARK: /notify
@@ -413,39 +504,130 @@ enum SmartClick {
         return out
     }
 
+    /// GET /notify: Notification Center's banners, and (Dec 18) anything else that floats like one: another app's
+    /// pill or banner window near the top of a screen. `press` never ends at "it isn't there" after one look: when
+    /// Notification Center has no match, it searches everywhere (Seek) and finds the close button by looking.
     static func notify(_ q: [String: String]) throws -> String {
+        let t0 = Date()
         let list = banners()
-        let press = q["press"].map(AXQ.norm) ?? ""
-        if list.isEmpty {
-            return press.isEmpty ? "no notifications on screen" : "error: no notification is on screen to press (they leave after a few seconds; Notification Center keeps older ones)"
+        // ?json=1: [{text, actions}] for scripts (notifications.py follows banners for watchers).
+        if q["json"] != nil {
+            let arr = list.map { ["text": $0.text, "actions": $0.actions.map(\.name)] as [String: Any] }
+            let d = (try? JSONSerialization.data(withJSONObject: arr)) ?? Data("[]".utf8)
+            return String(decoding: d, as: UTF8.self)
         }
+        let press = q["press"].map(AXQ.norm) ?? ""
+        let match = (q["match"] ?? "").trimmingCharacters(in: .whitespaces)
         func describe(_ i: Int, _ b: Banner) -> String {
             "\(i + 1). \(b.text) [\(b.actions.map(\.name).joined(separator: ", "))]"
         }
-        guard !press.isEmpty else { return list.enumerated().map { describe($0.offset, $0.element) }.joined(separator: "\n") }
-        var pick = list[0]
-        if let m = q["match"].map(AXQ.norm), !m.isEmpty {
-            guard let b = list.first(where: { AXQ.norm($0.text).contains(m) }) else {
-                return "error: no notification mentions \"\(q["match"] ?? "")\". On screen:\n"
-                    + list.enumerated().map { describe($0.offset, $0.element) }.joined(separator: "\n")
-            }
-            pick = b
-        } else if let n = Int(q["n"] ?? ""), n >= 1, n <= list.count {
-            pick = list[n - 1]
+        guard !press.isEmpty else {
+            let nc = list.isEmpty ? "Notification Center: no banners on screen." :
+                list.enumerated().map { describe($0.offset, $0.element) }.joined(separator: "\n")
+            return nc + "\n" + Seek.floatersReport()
         }
-        let aliases: [String: [String]] = ["open": ["open", "show", "click"], "close": ["close", "dismiss", "clear", "x"],
+        let aliases: [String: [String]] = ["open": ["open", "show", "click", "tap"], "close": ["close", "dismiss", "clear", "x", "exit", "hide", "remove"],
                                            "show": ["show details", "show", "expand"]]
         let wanted = aliases.first { $0.value.contains(press) }?.key ?? press
-        let act = pick.actions.first { AXQ.norm($0.name) == wanted }
-            ?? pick.actions.first { AXQ.norm($0.name).contains(wanted) || wanted.contains(AXQ.norm($0.name)) }
-            ?? (wanted == "open" ? pick.actions.first { AXQ.norm($0.name) == "show" } : nil)
-        guard let act else {
-            return "error: that notification has no \"\(q["press"] ?? "")\" button. It has: \(pick.actions.map(\.name).joined(separator: ", "))"
+
+        // 1. A Notification Center banner.
+        var pick: Banner?
+        if !match.isEmpty {
+            pick = list.first { AXQ.norm($0.text).contains(AXQ.norm(match)) || Seek.locateText(match, in: $0.text) }
+        } else if let n = Int(q["n"] ?? ""), n >= 1, n <= list.count {
+            pick = list[n - 1]
+        } else {
+            pick = list.first
         }
-        if let f = pick.frame { showCursor(at: CGPoint(x: f.midX, y: f.midY)) }
-        let r = AXUIElementPerformAction(pick.el, act.raw as CFString)
-        guard r == .success else { return "error: macOS refused \"\(act.name)\" on that notification (\(r.rawValue))" }
-        olog("notify: pressed \(act.name) on \"\(pick.text.prefix(80))\"")
-        return "pressed \(act.name) on the notification \"\(pick.text.prefix(120))\""
+        if let pick {
+            let act = pick.actions.first { AXQ.norm($0.name) == wanted }
+                ?? pick.actions.first { AXQ.norm($0.name).contains(wanted) || wanted.contains(AXQ.norm($0.name)) }
+                ?? (wanted == "open" ? pick.actions.first { AXQ.norm($0.name) == "show" } : nil)
+            if let act {
+                if let f = pick.frame { showCursor(at: CGPoint(x: f.midX, y: f.midY)) }
+                let r = AXUIElementPerformAction(pick.el, act.raw as CFString)
+                if r == .success {
+                    // Look again: a close or open should take the banner away.
+                    var still = true
+                    for _ in 0..<8 where still { usleep(90_000); still = banners().contains { $0.text == pick.text } }
+                    olog("notify: pressed \(act.name) on \"\(pick.text.prefix(80))\"\(still ? " (still on screen)" : "")")
+                    if !still || (wanted != "close" && wanted != "open") {
+                        return "pressed \(act.name) on the notification \"\(pick.text.prefix(120))\"" + (still ? "" : "; looked again: it's gone")
+                    }
+                } else {
+                    olog("notify: macOS refused \(act.name) (\(r.rawValue)); trying the screen")
+                }
+            }
+            // No such button over Accessibility, or it didn't go away: find it by looking and click it.
+            let h = Seek.Hit(label: pick.text, rect: pick.frame ?? .zero, source: "notification banner", app: "Notification Center",
+                             pid: 0, el: pick.el, score: 120, window: pick.frame)
+            if let f = pick.frame, f.width > 0 {
+                return finish(h, wanted: wanted, press: q["press"] ?? press, gone: match.isEmpty ? nil : match, t0: t0,
+                              lead: "Notification Center's own \"\(q["press"] ?? press)\" didn't take; ")
+            }
+            return "error: that notification has no \"\(q["press"] ?? "")\" button and no position on screen. It has: \(pick.actions.map(\.name).joined(separator: ", "))"
+        }
+
+        // 2. Not a Notification Center banner: another app's pill or banner, or anything on screen with those words.
+        if !match.isEmpty {
+            let rep = Seek.search(match)
+            guard let h = rep.hits.first else {
+                olog("notify: \"\(match)\" not found anywhere")
+                return "error: " + Seek.describe(rep, want: match)
+            }
+            return finish(h, wanted: wanted, press: q["press"] ?? press, gone: wanted == "close" ? match : nil, t0: t0,
+                          lead: "it's not a Notification Center banner; found it in the \(h.source). ", zoom: rep.zoom)
+        }
+        // No words: the floating thing nearest the top right.
+        let fl = Seek.floaters().sorted { $0.frame.maxX - $0.frame.minY > $1.frame.maxX - $1.frame.minY }
+        if let w = fl.first {
+            let text = Seek.floaterText(w)
+            let h = Seek.Hit(label: text.isEmpty ? "\(w.owner)'s floating window" : text, rect: w.frame,
+                             source: "floating window of \(w.owner)", app: w.owner, pid: w.pid, el: nil, score: 60, window: w.frame)
+            return finish(h, wanted: wanted, press: q["press"] ?? press, gone: nil, t0: t0,
+                          lead: "Notification Center has none; the floating \(w.owner) window at \(Seek.box(w.frame)) (\(text.prefix(80))) is the one. ")
+        }
+        var rep = Seek.Report()
+        rep.tried = ["Notification Center banners (none)", "floating banners and pills from every app (none near the top)"]
+        (rep.shot, rep.zoom) = Seek.images(focus: nil)
+        if rep.shot != nil { rep.tried.append("a fresh screenshot and a zoomed crop of the top right") }
+        return "error: no banner found to press yet. Add match=<words on it>. " + Seek.describe(rep, want: "a banner")
+    }
+
+    /// Press `press` on a found banner/pill: close → its close button (Accessibility, else the ✕ seen on screen),
+    /// open → the banner itself, anything else → the button with those words nearest it. Every route, checked.
+    private static func finish(_ h: Seek.Hit, wanted: String, press: String, gone: String?, t0: Date, lead: String,
+                               zoom: String? = nil) -> String {
+        let secs = { String(format: "%.1f s", Date().timeIntervalSince(t0)) }
+        let center = CGPoint(x: h.rect.midX, y: h.rect.midY)
+        var el: AXUIElement?, p = center, what = "\"\(h.label.prefix(60))\""
+        var pid = h.pid > 0 ? h.pid : (ownerAt(center) ?? 0)
+        if wanted == "close" {
+            guard let spot = Seek.closeButton(near: h) else {
+                let (shot, z) = Seek.images(focus: h.rect)
+                return lead + "error: found \(what) at \(Seek.box(h.rect)) but no close button yet (none over Accessibility, no ✕ read on " +
+                    "screen next to it). Look at \(z ?? zoom ?? shot ?? "a /shot crop") with Read and click the ✕ with /click?at=x,y."
+            }
+            el = spot.el; p = spot.point; what = spot.how
+            pid = ownerAt(p) ?? pid
+        } else if wanted != "open" {
+            let rep = Seek.search(press, images: false, budget: 4)
+            if let b = rep.hits.min(by: { hypot($0.rect.midX - center.x, $0.rect.midY - center.y) < hypot($1.rect.midX - center.x, $1.rect.midY - center.y) }) {
+                el = b.el; p = CGPoint(x: b.rect.midX, y: b.rect.midY); what = "\"\(b.label.prefix(40))\""; pid = b.pid > 0 ? b.pid : pid
+            } else {
+                return lead + "error: found \"\(h.label.prefix(60))\" but no \"\(press)\" button on it yet. " + Seek.describe(rep, want: press)
+            }
+        } else {
+            el = h.el
+        }
+        let (how, tried) = Seek.press(el: el, at: p, pid: pid, settle: 1.0, gone: gone ?? (wanted == "close" ? h.label : nil),
+                                      keyboardClose: wanted == "close")
+        olog("notify: \(press) on \"\(h.label.prefix(60))\" (\(h.source)) → \(how.isEmpty ? "no change: \(tried.joined(separator: "; "))" : how)")
+        if how.isEmpty {
+            let (shot, z) = Seek.images(focus: h.rect)
+            return lead + "pressed \(what) at \(Seek.pt(p)) every way (\(tried.joined(separator: "; "))) but when I looked again it was " +
+                "still there. Look at \(z ?? shot ?? "a /shot crop") with Read, then /click?at=x,y on the right spot."
+        }
+        return lead + "pressed \(what) at \(Seek.pt(p)) with \(how) in \(secs())"
     }
 }

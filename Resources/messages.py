@@ -10,7 +10,8 @@ starting with "error: Full Disk Access" so the agent can fall back to reading th
 
   messages.py [--hours 24] [--chat "Mama"] [--unread] [--max 12]
   messages.py --follow [--chat "Mama"] [--context 4]   (for Ollie's watchers: runs until stopped and prints ONE line
-      per new incoming message as it arrives, with the last few messages of that chat for context)
+      per new incoming message as it arrives, with the last few messages of that chat for context; without Full Disk
+      Access it follows the Messages notification banners instead, via notifications.py)
 """
 import argparse
 import glob
@@ -205,6 +206,16 @@ def main():
                    "(query the names, previews and times). Sending still works (send_message.py).")
         else:
             msg = f"error: {e}"
+        if a.follow and ("authorization denied" in str(e) or "unable to open" in str(e)):
+            # No Full Disk Access: follow the texts' notification banners instead (Dec 18: the Jamie auto-reply
+            # died here at once, so his "should we get dinner tonight?" was never seen). Only what the banner shows
+            # (sender + text), no earlier messages; nothing when the chat is already open in front on the Mac.
+            print("no Full Disk Access: following Messages notification banners instead", file=sys.stderr, flush=True)
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import notifications
+            return notifications.follow(a.chat.lower().split(), True, max(0.4, a.poll), lambda t: (
+                f'New text (from a notification banner: sender and text only, no earlier messages; read the chat with '
+                f'messages.py --chat or the Messages window if you need more): "{t[:400]}"'))
         # --follow runs under a watcher, where every stdout line is a new text: an error there goes to stderr.
         print(msg, file=sys.stderr if a.follow else sys.stdout)
         return 3 if a.follow else 1

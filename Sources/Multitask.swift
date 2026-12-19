@@ -103,6 +103,11 @@ enum Multitask {
             out.append(Job(spoken: "a big job on pause, \(cap(goal, 5))",
                            card: "⏸ Big job (paused): \(goal) · \(s.done) done, \(s.open.count) to go · say \"keep going\""))
         }
+        for q in Questions.shared.open {
+            let w = q.q.split(separator: " ")
+            let short = w.prefix(6).joined(separator: " ") + (w.count > 6 ? "…" : "")
+            out.append(Job(spoken: "waiting on your answer: \(short)", card: "❓ Waiting on you: \(q.q)"))
+        }
         for n in Watchers.shared.names {
             out.append(Job(spoken: "watching \(cap(n, 5))", card: "👁 Watcher: \(n)"))
         }

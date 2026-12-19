@@ -12,6 +12,7 @@ is sent to as is. Nothing is sent when no contact matches: it prints the closest
   send_message.py --to "305-555-0144" --file /tmp/shot.png     # a picture / file
   send_message.py --to "Jamal" --stdin                         # one text per line on stdin
   send_message.py --to "Jamal" --dry-run                       # only say who it would go to
+  send_message.py --to me --text "…"                            # the Mac's own user (me card / iCloud address)
 """
 import argparse
 import difflib
@@ -270,11 +271,55 @@ def last_texted(handles):
 
 # ---------- resolve ----------
 
+ME_WORDS = {"me", "myself", "self", "my phone", "my iphone", "the user", "owner"}
+
+
+def own_handle():
+    """The Mac user's own number or iMessage address, for texting the user themselves ("--to me": Ollie's questions).
+    The me card's mobile number, else any number on it, else its email, else the Mac's iCloud account address."""
+    if os.environ.get("OLLIE_OWNER"):
+        return handle_of(os.environ["OLLIE_OWNER"]) or os.environ["OLLIE_OWNER"]
+    phones, emails = [], []
+    paths = glob.glob(AB_DIR + "/Sources/*/AddressBook-v22.abcddb") + [AB_DIR + "/AddressBook-v22.abcddb"]
+    for p in paths:
+        if not os.path.exists(p):
+            continue
+        try:
+            c = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=2)
+            mine = [r[0] for r in c.execute("SELECT Z_PK FROM ZABCDRECORD WHERE ZCONTAINERWHERECONTACTISME IS NOT NULL")]
+            for pk in mine:
+                for num, label in c.execute("SELECT ZFULLNUMBER, ZLABEL FROM ZABCDPHONENUMBER WHERE ZOWNER = ?", (pk,)):
+                    if num:
+                        phones.append((0 if "mobile" in (label or "").lower() or "iphone" in (label or "").lower() else 1, num))
+                emails += [a for (a,) in c.execute("SELECT ZADDRESS FROM ZABCDEMAILADDRESS WHERE ZOWNER = ?", (pk,)) if a]
+            c.close()
+        except sqlite3.Error:
+            continue
+    if phones:
+        return handle_of(sorted(phones)[0][1]) or sorted(phones)[0][1]
+    try:   # the Apple ID this Mac's iMessage uses is almost always its iCloud account
+        r = subprocess.run(["defaults", "read", "MobileMeAccounts", "Accounts"], capture_output=True, text=True, timeout=5)
+        m = re.search(r'AccountID\s*=\s*"?([^";\s]+@[^";\s]+)"?', r.stdout)
+        if m:
+            return m.group(1).lower()
+    except Exception:
+        pass
+    if emails:
+        return emails[0].lower()
+    return None
+
+
 def resolve(to):
     """('person'|'chat', handle or chat id, shown name). Raises LookupError with a helpful message."""
     h = handle_of(to)
     if h:
         return "person", h, h
+    if norm(to) in ME_WORDS:
+        me = own_handle()
+        if not me:
+            raise LookupError("error: can't find your own number (no number on your card in Contacts and no iCloud "
+                              "account). Set it once: curl -s 'localhost:8180/question?me=<your number>'")
+        return "person", me, "you"
 
     people = contacts_sqlite()
     if people is None:

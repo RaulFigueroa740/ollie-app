@@ -133,6 +133,7 @@ final class Texts {
                 access = .ok
                 lastProblem = ""
                 seen = (s.own.sorted().joined(separator: ", "), s.selfChats.values.sorted().joined(separator: ", "))
+                selfHandle = s.selfChats.values.sorted().first
                 olog("texts: watching Messages (row \(s.lastRow)); yours: \(s.own.sorted()); self-chat: \(s.selfChats.values.sorted())")
             } catch let e as Scanner.Problem {
                 note(e)
@@ -235,6 +236,48 @@ final class Texts {
     }
 
     private var sending = DispatchQueue(label: "ollie.texts.send")
+
+    /// Your self-chat's address, once the database was read (Full Disk Access).
+    private var selfHandle: String?
+
+    /// A text you send Ollie is read (Text Ollie on, with Full Disk Access): your reply to a question gets back.
+    var canReadReplies: Bool { isOn && access == .ok }
+
+    /// Text the user themselves (a question Ollie is waiting on, `Questions`), whether or not they texted first.
+    /// To: `ollie.ownerHandle` if set (`/question?me=+1…`), the self-chat Text Ollie knows, else "me" (send_message.py
+    /// finds the me card's number or the Mac's iCloud address). Remembered, so the copy in the self-chat isn't an ask.
+    @discardableResult
+    func textOwner(_ text: String) -> Bool {
+        let to = UserDefaults.standard.string(forKey: "ollie.ownerHandle")?.trimmed.nilIfEmpty
+            ?? (replyTo.isEmpty ? nil : replyTo) ?? selfHandle ?? "me"
+        let body = String(text.prefix(1500))
+        q.async { [weak self] in
+            if let s = self?.scanner { s.remember(sent: body) } else { Scanner.rememberLater(body) }
+        }
+        if Self.dryRun { olog("texts: (dry run) would text you (\(to)): \(body.prefix(120))"); return true }
+        sending.async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+            p.arguments = [(Bundle.main.resourcePath ?? "") + "/send_message.py", "--to", to, "--text", body]
+            let out = Pipe()
+            p.standardOutput = out
+            p.standardError = out
+            do {
+                try p.run()
+                p.waitUntilExit()
+                let r = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmed
+                olog("texts: texted you \"\(body.prefix(60))\" → \(r.prefix(160))")
+                if r.hasPrefix("error") {
+                    DispatchQueue.main.async {
+                        Ollie.shared.notice("I couldn't text you: \(r.prefix(140)). Set your number with /question?me=…")
+                    }
+                }
+            } catch {
+                olog("texts: texting you failed: \(error.localizedDescription)")
+            }
+        }
+        return true
+    }
 
     func send(_ text: String) {
         let to = replyTo

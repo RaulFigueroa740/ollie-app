@@ -351,7 +351,27 @@ enum Shot {
     /// GET /shot
     static func http(_ q: [String: String]) throws -> String {
         let t = try Tracker.resolve(q["app"] ?? "", wait: 3, title: q["window"])
-        let crop = parseRect(q["crop"])
+        var crop = parseRect(q["crop"])
+        var found = ""
+        // around=x,y[&r=160]: a zoomed crop centered on a screen point. find=<words>: a zoomed crop around those
+        // words, read off the screen (Dec 18: so a small pill or ✕ can be looked at closely in one call).
+        if crop == nil, let a = q["around"].flatMap({ s -> CGPoint? in
+            let v = s.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            return v.count == 2 ? CGPoint(x: v[0], y: v[1]) : nil
+        }) {
+            let rr = CGFloat(Double(q["r"] ?? "") ?? 160)
+            crop = CGRect(x: a.x - rr, y: a.y - rr / 2, width: rr * 2, height: rr)
+        }
+        if crop == nil, let words = q["find"], !words.isEmpty, let all = try? Seek.screens(),
+           let s = all.first(where: { $0.frame.intersects(t.frame) }),
+           let (img, r) = try? Seek.grab(s, t.frame, scale: s.scale) {
+            if let hit = Seek.locate(words, in: Seek.ocr(img, area: r)).first?.0 {
+                crop = hit.insetBy(dx: -max(160, hit.width * 0.6), dy: -max(70, hit.height * 2))
+                found = "; \"\(words)\" is at \(desc(hit))"
+            } else {
+                found = "; \"\(words)\" wasn't read on screen here (this is the whole view: look for it yourself)"
+            }
+        }
         let maxPx = CGFloat(Double(q["max"] ?? "") ?? 1400)
         // ScreenCaptureKit won't go past the display's own pixels, so a small crop is enlarged here instead.
         let (img, r) = try capture(t, rect: crop, maxPixels: max(200, min(2400, maxPx)), maxScale: 2)
@@ -371,7 +391,7 @@ enum Shot {
         }
         return "saved \(path) (\(out.width)x\(out.height) px) of \(t.name), screen area \(desc(r))" +
             (grid ? "; grid labels are screen points (every \(Int(step(for: max(r.width, r.height)))))" : "") +
-            ". Look at it with the Read tool. Click/drag those screen points with /input. Window: \(desc(t.frame)), pid \(t.pid)."
+            found + ". Look at it with the Read tool. Click/drag those screen points with /input. Window: \(desc(t.frame)), pid \(t.pid)."
     }
 
     /// 8-bit gray copy of a CGImage at its own size.
@@ -489,6 +509,10 @@ enum InputRunner {
         var down = Set<String>()
         var done = 0
         defer { for k in down { _ = RealInput.key(k, down: false) } }
+        // "verify": true → look at the spot of the last click again afterwards and say whether it changed.
+        let verify = (obj["verify"] as? Bool) == true || (obj["check"] as? Bool) == true
+        let lastClick = actions.reversed().compactMap { point($0["click"]) }.first
+        let spot = verify ? lastClick.map { Seek.before($0, el: nil) } : nil
         for (i, a) in actions.prefix(400).enumerated() {
             let fail = { (m: String) -> PlayError in PlayError.msg("action \(i + 1): \(m); \(done) ran before it") }
             let btn: RealInput.Button = (a["button"] as? String) == "right" ? .right : .left
@@ -528,7 +552,13 @@ enum InputRunner {
             if let ms = (a["after"] as? NSNumber)?.doubleValue { usleep(useconds_t(max(0, min(30_000, ms)) * 1000)) }
             else { usleep(30_000) }
         }
-        return "done: \(done) action\(done == 1 ? "" : "s")" + note
+        var seen = ""
+        if let spot, let p = lastClick {
+            let c = Seek.changed(since: spot, el: nil, settle: 0.8)
+            seen = c.isEmpty ? "; looked again at \(Int(p.x)),\(Int(p.y)): nothing changed there (the click may have missed: /shot&around=\(Int(p.x)),\(Int(p.y)))"
+                             : "; looked again at \(Int(p.x)),\(Int(p.y)): \(c)"
+        }
+        return "done: \(done) action\(done == 1 ? "" : "s")" + note + seen
     }
 }
 

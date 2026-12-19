@@ -1114,6 +1114,7 @@ final class LocalBridge {
         let dropSections = ["CLAUDE (", "CLAUDE CHATS", "PRECISE EYES", "GAMES (", "BIG JOBS"]
         let dropLines = ["8180/claude", "claude_chat.py", "With cua-driver:", "Pass session \"Ollie\"", "Your cua-driver cursor",
                          "Never use another session label", "/shot + /input",
+                         "Read the screenshot and the zoomed crop",   // no Read tool (no image viewing) here
                          "- The web: WebSearch"]   // no WebSearch/WebFetch here: the curl fallback line stays
         var out: [String] = []
         var skipping = false
