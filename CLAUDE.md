@@ -861,7 +861,16 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Verified Dec 16 in the Simulator: tap → sideways, turning the device, typed asks answered as captions, back to chat. Test:
   `Ollie --phone-test`, curl with the key from phone.json. Verified Dec 16 in the Simulator: spoken asks through the app
   (Whisper 0.2 s, reply shown and spoken, the Mac silent), live screen ~8 fps; then on the user's iPhone over Tailscale
-  (screen + spoken asks). **Staying reachable** (Dec 16 audit): the Mac is kept from idle sleep plugged in *or* on battery
+  (screen + spoken asks). **In bed** (Dec 18, `ios/OlliePhone/Bed.swift`, header's bed button, kept on as `inBed`): the
+  phone is a remote Fn key. A dark screen with one big orb: press = `POST /phone/talk` (`Ollie.remoteTalkBegin`: Ollie
+  hushes, notes whether a task/voice was running), let go = `/phone/ask` with `X-Ollie-Talk: 1` (sent even for a tap;
+  the phone waits for the down call first): `remoteTalkUp` stops at once on "stop" from the phone's live words, then
+  `remoteTalk` = Fn up's rules (empty press over a task stops it, else `command` via `texted(via: "bed")`: steered into
+  a running task, quick paths, Mac quiet, brain told "[Said from bed …]", persona TEXTED; history `via: bed`). Answers
+  `{heard, did: sent|stopped|nothing}`. Replies are always spoken on the phone there (`MacLink.inBed`); the screen
+  stays awake only while waiting. Verified Dec 18 by curl: idle tap = nothing, quick ask, tap over a task stopped it,
+  "Ollie stop" stopped live, "also tell me what day it is" steered into a 20 s step; screen seen in the Simulator.
+  Not run yet: a real hold on the iPhone (installed Dec 18). **Staying reachable** (Dec 16 audit): the Mac is kept from idle sleep plugged in *or* on battery
   down to 20% (`batteryFloor`; display still sleeps); closing the lid still sleeps it (no app can stop that; only
   `sudo pmset -a disablesleep 1` or an external display). The listener heals itself: `.failed`/unexpected `.cancelled` →
   rebuilt after 1, 2, 4 … 30 s (`relisten`), every 30 s and 3 s after wake Ollie connects to its own port and rebuilds it
