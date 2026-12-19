@@ -3789,7 +3789,9 @@ final class Ollie: ObservableObject {
             return
         }
         #endif
-        if Self.isStop(words) || (words.count <= 3 && words.first == "stop") {
+        // "Stop it" / "stop now" stop Ollie; "stop the music" / "stop the video" are a pause (Quick), not a stop: they
+        // used to end Ollie's task silently while the music played on (Dec 18, said 5 times from bed).
+        if Self.isStop(words) || (words.count <= 3 && words.first == "stop" && Quick.match(text) == nil) {
             stop()
             return
         }
