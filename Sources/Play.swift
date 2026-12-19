@@ -200,6 +200,8 @@ enum RealInput {
     @discardableResult
     static func front(pid: pid_t, title: String? = nil) -> Bool {
         guard pid > 0 else { return true }
+        // Already in front: nothing to wait for (it used to sleep 120 ms on every /input anyway).
+        if (title ?? "").isEmpty, onMain({ NSWorkspace.shared.frontmostApplication?.processIdentifier }) == pid { return true }
         onMain { _ = NSRunningApplication(processIdentifier: pid)?.activate() }
         if let title, !title.isEmpty { raise(pid: pid, title: title) }
         let deadline = Date().addingTimeInterval(1.5)
@@ -449,6 +451,22 @@ enum Shot {
             let box = n > 0 ? CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1) : .zero
             return (Double(n) / Double(max(1, a.count)), box)
         }
+        // A browser page that's loading: the wait is for the load, which the browser itself reports (Accessibility),
+        // not for pixels. A page that loaded before the first look never "changed", and an open + /wait sat out its
+        // whole timeout (15 s for example.com, Dec 18). load=1: return at once if the page is already loaded.
+        let gen0 = waitGen
+        let browser = region == nil && !stableOnly && t.pid > 0 && WebLoad.browserNames.contains(t.name.lowercased())
+        func pageLoad() -> String? {
+            guard browser, let s = WebLoad.state(pid: t.pid) else { return nil }
+            if s.done { return nil }
+            let left = max(1, timeout - Date().timeIntervalSince(start))
+            return WebLoad.follow(pid: t.pid, before: nil, appear: 0.2, limit: left, cancelled: { waitGen != gen0 })
+                ?? "the page finished loading"
+        }
+        if let r = pageLoad() { return r }
+        if browser, q["load"] == "1", let s = WebLoad.state(pid: t.pid) {
+            return "the page is loaded: “\(s.title.prefix(80))” \(s.url.prefix(140))"
+        }
         var (base, w, h, area) = try grab()
         var changedAt: Date?
         var changeBox = CGRect.zero, changeFrac = 0.0
@@ -458,6 +476,7 @@ enum Shot {
             // 8 looks a second at first; a long wait slows to 2 a second after the first minute.
             usleep(Date().timeIntervalSince(start) > 60 ? 500_000 : 120_000)
             if waitGen != gen { return "cancelled: the task that was waiting was stopped" }
+            if let r = pageLoad() { return r }
             let (now, nw, nh, _) = try grab()
             if nw != w || nh != h { base = now; last = now; w = nw; h = nh; lastMove = Date(); continue }   // resized
             let (moving, _) = diff(last, now, w)
@@ -503,8 +522,18 @@ enum InputRunner {
         var note = ""
         if let app = obj["app"] as? String, !app.isEmpty {
             let title = obj["window"] as? String
-            let t = try Tracker.resolve(app, wait: 2, title: title)
-            if !RealInput.front(pid: t.pid, title: title) { note = " (\(t.name) didn't come to the front; input went to the front app)" }
+            let key = app.lowercased().filter { $0.isLetter }
+            if !["screen", "wholescreen", "display"].contains(key) {
+                // The app's pid straight from the running apps; ScreenCaptureKit's window list (a ~0.1–0.2 s round
+                // trip) only when that fails, for its fuzzy match and its error message.
+                let pid: pid_t, label: String
+                if title == nil || title?.isEmpty == true, let run = try? AXQ.running(app) {
+                    pid = run.processIdentifier; label = run.localizedName ?? app
+                } else {
+                    let t = try Tracker.resolve(app, wait: 2, title: title); pid = t.pid; label = t.name
+                }
+                if !RealInput.front(pid: pid, title: title) { note = " (\(label) didn't come to the front; input went to the front app)" }
+            }
         }
         var down = Set<String>()
         var done = 0

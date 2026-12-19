@@ -93,18 +93,38 @@ enum AXQ {
         let deadline = Date().addingTimeInterval(seconds)
         func go(_ el: AXUIElement, _ depth: Int) {
             guard out.count < maxNodes, depth < 90, Date() < deadline else { return }
-            var vals: CFArray?
-            guard AXUIElementCopyMultipleAttributeValues(el, keys, [], &vals) == .success,
-                  let a = vals as? [AnyObject], a.count == 8 else { return }
-            let title = string(a[2]), desc = string(a[3])
-            let name = (title.isEmpty ? desc : title).trimmingCharacters(in: .whitespacesAndNewlines)
-            out.append(Node(el: el, role: string(a[0]), subrole: string(a[1]), name: name, value: string(a[4]),
-                            id: string(a[7]), depth: depth, enabled: (a[6] as? Bool) ?? true,
-                            alt: title.isEmpty ? "" : desc.trimmingCharacters(in: .whitespacesAndNewlines)))
-            if let kids = a[5] as? [AXUIElement] { for k in kids { go(k, depth + 1) } }
+            guard let (n, kids) = read(el, depth: depth) else { return }
+            out.append(n)
+            for k in kids { go(k, depth + 1) }
         }
         go(root, 0)
         return out
+    }
+
+    /// One element as a Node, plus its children.
+    static func read(_ el: AXUIElement, depth: Int) -> (Node, [AXUIElement])? {
+        var vals: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(el, keys, [], &vals) == .success,
+              let a = vals as? [AnyObject], a.count == 8 else { return nil }
+        let title = string(a[2]), desc = string(a[3])
+        let name = (title.isEmpty ? desc : title).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (Node(el: el, role: string(a[0]), subrole: string(a[1]), name: name, value: string(a[4]),
+                     id: string(a[7]), depth: depth, enabled: (a[6] as? Bool) ?? true,
+                     alt: title.isEmpty ? "" : desc.trimmingCharacters(in: .whitespacesAndNewlines)),
+                (a[5] as? [AXUIElement]) ?? [])
+    }
+
+    /// A web page's own search (WebKit and Chromium, what VoiceOver uses): the elements whose text contains `text`,
+    /// in page order. ~20–40 ms on a long Wikipedia page, where walking the whole tree took ~0.3 s.
+    static func search(_ web: AXUIElement, text: String, limit: Int = 200) -> [Node] {
+        let pred: [String: Any] = ["AXSearchKey": "AXAnyTypeSearchKey", "AXSearchText": text,
+                                   "AXDirection": "AXDirectionNext", "AXResultsLimit": limit,
+                                   "AXVisibleOnly": false, "AXImmediateDescendantsOnly": false]
+        var v: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(web, "AXUIElementsForSearchPredicate" as CFString,
+                                                         pred as CFDictionary, &v) == .success,
+              let els = v as? [AXUIElement] else { return [] }
+        return els.compactMap { read($0, depth: 0)?.0 }
     }
 
     static func press(_ el: AXUIElement) -> Bool {

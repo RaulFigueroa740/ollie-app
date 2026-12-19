@@ -193,6 +193,28 @@ enum SmartClick {
         return ""
     }
 
+    static func valueOf(_ el: AXUIElement) -> String {
+        AXQ.attr(el, kAXValueAttribute).map { "\($0)" } ?? ""
+    }
+
+    /// After an Accessibility press: a page load (on a web page), else what Accessibility shows changing (windows,
+    /// focus, the thing gone, moved or its value), polled briefly. "" = nothing seen. No screenshots: they cost
+    /// ~0.1 s each and made a plain button take 1.6 s.
+    static func afterPress(el: AXUIElement, app: AXUIElement, pid: pid_t, web: WebLoad.State?, ax: String,
+                           value: String, frame frame0: CGRect?, wait: Double) -> String {
+        if web != nil, let s = WebLoad.follow(pid: pid, before: web, appear: 0.3, limit: wait) { return s }
+        let end = Date().addingTimeInterval(web != nil ? 0.05 : 0.12)
+        repeat {
+            if axState(app) != ax { return "the app's windows or focus changed" }
+            let f = frame(el)
+            if f == nil, frame0 != nil { return "it's gone from the screen" }
+            if let f, let o = frame0, abs(f.minX - o.minX) + abs(f.minY - o.minY) > 6 { return "it moved" }
+            if valueOf(el) != value { return "its value changed" }
+            usleep(40_000)
+        } while Date() < end
+        return ""
+    }
+
     // MARK: the real mouse
 
     /// The owner of the topmost window under a screen point (skipping Ollie's own overlays).
@@ -291,14 +313,38 @@ enum SmartClick {
         }
         let name = run?.localizedName ?? appName
         let app = run.map(AXQ.app)
-        let target = run == nil ? nil : try? Tracker.resolve(appName.isEmpty ? name : appName, wait: 0.4, title: q["window"])
+        // The window's screen capture is only needed to look at pixels (the mouse route, verify=1): fetching it up
+        // front cost a ScreenCaptureKit round trip on every click.
+        var targetCache: Tracker.Target?? = nil
+        func target() -> Tracker.Target? {
+            if targetCache == nil {
+                targetCache = .some(run == nil ? nil : try? Tracker.resolve(appName.isEmpty ? name : appName, wait: 0.3, title: q["window"]))
+            }
+            return targetCache!
+        }
+        // verify=1: the old full check (window pixels before/after, then the mouse and keyboard if no change showed).
+        let verify = q["verify"] == "1"
+        // A page still drawing (just opened, a web app changing views): look again for the label for up to `wait` s
+        // before going further, instead of the brain sleeping and calling again.
+        let findWait = min(8, max(0, Double(q["wait"] ?? "") ?? (WebLoad.isBrowser(run) ? 2 : 0.8)))
 
         // 1. Find it in the Accessibility tree: the window in front (or the named one), then the app's other
         //    windows, sheets and open menus.
         var nodes: [AXQ.Node] = []
         var hits: [Hit] = []
-        var area: CGRect? = target?.frame
-        if let app, method != "text" && method != "screen" {
+        var area: CGRect?
+        let findEnd = Date().addingTimeInterval(findWait)
+        var reads = 0
+        while let app, method != "text" && method != "screen" {
+            nodes = []; hits = []; reads += 1
+            if area == nil { area = AXQ.windows(app).first.flatMap(frame) }
+            // On a web page, the page's own search first (~30 ms); the whole tree (~0.3 s on a long page, and the
+            // browser's toolbar and tabs) only when it finds no exact label.
+            if let run, WebLoad.isBrowser(run), let web = WebLoad.webArea(pid: run.processIdentifier) {
+                let found = AXQ.search(web, text: want)
+                let h = matches(found, want, roles: roleFilter(q["role"]), area: area)
+                if h.count >= nth, h[nth - 1].score >= 120 { nodes = found; hits = h; break }
+            }
             var roots = AXQ.windows(app)
             if let words = q["window"].map(AXQ.norm), !words.isEmpty {
                 let named = roots.filter { AXQ.norm(AXQ.str($0, kAXTitleAttribute)).contains(words) }
@@ -313,7 +359,10 @@ enum SmartClick {
                 // The front window had a good visible match: don't read the rest.
                 if hits.count >= nth, hits[nth - 1].score >= 90, hits[nth - 1].visible { break }
             }
+            if hits.count >= nth || dry || Date() >= findEnd { break }
+            usleep(150_000)
         }
+        if reads > 1 { olog("click: read \(name) \(reads) times for \"\(want)\" (\(ms()))") }
 
         if let run, let app, hits.count >= nth {
             let hit = hits[nth - 1]
@@ -340,11 +389,14 @@ enum SmartClick {
 
             // 2. Press it over Accessibility.
             if method != "mouse" && method != "keys" && method != "keyboard" && count == 1 {
-                let before = look(app, name, title: q["window"], target: target)
-                let spot = center.map { Seek.before($0, el: el) }
+                let role = AXQ.str(el, kAXRoleAttribute)
+                // What a quick check compares against: Accessibility only (no screenshots), and the page's load state.
+                let before = verify ? look(app, name, title: q["window"], target: target()) : Look(target: nil, ax: axState(app))
+                let spot = verify ? center.map { Seek.before($0, el: el) } : nil
+                let web = fields.contains(role) || q["load"] == "0" ? nil : WebLoad.webArea(containing: el).map(WebLoad.state(of:))
+                let value0 = valueOf(el), frame0 = frame(el)
                 var how = ""
                 let acts = actions(el)
-                let role = AXQ.str(el, kAXRoleAttribute)
                 if right, acts.contains("AXShowMenu") {
                     if AXUIElementPerformAction(el, "AXShowMenu" as CFString) == .success { how = "Accessibility (menu)" }
                 } else if !right, fields.contains(role) {
@@ -359,6 +411,16 @@ enum SmartClick {
                         // so the mouse never clicks the spot after the thing is gone.
                         if frame(el) == nil || r == .cannotComplete { how = "Accessibility"; break }
                     }
+                }
+                if !how.isEmpty && !verify {
+                    // A press Accessibility took is a click that happened: say what showed, never click it again with
+                    // the mouse (that doubled toggles, a photo and a typed digit, Dec 18). A link that opens a page
+                    // returns once the page has loaded.
+                    let c = afterPress(el: el, app: app, pid: run.processIdentifier, web: web, ax: before.ax,
+                                       value: value0, frame: frame0, wait: min(15, max(1, findWait * 5)))
+                    olog("click: \(what) in \(name) via \(how) in \(ms())\(c.isEmpty ? ", no change seen yet" : "")")
+                    return "clicked \(what) in \(name) with \(how) in \(ms())" + others
+                        + (c.isEmpty ? " (the app took the press)" : "; \(c)")
                 }
                 if !how.isEmpty {
                     let c = took(before, spot)
@@ -379,7 +441,7 @@ enum SmartClick {
                 return "error: found \(what) in \(name) but it has no position on screen and doesn't take a press"
             }
             if method != "keys" && method != "keyboard" {
-                let before = look(app, name, title: q["window"], target: target)
+                let before = look(app, name, title: q["window"], target: target())
                 let spot = Seek.before(c, el: el)
                 if let why = mouse(c, run: run, right: right, count: count, stay: stay) {
                     tried.append("mouse (couldn't: \(why))")
@@ -397,7 +459,7 @@ enum SmartClick {
 
             // 4. The keyboard: focus it, then Space (Return for links and fields).
             if !right, count == 1, frame(el) != nil {
-                let before = look(app, name, title: q["window"], target: target)
+                let before = look(app, name, title: q["window"], target: target())
                 let spot = Seek.before(c, el: el)
                 RealInput.front(pid: run.processIdentifier, title: q["window"])
                 if AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
@@ -429,7 +491,7 @@ enum SmartClick {
                 let r = rects[nth - 1]
                 let c = CGPoint(x: r.midX, y: r.midY)
                 if dry { return "would click the words \"\(want)\" seen on screen in \(name) at \(pt(c)) · found in \(ms())" }
-                let before = look(app, name, title: q["window"], target: target)
+                let before = look(app, name, title: q["window"], target: target())
                 let spot = Seek.before(c, el: nil)
                 showCursor(at: c)
                 if let why = mouse(c, run: run, right: right, count: count, stay: stay) {

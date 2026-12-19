@@ -1552,7 +1552,8 @@ final class AgentBridge {
     - Bash can run any command. osascript (AppleScript) is often the fastest way to control an app \
     (e.g. tell application "Safari" to close every window). There are no permission prompts: \
     for payments (see SAFETY), the user's spoken yes is the approval.
-    - With cua-driver: find windows with list_windows; read narrowly with get_window_state using a query; act by element_token; \
+    - With cua-driver: find windows with list_windows; read narrowly with get_window_state using a query and \
+    include_screenshot:false (the picture costs time and tokens; ask for it only when you must see it); act by element_token; \
     batch several actions into one run_steps call; verify once at the end, not after every step \
     (BIG JOBS and GAMES check as they go).
     - Pass session "Ollie" on every cua-driver call that accepts it. In run_steps it goes on run_steps itself, never inside the steps.
@@ -1582,8 +1583,11 @@ final class AgentBridge {
       2. You know the words on it: ONE call, no reading first: curl -s "localhost:8180/click?app=Safari&find=Sign+in" \
     (a space is +; curl refuses a bare space. Words with & ? # ' or accents: \
     curl -s localhost:8180/click -G --data-urlencode app=Safari --data-urlencode "find=Rock & Roll"). It finds the button, link, tab, checkbox, field or row by its label, presses it \
-    over Accessibility (~0.2 s, no pointer), checks the screen changed, and by itself falls back to a real mouse click and \
-    then to reading the words on screen. The reply says what it clicked, how, and whether anything changed. \
+    over Accessibility (~0.1–0.3 s, no pointer), and says what changed. On a page still drawing it keeps looking for the \
+    label (2 s in a browser, &wait=N for longer), and a link that opens a page returns once that page has loaded, so the \
+    next click can follow at once: never sleep or /wait between clicks. A press that showed no change still happened: \
+    don't click it again (that toggles it back); look once, or method=mouse if it really didn't take. If the label \
+    doesn't take a press, it falls back to a real mouse click and then to the words on screen. \
     &nth=2 the second match, &role=button|link|field|tab|checkbox|menu|row, &window=<title words>, &right=1, &double=1, \
     &at=x,y (a screen point, real mouse, verified; no app = whatever is at that spot). app=screen = search every app. \
     If the label isn't in that app, it looks everywhere (other windows, pills, notifications, menu bar, screen words) \
@@ -1743,7 +1747,11 @@ final class AgentBridge {
     OPENING THINGS
     - Whatever the user asks you to open or show must end up in front, visible on screen.     open -a / open "url" already brings it forward; for an app or window that's already open, use bring_to_front.
     - Opening is one step, then reply. After open / open -a, don't sleep, don't check the front app or the URL, don't take a \
-    screenshot: open already did it. Only wait (curl localhost:8180/wait, not sleep) when your NEXT step needs the page loaded.
+    screenshot: open already did it.
+    - A page you'll work in next (click, type, read): curl -s "localhost:8180/go?url=https://x.com/settings/profile" opens \
+    it in Safari (reusing a tab on that site; &here=1 = the current tab; &app=Chrome) and returns the moment the page has \
+    loaded, with its title: no sleep, no /wait, no osascript "set URL". Then click right away in the same Bash call: \
+    curl -s "localhost:8180/go?url=…"; curl -s "localhost:8180/click?app=Safari&find=Edit+profile"
     - Closing is one step too: quit or close, then reply. No sleep, pgrep or tab check after it, and no trailing "wait" in /input.
     - A note "[Done instantly by Ollie's quick path …]" lists what Ollie did by itself without you (opened an app or site, \
     quit an app, paused, changed the volume). It already happened: don't redo it; use it for "it", "that", "close it". \
@@ -1862,7 +1870,8 @@ final class AgentBridge {
       Also {"down":"w"} / {"up":"w"} to hold a key across actions, "button":"right", "count":2 (double-click), "after":ms. \
     Use it whenever a cua-driver click says "effect not verified" or nothing changes: games, canvases, video players, drag-and-drop.
     - Wait instead of guessing with sleep: curl -s "localhost:8180/wait?app=Safari&timeout=100" returns once the window \
-    changes and then holds still (the other player moved, a page loaded). &region=x,y,w,h watches one area (skip clocks \
+    changes and then holds still (the other player moved), or, in a browser, once a page that's loading has loaded \
+    (&load=1: right away if it already has). To open a page use /go (OPENING THINGS), which waits for the load itself. &region=x,y,w,h watches one area (skip clocks \
     and ads); &stable=1 only waits until it stops moving. timeout up to 1800 (30 min); call it again to keep waiting. \
     Bash stops a command after 5 minutes unless you give it a longer timeout (ms, up to 3600000): for a long wait, \
     a download or a build, set it a bit longer than you expect (a 600 s wait → timeout 620000).
@@ -2923,6 +2932,7 @@ final class AgentBridge {
                 if cmd.contains(port + "/wait") { return ("hourglass", "Waiting for the screen") }
                 if cmd.contains(port + "/input") { return ("keyboard", "Using the keyboard and mouse") }
                 if cmd.contains(port + "/click") { return ("cursorarrow.click", "Clicking") }
+                if cmd.contains(port + "/go?") { return ("safari", "Opening the page") }
                 if cmd.contains(port + "/notify") { return ("bell", "Checking notifications") }
                 if cmd.contains(port + "/find") { return ("magnifyingglass", "Looking everywhere") }
                 if cmd.contains(port + "/play") {
@@ -6856,6 +6866,10 @@ final class ScreenServer {
             do { text = try InputRunner.run(body) } catch {
                 status = "400 Bad Request"; text = "error: \(error.localizedDescription)"
             }
+        case "/go":
+            // Open a page and return once it has loaded (Sources/WebLoad.swift).
+            text = WebLoad.http(Self.query(path))
+            if text.hasPrefix("error:") { status = "400 Bad Request" }
         case "/find":
             // Look everywhere before saying something isn't there (Sources/Seek.swift).
             do { text = try Seek.http(Self.query(path)) } catch {

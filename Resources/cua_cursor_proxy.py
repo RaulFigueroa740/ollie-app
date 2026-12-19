@@ -25,8 +25,8 @@ Clicks that miss are retried here, so the brain never spends a model step (1.5-4
   then), and (3) if it never does, the proxy works under a stand-in name and renames the brain's calls (`claim`).
 - "element_token is stale": the window was read again since. The element is found again by its line in the old tree
   (role, label, id) in a fresh read of the same window, and the call is re-sent with the new token.
-- In a run_steps batch, a click followed by another click on an element already known skips Cua's 300 ms wait for
-  a new window (`post_action_wait: none`): that wait was a third of every click.
+- A left click by element token (alone or in run_steps) skips Cua's 300 ms wait for a new window
+  (`post_action_wait: none`): that wait was 60% of every click (0.5 s → 0.2 s).
 
 Ollie itself can move this cursor (its /click and /notify endpoints press things over Accessibility, and the user
 should still see Ollie's cursor go there): a UDP datagram `{"x":…, "y":…}` (screen points, top-left origin) to the
@@ -165,11 +165,13 @@ def log(msg):
 
 def fix_batch(line: bytes) -> bytes:
     """run_steps with `session` on the steps but not on the batch: hoist it. Anything else is left alone."""
-    if b"run_steps" not in line:
+    if b"run_steps" not in line and b'"click"' not in line:
         return line
     try:
         msg = json.loads(line)
         params = msg.get("params") or {}
+        if msg.get("method") == "tools/call" and params.get("name") == "click":
+            return (json.dumps(msg) + "\n").encode() if speed_batch(msg) else line
         if msg.get("method") != "tools/call" or params.get("name") != "run_steps":
             return line
         args = params.get("arguments")
@@ -284,22 +286,33 @@ def match_rows(old_rows, wanted, new_rows):
     return out
 
 
+def _fast_click(args):
+    """A left click by element token (an Accessibility press) returns at once instead of waiting up to 300 ms for a new
+    window: a change seen later is reported on the next action's result. Right-clicks keep the wait (their menu)."""
+    if isinstance(args, dict) and args.get("element_token") and "post_action_wait" not in args \
+            and args.get("button", "left") == "left":
+        args["post_action_wait"] = "none"
+        return True
+    return False
+
+
 def speed_batch(msg):
-    """In run_steps, a click followed by a click on an element already read needn't wait 300 ms for a new window."""
+    """Skip Cua's 300 ms wait for a new window after token clicks: on a lone `click` call and on every token click in
+    run_steps (Dec 18 speed audit: a click was 0.5 s, 0.2 s without that wait; first only click→click in a batch)."""
     params = msg.get("params") or {}
-    if msg.get("method") != "tools/call" or params.get("name") != "run_steps":
+    if msg.get("method") != "tools/call":
+        return False
+    name = params.get("name")
+    if name == "click":
+        return _fast_click(params.get("arguments"))
+    if name != "run_steps":
         return False
     steps = (params.get("arguments") or {}).get("steps")
     if not isinstance(steps, list):
         return False
     changed = False
-    for a, b in zip(steps, steps[1:]):
-        if not (isinstance(a, dict) and isinstance(b, dict)) or a.get("tool") != "click" or b.get("tool") != "click":
-            continue
-        aa, ba = a.get("args"), b.get("args")
-        if isinstance(aa, dict) and isinstance(ba, dict) and "post_action_wait" not in aa \
-                and aa.get("element_token") and ba.get("element_token"):
-            aa["post_action_wait"] = "none"
+    for st in steps:
+        if isinstance(st, dict) and st.get("tool") == "click" and _fast_click(st.get("args")):
             changed = True
     return changed
 
