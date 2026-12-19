@@ -750,9 +750,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Learner's rewrites can't drop it; the Learner prompt says it needs no memory line. `forOthers` drops the section and any
   `options-trading-bot/` line. Verified Dec 18 via `/ask`: "what's going on with Vega and how's my battery?" → the script, one reply.
 - **Daily X journal (`Journal`, `CameraBox`, in `Sources/Journal.swift`; persona DAILY JOURNAL):** Raul's plan (Dec 18):
-  an X account for him + Ollie, a video journal each day. "Start my journal" → `GET /journal?start=1`: his camera in a
-  plain 256×192 rounded box bottom right of the target screen (floating, non-activating, draggable, "● 0:42 / 2:15"
-  tag; Reporter's mirrored `ReporterPreviewView`) and the screen recorded with the Mac's sound + the mic
+  an X account for him + Ollie, a video journal each day. "Start my journal" → `GET /journal?start=1`: Raul cut out of his
+  camera bottom right of the target screen (`CameraBox`, same 256×192 spot as the old box: Dec 19 he asked for only him,
+  no background, no frame. `PersonCutout`: an `AVCaptureVideoDataOutput` at 640×480 → `VNGeneratePersonSegmentationRequest`
+  (balanced, a `VNSequenceRequestHandler` for a steady mask) → CIBlendWithMask over clear, mirrored, set as a layer's
+  contents on a transparent floating, non-activating, draggable panel with no shadow; nothing drawn until the first mask,
+  so the room never flashes; "● 0:42 / 2:15" tag lower left; clicks on the empty parts go through) and the screen recorded with the Mac's sound + the mic
   (`ScreenRecorder.start(…, mic: true)` = `captureMicrophone`, mixed into one AAC track) to
   `~/Documents/Ollie/journal/journal-<date>.mp4`. Stops itself at 2:15 (X's free-account limit is 2:20; `long=1` → 10 min)
   and says "Say post it". `?stop=1` → file, journal day number, Whisper transcript of the recording (prompt echoes
@@ -768,6 +771,18 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   22 s in ~0.2 s, decoding cleanly. Stopping never drafts a post any more ("take it off" drafted one he didn't want);
   only "post it" does. `Ollie --journal-trim <mp4>` cuts a copy.
   signs in himself; the 3D profile picture isn't built.
+  **Highlights before every post** (Dec 19, his ask: "only interesting and cool stuff"): `/journal?highlights=1[&file=]`
+  (default: the newest journal that isn't an edit) times the journal with Whisper (`verbose_json`, `no_timestamps=false`;
+  the server runs with `-nt`, the request overrides it) and lists its lines numbered with times; a line that didn't end
+  a sentence gets the next one joined on. The brain picks (persona DAILY JOURNAL: keep demos working, wins, funny bits,
+  the opening line; drop retries, mistakes, filler, waiting) and calls `/journal?keep=1-3,6,9-12` → `journal-…-highlights.mp4`
+  next to it (0.2 s before / 0.3 s after each line, lines < 1 s apart stay joined, ≥ 4 s kept; `Journal.export` is shared
+  with `trimSilences`). `/post` refuses a journal-folder file that isn't `-highlights` unless `full=1`
+  (`Journal.needsHighlights`). Verified Dec 19 on a copy of the 2:15 journal: 56 lines in 2.4 s, a pick of 5 stretches →
+  0:58, speech unclipped, frames to the end (afconvert/afinfo read only the first piece of a cut file: check with
+  AVFoundation). `/journal?preview=N` shows the cut-out alone (nothing recorded). `Ollie --journal-cutout <image|video>
+  <out.png>` runs the cut-out on one picture (a frame of his eye-flick video: 19% kept, him only). Live preview
+  verified Dec 19; not yet seen in a real recording or a real post.
 - **Daily welcome (`Welcome`, in `Sources/Welcome.swift`):** the first time Ollie opens each day (launch, or the Mac waking /
   unlocking on a new day; `ollie.welcomeDay`), a full-screen transparent window (level floating, under the notch panel)
   shows a centered HUD card: the user's 3D head in grey, spinning, with "USER" over it, then today's to-do list (the

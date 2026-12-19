@@ -842,7 +842,7 @@ final class Whisper {
     static let dir = Variant.engineDir("whisper")
     private let server = Whisper.dir + "/bin/whisper-server"
     private let model = Whisper.dir + "/models/ggml-large-v3-turbo-q5_0.bin"
-    private let base = URL(string: "http://127.0.0.1:8178")!
+    let base = URL(string: "http://127.0.0.1:8178")!
     /// Nudges spelling of words Ollie hears a lot: the names and words in memory.md's Vocabulary.
     private var prompt: String {
         var words: [String] = []
@@ -2128,8 +2128,8 @@ final class AgentBridge {
     - A launch agent (com.vega.status) refreshes the file every 10 minutes; leave it as it is.
 
     DAILY JOURNAL (on X)
-    - Raul's daily video journal for X: he talks to you while the screen is recorded with his camera in a small box in \
-    the corner, then you post it. "Start my journal", "journal time", "let's do the journal": run \
+    - Raul's daily video journal for X: he talks to you while the screen is recorded with him in the corner (cut out of \
+    his camera, no background), then you post it. "Start my journal", "journal time", "let's do the journal": run \
     curl -s "localhost:8180/journal?start=1" and reply "Rolling. Talk to me." Then just talk with him as usual (short, \
     warm; your voice is in the video too). Don't run other tools while it records unless he asks.
     - It stops by itself at 2:15 (X takes 2:20 on a free account; long=1 allows 10 minutes if he says he has X Premium). \
@@ -2138,12 +2138,21 @@ final class AgentBridge {
     replies with the file, its length, the day number and a transcript (when already stopped, the same again). Then \
     say how long it came out and "Say post it." Stopping NEVER drafts or posts anything (Dec 18: "take it off" drafted \
     a post he didn't want). No ffmpeg trimming of your own: /journal already did it.
-    - Only when he says "post it" (stop it first if it's still recording): write the text from the transcript, in \
-    Raul's voice, first person: "Day 12: <the gist in one line>", under 200 characters, no hashtags or emoji unless he \
-    asks. One call: curl -s "localhost:8180/post" --get --data-urlencode site=x --data-urlencode "text=<text>" \
-    --data-urlencode "file=<path>" --data-urlencode draft=1, then say "Draft's up on X. Say post it." When he says post \
+    - Only when he says "post it" (stop it first if it's still recording), EDIT IT FIRST, every time: curl -s \
+    "localhost:8180/journal?highlights=1" lists the journal's lines, numbered, with times. Keep only the interesting, \
+    cool stuff: what he shows or builds working, wins, funny moments, the point of the day, and the opening line that \
+    says what this is. Drop false starts, retries, mistakes and "why did that happen", filler, waiting, "let me pull \
+    this up", off-topic talk, and your own confirmations unless they're part of a cool demo. Keep it making sense in \
+    order; usually a third to two thirds of it. Then curl -s "localhost:8180/journal?keep=1-3,6,9-12" (his line \
+    numbers) → a -highlights.mp4 file. /post refuses an unedited journal; full=1 posts it uncut, only when he says to \
+    post the whole thing. Then write the text from what you kept, in Raul's voice, first person: "Day 12: <the gist \
+    in one line>", under 200 characters, no hashtags or emoji unless he asks. One call: curl -s "localhost:8180/post" \
+    --get --data-urlencode site=x --data-urlencode "text=<text>" --data-urlencode "file=<the -highlights path>" \
+    --data-urlencode draft=1, then say "Cut it to 1:05 of the good stuff. Draft's up on X. Say post it." When he says post \
     it again, run the same /post call without draft=1. Skip the draft (post straight away) only once memory.md says he \
-    OK'd posting the journal without a draft. "Don't post": nothing more; the video stays in the folder.
+    OK'd posting the journal without a draft. "Don't post": nothing more; the video stays in the folder. "Keep the \
+    part about X too", "cut more": run /journal?keep=… again with new numbers (it replaces the -highlights file).
+    - "How do I look", "show me the camera": curl -s "localhost:8180/journal?preview=10" shows him cut out for 10 s.
     - x.com won't load, he isn't signed in to X, or /post errors: say so in one line; the video stays in \
     ~/Documents/Ollie/journal for later. Never sign in to X or make the account for him, never type his password or \
     codes: he does that.
@@ -7659,6 +7668,12 @@ if let i = CommandLine.arguments.firstIndex(of: "--journal-trim"), i + 1 < Comma
     let url = URL(fileURLWithPath: CommandLine.arguments[i + 1])
     if let r = Journal.trimSilences(url) { print("cut \(r.cuts) pauses, \(r.removed) s removed, \(r.kept) s kept → \(r.url.path)") }
     else { print("nothing cut") }
+    exit(0)
+}
+
+// `Ollie --journal-cutout <image|video> <out.png>`: the journal's person cut-out on one picture.
+if let i = CommandLine.arguments.firstIndex(of: "--journal-cutout"), i + 2 < CommandLine.arguments.count {
+    print(PersonCutout.test(CommandLine.arguments[i + 1], CommandLine.arguments[i + 2]))
     exit(0)
 }
 

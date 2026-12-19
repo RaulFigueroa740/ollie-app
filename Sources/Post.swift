@@ -61,6 +61,12 @@ enum Poster {
         if text.isEmpty { text = (q["text"] ?? "").trimmed }
         let files = (ScreenServer.queryAll(path, "file") + ScreenServer.queryAll(path, "path")).map(FilePicker.expand)
         let draft = ["1", "true", "yes"].contains(q["draft"] ?? "")
+        // Every journal is cut down to its best parts before it goes out (Dec 19, his ask), unless he wants it whole.
+        if !["1", "true", "yes"].contains(q["full"] ?? ""), let raw = files.first(where: Journal.needsHighlights) {
+            throw PlayError.msg("that journal isn't edited yet: run /journal?highlights=1&file=\(raw), keep only the " +
+                                "interesting, cool lines with /journal?keep=…, then post the -highlights file " +
+                                "(full=1 posts it uncut, only if he asks for the whole thing)")
+        }
         return try post(site, text: text, files: files, draft: draft, browser: q["browser"] ?? site.browser)
     }
 
