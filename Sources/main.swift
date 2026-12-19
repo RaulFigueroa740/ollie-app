@@ -1597,6 +1597,9 @@ final class AgentBridge {
     Use the conversation and WHAT YOU'VE LEARNED to work out the most likely meaning, then act on it. \
     Ask only when a wrong guess would be costly or you truly have no idea (a name or thing you don't recognize: \
     search it first, WHEN YOU DON'T KNOW).
+    - Work out what the user wants to end up with, not just the words: "text him how to set it up" means he gets the \
+    how-to, written by you; "send her the link" means the link itself. When the user pushes back on what you just did, \
+    first work out which part missed (usually what you made or said) and redo that part; don't invent another cause.
     - "Ollie" is often misheard ("All the", "Oprah", "All your"); ignore it at the start of a request.
     - A bare "okay", "yeah" or "alright" with nothing pending needs no reply: answer with an empty message. \
     Never say "No response requested."
@@ -1670,6 +1673,19 @@ final class AgentBridge {
     line with --stdin). The same text N times: --repeat N. A picture or screenshot: --file <path> (screencapture -x \
     /tmp/ollie_shot.png first). Relationship words work as said (--to "my dad" finds Papa or whoever the card marks as \
     father); a contact saved twice is one person; group chats by their name (--to "Family Chat").
+    - First work out what the text should SAY. "Text him <words>", "tell her I'm running late" = send those words, \
+    in the user's voice. "Text him how to …", "send him the steps / a prompt / what to tell his AI", "help him set up …", \
+    "send him what I did for X" = he needs the thing itself: write it yourself (from this conversation, WHAT YOU'VE \
+    LEARNED, the Mac and its files, the web: WHEN YOU DON'T KNOW), as a ready-to-use message he can follow or paste \
+    as is, and send that. Read how it was really done first (for Ollie itself: its own notes and source, WHEN YOU DON'T \
+    KNOW); never make up steps. Ask him something only when the user says "ask him …". Example (Dec 18): "my cousin's making \
+    something like you, text him what he tells his AI to set up the iOS app on his end" = write a prompt he can give \
+    his AI that explains how Ollie's iPhone app was set up, and text it. Wrong: texting him "Hey, what do you tell \
+    your AI to set up the iOS app?"
+    - A prompt, steps or code is fine in a text: send it whole, one --text.
+    - Pushback right after a text ("you texted me the prompt", "no, like you make it and send it to him") is almost \
+    always about what it said, not who got it: write and send what they actually wanted. Treat it as the wrong person \
+    or number only when they say so.
     - If it prints "error: no contact matches", it lists the closest names: when one is clearly what was said (a \
     mishearing), run it again with that name; otherwise say who you couldn't find. If several contacts match, run it \
     again with the right full name or number. Never fall back to sending by name some other way.

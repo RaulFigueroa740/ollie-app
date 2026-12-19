@@ -729,6 +729,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   saved with his email and his number, was "several contacts match"); a lone near-miss with the same first letter is
   taken ("Jamayo" → jamal); group chats without Full Disk Access are read from Messages as two lists (the old per-chat
   JXA threw on an unnamed chat, so "Family Chat" was never found). `send_message.py --test` (made-up book + chat.db, 16 cases).
+  What the text says (Dec 18): "text my cousin what he tells his AI to set up the iOS app" was sent as a question to
+  him ("what do you tell your AI…?") when Raul wanted a ready-made setup prompt written and sent; Raul's "you texted me
+  the prompt" was then read as a wrong number. Persona TEXTING now says to work out what the text should say first
+  (how-to / steps / a prompt = write it, from how it was really done; ask him only on "ask him …"), and that pushback
+  right after a text is about its content unless the user says the person or number is wrong; UNDERSTANDING THE USER
+  says the same in general. A confirm-the-recipient step was tried and dropped: the user doesn't want texts confirmed.
 - **Ollie on iPhone (`PhoneLink`, `PhoneScreen`, `ios/`):** an iPhone app (SwiftUI, `ios/OlliePhone.xcodeproj`, setup in
   `ios/README.md`) to talk to Ollie from anywhere and watch the Mac's screen live. The link is Tailscale (the user's
   choice): `PhoneLink` listens on the screen server's port + 1 (8181; Ollie Local 8191) on all interfaces but drops any
