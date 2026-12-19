@@ -37,7 +37,9 @@ final class GameOverlay: NSObject, WKScriptMessageHandler {
         guard let screen = ScreenShow.targetScreen() else { return }
         let w = win ?? make()
         win = w
-        w.setFrame(screen.frame, display: false)
+        // Games span every display (the Mac and the monitor side by side), so a car can drive across.
+        let all = NSScreen.screens.reduce(screen.frame) { $0.union($1.frame) }
+        w.setFrame(all, display: false)
         layoutClose()
         self.title = title
         if let file {
