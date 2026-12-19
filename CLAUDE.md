@@ -115,13 +115,17 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `- [ ]` steps, `STATUS: done|blocked: why`). When a turn ends while that file (written during this task) has open steps or
   its Until hasn't come, `AgentBridge.endTurn` writes "[Keep going: this is Ollie, automatically …]" to stdin instead of
   ending: `.progress(reply)` (Ollie says it, shows "Keeping at it", stays working), same episode (`continued` in history).
-  Ends at STATUS done/blocked, the user's stop, 2 continued turns in a row with no tool (stalled), 80 continuations, or
-  Until capped at 4 h. A fresh conversation's prompt gets OPEN JOB if a checklist is unfinished (< 12 h). (2) *Timeouts*:
+  No fixed cap (Dec 18, the user's wish): it runs while the checklist moves (`LongJob.next`). Every 6th continuation asks
+  the brain to re-check what it ticked; STATUS done (or all ticked) gets one "[Final check …]" until a `CHECKED:` line;
+  no progress (10 turns without a checklist change, or 2 idle turns) → "[Stuck check …]", then (16 / 3) Ollie asks the
+  user (`Questions`); STATUS blocked/failed → Ollie asks the user instead of ending quietly; `STATUS: waiting: q3` (a
+  question is out) pauses it until the answer clears the line. Ends at done+checked, the user's stop/pause, or Until
+  (capped at 24 h). A fresh conversation's prompt gets OPEN JOB if a checklist is unfinished (< 12 h). (2) *Timeouts*:
   the brain runs with `BASH_DEFAULT_TIMEOUT_MS` 5 min, `BASH_MAX_TIMEOUT_MS` 1 h, `MCP_TOOL_TIMEOUT` 15 min; `/wait` and
   `/play?wait=1` take `timeout` up to 1800 s (a long `/wait` looks 2×/s after the first minute) and end when the brain is
   stopped or relaunched (`Shot.cancelWaits`). (3) *Watchdog*: the same tool error 3 times in a task → a "[Ollie's watchdog …]"
   note into the turn. (4) *Watchers*: `POST /watch` JSON `{name, do, follow | check (+every, on:"change") | every, hours
-  (12, ≤72), once}` runs with no model: `follow` = a command whose every stdout line is an event (lines within 1.2 s are one
+  (12, ≤720), forever (until stopped: standing instructions, "whenever…"), once}` runs with no model: `follow` = a command whose every stdout line is an event (lines within 1.2 s are one
   event; restarted with backoff, dropped after 5 quick failures), `check` = a command every N s (≥2) that fires on success
   (edge-triggered) or on output change, plain `every` (≥60 s) = a timer. On firing, `Ollie.wake`: idle → its own task
   (via `watch`, no tick, mission + power guard = the user's words when it was set up, `watchAsk`, never what it saw);
@@ -135,9 +139,31 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   15 s step waited for it and both were answered; a 3-step job told to stop after step 1 was kept going to STATUS: done;
   watchers came back after a kill + relaunch. Not yet run: a real chat auto-reply (needs Full Disk Access; tested on a
   made-up chat.db) and an Until-timed game session.
+  A follow command that dies within 2 s makes `/watch` answer `error: … nothing is being watched` (Dec 18: the Jamie
+  auto-reply died 0.3 s in, no Full Disk Access, while the brain said "auto-reply is on"). Ready-made follows:
+  `messages.py --follow` (without Full Disk Access it follows Messages' notification banners: sender + text only),
+  `gmail_watch.py --follow` (the Gmail tab's unread count in Chrome/Safari over plain AppleScript; opens a background tab
+  once via /page if none), `notifications.py --follow --match words` (any app's banners, from `/notify?json=1`).
   Dec 18 audit: a follow command's `error:`/Traceback lines are never events (messages.py without Full Disk Access used
   to wake the brain with its own error as a "new text", up to 5 restarts); a quick exit naming a missing permission
   stops the watcher at once and says which permission.
+- **Asking the user and waiting (`Questions`, `Presence`, in `Sources/Questions.swift`):** Dec 18: an auto-reply to
+  Jamie hit "should we get dinner tonight?" and just stopped. Now the brain asks instead: `POST /question` JSON `{q,
+  about, options (≤4), then (what it'll do with the answer), watcher, job, hours (24), dry}` and ends its turn. Ollie keeps
+  it in `questions.json` and gets it to the user: at the Mac (`Presence.atMac`: Fn/typed < 5 min, or input < 2 min while
+  no task runs; screen unlocked; not in Text Ollie's away mode; not asked from the phone since) it's said out loud, and
+  texted if unanswered after 4 min; away, it's texted at once (`Texts.textOwner`: `ollie.ownerHandle`, else the
+  self-chat, else `send_message.py --to me` = the me card's number or the Mac's iCloud address; ≤ 8 texts/h); always in
+  the chat, so the iPhone app shows a card with option buttons + a reply box and a notification answerable from the lock
+  screen (`ios/OlliePhone/Questions.swift`; a background refresh looks now and then while the app is closed). Back at the
+  Mac after 5+ min away: said once more. Answers: the app (`POST /phone/answer {id,text}`) or `/question?answer=<id>&text=`
+  wake the brain with "[Answer to your question q3 …]" + `then` (mission = the task's words + the answer, for the power
+  guard); anything said/typed/texted while questions are open carries "[Waiting on the user's answer to: …]" and the
+  brain marks it (`?answered=<id>`). A bare "yes"/"okay" isn't dropped as an ack while one is open. GET lists,
+  `?cancel=<id|all>`, `?me=<number>`. Fresh prompts get OPEN QUESTIONS; "what's running?" lists them. Persona: ASKING THE
+  USER; WATCHERS says what's easy (answer it) vs the user's own decision (ask). Test: `Ollie --questions-test`. Verified
+  Dec 18 live: a dry question answered by `?answer=` woke the brain, which replied in 1 s. Not run live: a real text to the
+  user, the phone card/notification on a device (built for the Simulator only), Gmail firing.
 - **Power guard (`PowerGuard`, `Resources/power_guard.py`):** the user's rule (Dec 16): Ollie never shuts down, restarts,
   sleeps, locks or logs out the Mac on its own, and closes/quits apps, windows and tabs only when asked. The brain gets the
   guard as a Claude Code PreToolUse hook (`--settings` JSON from `PowerGuard.hookSettings`; works with
@@ -207,7 +233,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   (`open -a` / `open url`), batch with `run_steps`, click/type through cua-driver so its cursor shows, bring whatever was opened to the front,
   open sites in Safari (Chrome only when named, or for Snapchat/Instagram/Gmail), keep browser tabs tidy
   (reuse open tabs, no duplicate windows), ask before payments
-  only (never for anything else), never shut down/restart/sleep/lock the Mac or close things unless asked (Power guard), and reply short and lively (REPLIES: lead
+  only (never for anything else; never send money or sign in for the user, Dec 18), never shut down/restart/sleep/lock the Mac or close things unless asked (Power guard), and reply short and lively (REPLIES: lead
   with the point since it's spoken as written, vary the wording; WHO YOU ARE has FLOW: react, have opinions, call back).
 - **Learning (`Memory`, `Learner`):** Ollie's long-term memory is `memory.md` in its working dir
   (`~/Library/Application Support/Ollie`). `AgentBridge.fullPrompt()` appends it to the persona at every launch,
@@ -1032,6 +1058,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/Multitask.swift`: words said mid-task (which cut in, which wait), instant asks beside a task, "what's running?", stopping one job.
 - `Sources/AlwaysListen.swift`: always listening (Fn + Control): open-mic utterances and the "was that said to Ollie?" judge.
 - `Sources/Hearing.swift`: fixes known speech-to-text slips before routing. `Sources/Replies.swift`: which reply sentences are spoken.
+- `Sources/Questions.swift`: asking the user and waiting for the answer (`/question`), where the user is (`Presence`).
+- `Resources/notifications.py`, `Resources/gmail_watch.py`: watcher follows for notification banners and new Gmail.
 - `Sources/Quick.swift`: instant actions (open/close apps and sites, media keys, time/date) with no model turn.
 - `Sources/Prefs.swift`: the Cursor and Look & Feel settings (`/prefs`, cursor.json for the proxy).
 - `Sources/YouTube.swift`: play a YouTube video by words (`/youtube`, spoken "play X on YouTube").
