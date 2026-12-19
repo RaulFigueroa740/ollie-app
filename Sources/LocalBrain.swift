@@ -1113,7 +1113,8 @@ final class LocalBridge {
         var s = AgentBridge.fullPrompt(fresh: fresh)
         let dropSections = ["CLAUDE (", "CLAUDE CHATS", "PRECISE EYES", "GAMES (", "BIG JOBS"]
         let dropLines = ["8180/claude", "claude_chat.py", "With cua-driver:", "Pass session \"Ollie\"", "Your cua-driver cursor",
-                         "Never use another session label", "/shot + /input"]
+                         "Never use another session label", "/shot + /input",
+                         "- The web: WebSearch"]   // no WebSearch/WebFetch here: the curl fallback line stays
         var out: [String] = []
         var skipping = false
         for line in s.components(separatedBy: "\n") {
@@ -1141,6 +1142,7 @@ final class LocalBridge {
             ("use bring_to_front", "use open -a \"App\""),
             ("Then list_windows for that app and read_window on its front window", "Then read_window (app: the app they named, if any)"),
             ("Bash", "bash"),
+            ("- No search tool, or it failed: facts", "- The web: facts"),
             ("Give Ollie Full Disk Access", "Give \(Variant.name) Full Disk Access"),
             ("Allow Ollie screen recording", "Allow \(Variant.name) screen recording"),
         ]

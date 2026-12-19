@@ -27,10 +27,19 @@ enum ReplyGuard {
     /// Words that make a question about money: those are always spoken (the ask-first rule for payments).
     private static let money = ["$", "buy", "pay", "order", "purchase", "money", "card", "checkout", "subscribe", "price"]
 
+    /// Claude Code's WebSearch tells the model to end every reply with a "Sources:" list of markdown links. Ollie's
+    /// replies are spoken and shown in the notch, so that block is dropped and links keep only their words.
+    static func dropSources(_ text: String) -> String {
+        var s = text.replacingOccurrences(of: #"(?is)(^|\n)[ \t#*_]*sources?[*_]*\s*:.*$"#, with: "", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"\[([^\]]+)\]\(https?://[^)\s]+\)"#, with: "$1", options: .regularExpression)
+        return s == text ? text : s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Should this sentence (not the reply's first) be spoken?
     static func speak(_ sentence: String) -> Bool {
         let s = sentence.lowercased().replacingOccurrences(of: "’", with: "'")
             .trimmingCharacters(in: CharacterSet(charactersIn: "\"'“” "))
+        if s.contains("http://") || s.contains("https://") || s.hasPrefix("source") { return false }   // links aren't said
         if money.contains(where: { s.contains($0) }) { return true }
         if skipStarts.contains(where: { s.hasPrefix($0) }) { return false }
         // A trailing offer as a question ("…, or should I leave it?").
@@ -54,6 +63,10 @@ enum ReplyGuard {
             ("Found it on Amazon. Want me to buy it for $12.99?", ["Found it on Amazon.", "Want me to buy it for $12.99?"]),
             ("Sent the update. A fresh email was the quickest route, since the first one had already gone out.", ["Sent the update."]),
             ("Yes, it's playing now. My check paused it for a second, and I pressed play again.", ["Yes, it's playing now."]),
+            ("Should, yeah. It runs on Apple silicon.\n\nSources:\n- [MacBook Neo Technical Specifications (apple.com)](https://apple.com/macbook-neo/specs/)",
+             ["Should, yeah.", "It runs on Apple silicon."]),   // WebSearch's sources block is never said
+            ("Doom wins, per [Wikipedia](https://en.wikipedia.org/wiki/Avengers:_Doomsday). He rules a new Earth.",
+             ["Doom wins, per Wikipedia.", "He rules a new Earth."]),
         ]
         var ok = true
         for (reply, want) in cases {
