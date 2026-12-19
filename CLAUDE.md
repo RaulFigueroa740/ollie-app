@@ -901,10 +901,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   hushes, notes whether a task/voice was running), let go = `/phone/ask` with `X-Ollie-Talk: 1` (sent even for a tap;
   the phone waits for the down call first): `remoteTalkUp` stops at once on "stop" from the phone's live words, then
   `remoteTalk` = Fn up's rules (empty press over a task stops it, else `command` via `texted(via: "bed")`: steered into
-  a running task, quick paths, Mac quiet, brain told "[Said from bed …]", persona TEXTED; history `via: bed`). Answers
-  `{heard, did: sent|stopped|nothing}`. Replies are always spoken on the phone there (`MacLink.inBed`); the screen
-  stays awake only while waiting. Verified Dec 18 by curl: idle tap = nothing, quick ask, tap over a task stopped it,
-  "Ollie stop" stopped live, "also tell me what day it is" steered into a 20 s step; screen seen in the Simulator.
+  a running task, quick paths; history `via: bed`). Answered **out loud on the Mac's speakers**, as Fn (the user's
+  wish, Dec 18): a bed ask isn't away mode (`endAway`, `Presence.lastLocal`), and the phone speaks nothing there
+  (`MacLink.inBed`). The brain is told "[Said from bed …]" (persona IN BED: can't see the screen, say the answer).
+  Answers `{heard, did: sent|stopped|nothing}`. The phone's screen stays awake only while waiting. Verified Dec 18 by curl: idle tap = nothing, quick ask, tap over a task stopped it,
+  "Ollie stop" stopped live, "also tell me what day it is" steered into a 20 s step, "what's two plus two" said
+  on the Mac ~1 s later; screen seen in the Simulator.
   Not run yet: a real hold on the iPhone (installed Dec 18). **Staying reachable** (Dec 16 audit): the Mac is kept from idle sleep plugged in *or* on battery
   down to 20% (`batteryFloor`; display still sleeps); closing the lid still sleeps it (no app can stop that; only
   `sudo pmset -a disablesleep 1` or an external display). The listener heals itself: `.failed`/unexpected `.cancelled` →
