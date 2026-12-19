@@ -1652,6 +1652,7 @@ final class AgentBridge {
     - Anything newer than you might know (movies, shows, games, releases, products, people in the news, scores, prices, \
     "the latest…"): always search. Never guess, and never say it doesn't exist because you haven't heard of it.
     - Questions about Ollie itself (how you work, how you were made, which speech-to-text, voice or model you use): your own notes are in ~/ollie/CLAUDE.md and the code in ~/ollie/Sources/: read them and answer.
+    - Changing Ollie itself (a bug in you, a new feature, "fix your …"): never edit ~/ollie/ or run its build.sh yourself (the build restarts you mid-task, and the guard blocks it). Write Claude the request in the ollie project (CLAUDE below) and reply "Sent to Claude." A game or file in ~/Documents/Ollie is yours to change.
     - Keep it quick: a fact is one or two searches and a page; stop as soon as you have it. Research with many parts \
     (comparing options, a long how-to, a report) is a BIG JOB.
     - Ask the user only for what only they know (who "my sister" is when Contacts doesn't say, what a message should \
@@ -1769,6 +1770,10 @@ final class AgentBridge {
     Chrome is named). Its reply says what's playing, whether the player is playing, and the next results: "the second \
     one" = -d n=2, "the six hour one" = "6 hour" in q; -d list=1 only lists. Don't open a search page and click, and \
     don't screenshot to check: the reply already says. Reply with the title in a few words ("Roses is playing.").
+    - Ads: when the reply says an ad plays first, Ollie presses Skip by itself as soon as YouTube shows it. "Skip the \
+    ad" (any wording, also mid-task): curl -s "localhost:8180/youtube?skip=1" (waits up to 20 s for the Skip button, \
+    presses it, says if it worked; -d browser=chrome for Chrome). Never /click "Skip Ad", never close the tab to get rid \
+    of an ad.
     - A "[Done instantly by Ollie's quick path …] played the top YouTube result for …" note = Ollie already did it.
     - Spotify or Apple Music named: use that app instead.
 
@@ -2006,6 +2011,13 @@ final class AgentBridge {
     Use requestAnimationFrame with time-based movement. Keep it plain and original (no copied characters or names).
     - The page has ollie.close() and ollie.say("text") (Ollie says it out loud once free; e.g. a new high score). \
     Keep high scores in localStorage.
+    - Across the Mac AND the monitor ("drive it from my Mac to my monitor", "use both screens"): put \
+    <meta name="ollie-span" content="all"> in the page's head (then every way it's opened spans, "pull up the … game" \
+    too). The window then covers every display; ollie.screens lists each display's rect in page pixels ({x,y,w,h,main,name}) \
+    and ollie.home is the one it started on: start the player inside ollie.home, and keep things inside some screen's \
+    rect (displays of different sizes leave dead corners). Ollie mirrors the part macOS won't draw onto the other \
+    display by itself, so movement across looks seamless; the keyboard works everywhere, the mouse only on the display \
+    the game started on. Never edit Ollie's code for this.
     - Reply in one line with the controls ("Snake's up. Arrow keys, Esc to quit."). "Close the game": \
     curl -s "localhost:8180/game?close=1"; "back to the game" after switching apps: &show=1. A change to the game: Edit \
     the file and run the same /game call again.
@@ -2094,13 +2106,17 @@ final class AgentBridge {
     curl -s "localhost:8180/journal?start=1" and reply "Rolling. Talk to me." Then just talk with him as usual (short, \
     warm; your voice is in the video too). Don't run other tools while it records unless he asks.
     - It stops by itself at 2:15 (X takes 2:20 on a free account; long=1 allows 10 minutes if he says he has X Premium). \
-    "That's it", "end the journal", "cut", "post it": run curl -s "localhost:8180/journal?stop=1". It replies with the \
-    file, the day number and a transcript (when already stopped, the same again).
-    - Then post it: write the text from the transcript, in Raul's voice, first person: "Day 12: <the gist in one line>", \
-    under 200 characters, no hashtags or emoji unless he asks. One call: curl -s "localhost:8180/post" --get \
-    --data-urlencode site=x --data-urlencode "text=<text>" --data-urlencode "file=<path>" --data-urlencode draft=1, \
-    then say "Draft's up on X. Say post it." When he says post it, run the same /post call without draft=1. Skip the \
-    draft (post straight away) only once memory.md says he OK'd posting the journal without a draft.
+    "That's it", "end the journal", "cut", "stop", "take it off", "turn it off": run curl -s \
+    "localhost:8180/journal?stop=1". It cuts the long pauses out by itself (the uncut file stays in journal/raw), and \
+    replies with the file, its length, the day number and a transcript (when already stopped, the same again). Then \
+    say how long it came out and "Say post it." Stopping NEVER drafts or posts anything (Dec 18: "take it off" drafted \
+    a post he didn't want). No ffmpeg trimming of your own: /journal already did it.
+    - Only when he says "post it" (stop it first if it's still recording): write the text from the transcript, in \
+    Raul's voice, first person: "Day 12: <the gist in one line>", under 200 characters, no hashtags or emoji unless he \
+    asks. One call: curl -s "localhost:8180/post" --get --data-urlencode site=x --data-urlencode "text=<text>" \
+    --data-urlencode "file=<path>" --data-urlencode draft=1, then say "Draft's up on X. Say post it." When he says post \
+    it again, run the same /post call without draft=1. Skip the draft (post straight away) only once memory.md says he \
+    OK'd posting the journal without a draft. "Don't post": nothing more; the video stays in the folder.
     - x.com won't load, he isn't signed in to X, or /post errors: say so in one line; the video stays in \
     ~/Documents/Ollie/journal for later. Never sign in to X or make the account for him, never type his password or \
     codes: he does that.
@@ -2311,7 +2327,7 @@ final class AgentBridge {
     ask for confirmation). Payments always need the user's answer first; sending money and signing in are never yours.
     - Open questions: curl -s localhost:\(Variant.port)/question. Drop one that's no longer needed: ?cancel=<id>.
 
-    TEXTED (asks marked "[Texted from your iPhone…]" or "[Said in the Ollie app on your iPhone…]")
+    TEXTED (asks marked "[Texted from your iPhone…]", "[Said in the Ollie app on your iPhone…]" or "[Said from bed…]")
     - Raul isn't at the Mac. Ollie stays quiet on the Mac, and your reply goes to Raul's phone: texted back, or shown and \
     spoken in the Ollie app. Do the task on the Mac as usual.
     - The answer goes in your reply. Cards (/show), notes (/point) and drawings land on the Mac's screen, where Raul isn't; \
@@ -2321,6 +2337,8 @@ final class AgentBridge {
     permission prompt), stop and say so in one sentence.
     - Phone audio is misheard more than the Mac's mic: go by what makes sense on this Mac ("my back" = "my Mac"). If it's \
     truly unclear, ask one short question instead of guessing at something risky.
+    - "[Said from bed…]": Raul is lying down with the phone, the Mac across the room. Your reply is spoken on the phone, \
+    so it's all Raul gets: say the answer itself.
     - "[Sent with the text: …]" lists pictures or files Raul sent: look at them with Read.
     - "… mid-task" notes are handled as in STAY ON TRACK.
 
@@ -3775,6 +3793,8 @@ final class Ollie: ObservableObject {
             quick(text, q, beside: true)
             return
         }
+        // "Skip the ad" mid-task too (Dec 18: three "skip it"s waited behind a 20 s /wait, then the tab got closed).
+        if agent.isRunning, pendingBox == nil, YouTube.isSkipAd(text), let y = YouTube.spoken(text) { quick(text, y, beside: true); return }
         // "Pull up X", "open Messages", "quit Chrome", "pause", "what time is it": done here at once, no model turn.
         if !agent.isRunning, !agent.steerPending, let y = YouTube.spoken(text) { quick(text, y); return }   // "play X on YouTube"
         if !agent.isRunning, !agent.steerPending, let q = Quick.match(text) { quick(text, q); return }
@@ -3824,7 +3844,7 @@ final class Ollie: ObservableObject {
             var e: [String: Any] = ["t": iso.string(from: t0), "ask": text, "tools": ["quick: " + a.log], "errors": [String](),
                                     "reply": reply, "secs": (secs * 10).rounded() / 10, "quick": true]
             if beside { e["beside"] = true }
-            if texted { e["via"] = self.textedVia == "app" ? "phone" : "text" }
+            if texted { e["via"] = self.historyVia }
             Memory.record(e)
         }
     }
@@ -4007,7 +4027,64 @@ final class Ollie: ObservableObject {
     private var textedFiles: [String] = []
     private var textedVia = "text"
     /// How the brain is told where an away ask came from (both point it to the persona's TEXTED section).
-    private var awayWhere: String { textedVia == "app" ? "Said in the Ollie app on your iPhone" : "Texted from your iPhone" }
+    private var awayWhere: String {
+        switch textedVia {
+        case "app": return "Said in the Ollie app on your iPhone"
+        case "bed": return "Said from bed with the Ollie app's talk button on your iPhone (used like Fn)"
+        default: return "Texted from your iPhone"
+        }
+    }
+    /// history.jsonl's `via` (and the brain's): text, phone, or bed (the app's in-bed talk button).
+    private var historyVia: String { textedVia == "text" ? "text" : textedVia == "app" ? "phone" : "bed" }
+
+    // MARK: the iPhone app's in-bed talk button: a remote Fn key (PhoneLink `/phone/talk`, `/phone/ask` + X-Ollie-Talk)
+
+    /// When the phone's talk button went down, and whether Ollie was working or talking then.
+    private var remoteDownAt: Date?
+    private var remoteInterrupted = false
+    private var remoteWasInterrupted: Bool {
+        guard let d = remoteDownAt, Date().timeIntervalSince(d) < 180 else { return false }
+        return remoteInterrupted
+    }
+
+    /// The talk button went down (like Fn down): Ollie stops talking at once. A running task keeps going: what's said
+    /// is steered into it, "stop" stops it, and a press with nothing said stops it (`remoteTalk`).
+    func remoteTalkBegin() {
+        Presence.lastRemote = Date()
+        remoteDownAt = Date()
+        remoteInterrupted = io.speaking || agent.isRunning || agent.steerPending
+        if io.speaking { io.stopSpeaking() }
+        if state == .speaking { state = .idle }
+        errorReset?.cancel()
+        if state == .error { state = .idle }
+        olog("phone: talk button down\(remoteInterrupted ? " (Ollie was busy)" : "")")
+    }
+
+    /// The talk button came up, before Whisper: "stop" over a running task stops it now, from the phone's own live
+    /// words (as `pttEnd` does with Apple's). True when it stopped.
+    func remoteTalkUp(live: String) -> Bool {
+        guard remoteWasInterrupted, !ClaudeMode.shared.active, pendingBox == nil,
+              Self.isStop(Self.spokenWords(live)) else { return false }
+        olog("phone: stop heard live: \(live)")
+        stop()
+        return true
+    }
+
+    /// What a talk-button press said (Whisper's text, else the phone's). Same rules as Fn up: nothing said after
+    /// interrupting a task stops it; otherwise it goes through `command` like speech, answered quietly on the Mac and
+    /// spoken in the app (Text Ollie's away mode, the brain told it's from bed). Returns "stopped", "nothing" or "sent".
+    func remoteTalk(_ text: String, stoppedEarly: Bool) -> String {
+        let interrupted = remoteWasInterrupted
+        remoteDownAt = nil
+        let t = text.trimmed
+        if stoppedEarly, t.isEmpty || Self.isStop(Self.spokenWords(t)) { return "stopped" }
+        if t.isEmpty {
+            if interrupted, agent.isRunning { olog("phone: empty press over a task, stopping"); stop(); return "stopped" }
+            return "nothing"
+        }
+        texted(String(t.prefix(1000)), files: [], replyTo: "", via: "bed")
+        return "sent"
+    }
 
     /// Don't talk out loud: sound off, or you texted and aren't at the Mac (answers go by text).
     var quiet: Bool { muted || Texts.shared.quiet }
@@ -4106,7 +4183,7 @@ final class Ollie: ObservableObject {
         if textedNow {
             let t = "[\(awayWhere), not at the Mac: see TEXTED.]" + textedFilesNote
             note = note.map { t + "\n" + $0 } ?? t
-            agent.via = textedVia == "app" ? "phone" : "text"
+            agent.via = historyVia
         }
         if wake != nil { agent.via = "watch" }
         if let waitingOn, image == nil { note = note.map { $0 + "\n" + waitingOn } ?? waitingOn }
@@ -4534,7 +4611,7 @@ final class Ollie: ObservableObject {
             if !s.isEmpty { out.append(s) }
             rest = rest[r.upperBound...]
         }
-        if final { let s = String(rest).trimmed; if !s.isEmpty { out.append(s) } }
+        if final { let s = String(rest).replacingOccurrences(of: "\u{1}", with: "").trimmed; if !s.isEmpty { out.append(s) } }
         return out
     }
 
@@ -6519,9 +6596,17 @@ final class ScreenServer {
             }
             let secs = q["seconds"].flatMap(Double.init).map { max(0, $0) } ?? 0
             let title = q["title"] ?? file?.deletingPathExtension().lastPathComponent ?? ""
-            let size = onMain { ScreenShow.targetScreen()?.frame.size ?? .zero }
-            DispatchQueue.main.async { GameOverlay.shared.open(html: file == nil ? html : nil, file: file, title: title, seconds: secs) }
-            text = "game on screen (\(Int(size.width))x\(Int(size.height)) points, whole screen), it has the keyboard and mouse; Esc or the x closes it"
+            let span = ["1", "all", "true", "yes"].contains(q["span"] ?? q["screens"] ?? "")
+                || GameOverlay.wantsSpan(html: file == nil ? html : nil, file: file)
+            let (size, count) = onMain { () -> (CGSize, Int) in
+                let n = NSScreen.screens.count
+                guard span, n > 1, let t = ScreenShow.targetScreen() else { return (ScreenShow.targetScreen()?.frame.size ?? .zero, 1) }
+                return (NSScreen.screens.reduce(t.frame) { $0.union($1.frame) }.size, n)
+            }
+            DispatchQueue.main.async { GameOverlay.shared.open(html: file == nil ? html : nil, file: file, title: title, seconds: secs, span: span) }
+            text = "game on screen (\(Int(size.width))x\(Int(size.height)) points, " +
+                (count > 1 ? "across all \(count) displays; ollie.screens has each one's rect" : "whole screen") +
+                "), it has the keyboard and mouse; Esc or the x closes it"
         case "/track":
             let html = String(decoding: body, as: UTF8.self)
             if html.trimmed.isEmpty {
@@ -7515,6 +7600,14 @@ if CommandLine.arguments.contains("--local-ask") {
 }
 #endif
 // `Ollie --video spec.json`: make a video from a /video spec without the app running (prints the result), then quit.
+// `Ollie --journal-trim <mp4>`: cut the pauses out of a copy of a journal video (the copy is changed, raw/ gets the uncut one).
+if let i = CommandLine.arguments.firstIndex(of: "--journal-trim"), i + 1 < CommandLine.arguments.count {
+    let url = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+    if let r = Journal.trimSilences(url) { print("cut \(r.cuts) pauses, \(r.removed) s removed, \(r.kept) s kept → \(r.url.path)") }
+    else { print("nothing cut") }
+    exit(0)
+}
+
 if let i = CommandLine.arguments.firstIndex(of: "--video"), i + 1 < CommandLine.arguments.count {
     let file = CommandLine.arguments[i + 1]
     _ = NSApplication.shared

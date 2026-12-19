@@ -17,6 +17,8 @@ struct ContentView: View {
     @FocusState private var draftFocused: Bool
     @StateObject private var screens = ScreenFeeds()
     @AppStorage("showScreen") private var showScreen = true
+    /// In-bed mode (Bed.swift): the phone as Ollie's Fn key. Kept, so the app opens back into it.
+    @AppStorage("inBed") private var inBed = false
     /// Which of the Mac's displays to watch (its id; 0 = the main one; -1 = All, side by side). Kept when that
     /// monitor is unplugged, so plugging it back in goes back to it.
     @AppStorage("screenDisplay") private var chosenDisplay = 0
@@ -38,6 +40,12 @@ struct ContentView: View {
         .background(ThemedBackground(theme: th, particles: !(landscape && showScreen)))
         .tint(th.accentColor)
         .sheet(isPresented: $showSettings) { SettingsView().environmentObject(mac).tint(th.accentColor) }
+        .fullScreenCover(isPresented: Binding(get: { inBed && mac.paired }, set: { inBed = $0 })) {
+            BedView(speaker: mac.speaker) { inBed = false }
+                .environmentObject(mac)
+                .preferredColorScheme(.dark)
+        }
+        .onChange(of: inBed) { _, on in if on { screens.stopAll() } else { updateFeed() } }
         .sheet(isPresented: $showControls) {
             MacControlsView().environmentObject(mac)
                 .presentationDetents([.height(220)])
@@ -63,7 +71,7 @@ struct ContentView: View {
     }
 
     private func updateFeed() {
-        if mac.paired, showScreen {
+        if mac.paired, showScreen, !inBed {   // no live screen behind the in-bed screen
             let px = Int(max(UIScreen.main.bounds.width, UIScreen.main.bounds.height) * UIScreen.main.scale)
             var want: [Int: URLRequest] = [:]
             if showingAll {
@@ -162,6 +170,13 @@ struct ContentView: View {
                     .themedSurface(th, in: Circle(), fill: .clear)
             }
             .accessibilityLabel("Look: \(th.name)")
+            Button { inBed = true } label: {
+                Image(systemName: "bed.double")
+                    .font(.system(size: 16)).foregroundStyle(.secondary)
+                    .frame(width: 38, height: 38)
+                    .themedSurface(th, in: Circle(), fill: .clear)
+            }
+            .accessibilityLabel("In bed: hold to talk, like Fn")
             Button { showControls = true } label: {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 17)).foregroundStyle(.secondary)

@@ -71,6 +71,15 @@ enum Poster {
         for f in files where !FileManager.default.fileExists(atPath: f) { throw PlayError.msg("file not found: \(f)") }
         guard let url = site.compose(text) else { throw PlayError.msg("couldn't build the compose link") }
         let started = Date()
+        // Ollie's stop (or a brain relaunch) ends a post in progress: Dec 18, "No, don't post that." stopped the brain,
+        // but this kept waiting on X for 5 more minutes and would have pressed Post had it not been a draft.
+        let gen = Shot.waitGen
+        func checkStopped() throws {
+            if Shot.waitGen != gen {
+                olog("post: stopped with the task; nothing was posted")
+                throw PlayError.msg("cancelled: the task was stopped, so nothing was posted (the draft may still be open)")
+            }
+        }
 
         // 1. The compose box, in the browser, in front.
         guard let appURL = onMain({ browserURL(browser) }) else { throw PlayError.msg("\(browser) isn't installed") }
@@ -141,6 +150,7 @@ enum Poster {
         var deadline = Date().addingTimeInterval(20)
         var reloaded = false
         while Date() < deadline {
+            try checkStopped()
             nodes = snapshot()
             mediaButton = AXQ.find(nodes, site.media)
             if mediaButton != nil { break }
@@ -207,8 +217,10 @@ enum Poster {
         var lastState = ""
         var lastLogged = Date()
         var sawFile = files.isEmpty
+        var noButtonSince: Date?
         while true {
             usleep(files.isEmpty ? 300_000 : 700_000)
+            try checkStopped()
             if !files.isEmpty, case .open = FilePicker.panelState(app) {
                 throw PlayError.msg("a file dialog is still open in \(appName), so the file isn't attached. Close it and try again; the draft is open")
             }
@@ -221,6 +233,13 @@ enum Poster {
             if busy != nil || c.part.count >= sizeBefore + 2 { sawFile = true }   // an attached file adds its picture and buttons
             if let p = postButton, p.enabled, busy == nil, sawFile { break }
             lastState = busy ?? (postButton == nil ? "no Post button in view" : !sawFile ? "the file isn't showing in the box" : "Post is still off")
+            // The compose box went away (closed, tab gone): it won't come back by waiting. Dec 18 waited 3+ minutes.
+            if postButton == nil, AXQ.find(nodes, site.media) == nil {
+                if noButtonSince == nil { noButtonSince = Date() }
+                if Date().timeIntervalSince(noButtonSince!) > 12 {
+                    throw PlayError.msg("\(site.name)'s compose box is gone (closed or its tab moved), so nothing was posted")
+                }
+            } else { noButtonSince = nil }
             if Date().timeIntervalSince(lastLogged) > 10 { lastLogged = Date(); olog("post: waiting on \(site.name) (\(lastState))") }
             // The dialog took the file but the page never showed it: don't sit here for five minutes.
             if !sawFile, Date().timeIntervalSince(waitStart) > 20 {
@@ -239,6 +258,7 @@ enum Poster {
         }
 
         // 5. Post, then make sure the box went away.
+        try checkStopped()
         guard let postButton, AXQ.press(postButton.el) else { throw PlayError.msg("couldn't press Post on \(site.name); the draft is open in \(appName)") }
         deadline = Date().addingTimeInterval(25)
         while Date() < deadline {

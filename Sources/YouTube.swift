@@ -124,6 +124,12 @@ enum YouTube {
         }
         let app = waitForApp(browser)
         var state = checkPlayer(app, pressIfPaused: true)
+        // An ad first: press its Skip button the moment it shows (Dec 18: "skip the ad, skip the ad" took 29 s and
+        // ended with the tab closed; /click looked for "Skip Ad", YouTube's button says "Skip").
+        if state == "ad playing first", let app {
+            DispatchQueue.global(qos: .userInitiated).async { olog("youtube: ad → \(skipAd(app, wait: 45))") }
+            state = "ad playing first (Ollie presses Skip as soon as YouTube allows)"
+        }
         if full, let pid = app?.processIdentifier { _ = Quick.setFullScreen(true, pid: pid, wait: 3) }
         if background, let app {
             // Let a paused-by-policy start happen while it's visible, then tuck the browser away.
@@ -245,6 +251,64 @@ enum YouTube {
         return pressed ? "pressed play, not confirmed" : "not checked"
     }
 
+    // MARK: ads
+
+    private static func adState(_ nodes: [AXQ.Node]) -> (skip: AXQ.Node?, ad: Bool) {
+        let buttons = nodes.filter { $0.role == "AXButton" }
+        let skip = buttons.first { b in
+            let n = AXQ.norm(b.name + " " + b.alt)
+            return n == "skip" || n.hasPrefix("skip ad") || n.hasPrefix("skip ads") || n.hasPrefix("skip video") || n == "skip skip"
+        }
+        let ad = skip != nil || nodes.contains { n in
+            n.role == "AXStaticText" && (n.value == "Sponsored" || n.value.hasPrefix("Ad ·") || n.value.hasPrefix("Ad 1 of")
+                || n.value.hasPrefix("Ad 2 of") || n.value.lowercased().hasPrefix("video will play after ad"))
+        }
+        return (skip, ad)
+    }
+
+    /// Presses YouTube's Skip button in `app`'s front window as soon as it shows (within `wait` s), and checks the ad
+    /// went. Accessibility only (no pointer, the browser can stay in the background or full screen).
+    static func skipAd(_ app: NSRunningApplication, wait: Double = 20) -> String {
+        guard AXIsProcessTrusted() else { return "error: Ollie needs Accessibility to press Skip" }
+        let ax = AXQ.app(app)
+        let deadline = Date().addingTimeInterval(wait)
+        var sawAd = false, pressed = false
+        while Date() < deadline {
+            if let win = AXQ.contentWindow(ax) {
+                let st = adState(AXQ.walk(win, maxNodes: 3000, seconds: 1.2))
+                if st.ad { sawAd = true }
+                if let b = st.skip, !pressed || Date() < deadline {
+                    if AXQ.press(b.el) {
+                        pressed = true
+                        Thread.sleep(forTimeInterval: 0.9)
+                        let after = AXQ.contentWindow(ax).map { adState(AXQ.walk($0, maxNodes: 3000, seconds: 1.2)) }
+                        if after?.skip == nil { return after?.ad == true ? "skipped one ad; another ad is playing" : "skipped the ad" }
+                        continue
+                    }
+                }
+                if !st.ad { return sawAd ? (pressed ? "skipped the ad" : "the ad ended") : "no ad playing" }
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return sawAd ? "the ad can't be skipped yet (no Skip button within \(Int(wait)) s); it plays to the end" : "no ad found"
+    }
+
+    /// The browser with YouTube to skip in: the front one if it's a browser, else Safari, else Chrome.
+    static func youTubeBrowser(chrome: Bool? = nil) -> NSRunningApplication? {
+        let names = chrome == true ? ["Google Chrome"] : chrome == false ? ["Safari"] : ["Safari", "Google Chrome"]
+        let apps = NSWorkspace.shared.runningApplications
+        if let f = NSWorkspace.shared.frontmostApplication, let n = f.localizedName, names.contains(n) { return f }
+        for n in names { if let a = apps.first(where: { $0.localizedName == n }) { return a } }
+        return nil
+    }
+
+    /// "skip the ad", "skip ads", "skip this ad", "skip the commercial" (Whisper: "skip the R").
+    static func isSkipAd(_ text: String) -> Bool {
+        let words = text.lowercased().split { !$0.isLetter }.map(String.init).filter { $0 != "ollie" }
+        guard words.contains(where: { $0.hasPrefix("skip") }), words.count <= 12 else { return false }
+        return words.contains { ["ad", "ads", "advert", "commercial", "commercials", "r"].contains($0) }
+    }
+
     /// AppleScript with the output read while it runs (a long reply would fill the pipe and hang `Quick.shell`).
     static func osa(_ script: String, timeout: TimeInterval = 4) -> String? {
         let p = Process()
@@ -269,9 +333,19 @@ enum YouTube {
     // MARK: endpoint
 
     /// GET /youtube?q=<words>[&n=2][&list=1][&browser=chrome][&bg=1][&full=1] or ?id=<video id or URL>.
+    /// GET /youtube?skip=1[&browser=chrome][&wait=20]: press the ad's Skip button in the YouTube tab (waits for it).
     static func http(_ q: [String: String]) -> (status: String, text: String) {
         let words = (q["q"] ?? q["search"] ?? "").trimmed
         let yes: (String) -> Bool = { ["1", "true", "yes"].contains(q[$0]?.lowercased() ?? "") }
+        if yes("skip") {
+            let b = (q["browser"] ?? "").lowercased()
+            guard let app = youTubeBrowser(chrome: b.isEmpty ? nil : b.contains("chrome")) else {
+                return ("404 Not Found", "error: no Safari or Chrome is open")
+            }
+            let r = skipAd(app, wait: min(60, max(1, q["wait"].flatMap(Double.init) ?? 20)))
+            olog("youtube: skip in \(app.localizedName ?? "?") → \(r)")
+            return ("200 OK", r + " (in \(app.localizedName ?? "the browser"))")
+        }
         var video: Video?
         var others: [Video] = []
         if let raw = q["id"]?.trimmed, !raw.isEmpty {
@@ -371,6 +445,17 @@ enum YouTube {
 
     /// The no-model path, run like `Quick`'s actions (logged, passed to the brain as "[Done instantly …]").
     static func spoken(_ text: String) -> Quick.Action? {
+        if isSkipAd(text), let app = youTubeBrowser() {
+            return Quick.Action(reply: "Skipping it.", log: "pressed YouTube's Skip Ad in \(app.localizedName ?? "the browser")") { done in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let r = skipAd(app, wait: 15)
+                    olog("youtube (spoken): skip → \(r)")
+                    let alt: String? = r.hasPrefix("skipped") ? nil
+                        : r.hasPrefix("the ad can't") ? "This ad can't be skipped yet." : r.hasPrefix("no ad") ? "No ad's playing." : nil
+                    DispatchQueue.main.async { done(alt) }
+                }
+            }
+        }
         guard let a = ask(text) else { return nil }
         let shown = a.query.split(separator: " ").count <= 7 ? a.query : "it"
         let reply = shown == "it" ? "Playing it." : "Playing \(shown)."
@@ -430,7 +515,13 @@ enum YouTube {
         if videoID("https://www.youtube.com/watch?v=G5Mv2iV0wkU&t=3") != "G5Mv2iV0wkU" || videoID("https://youtu.be/abc?si=1") != "abc" {
             ok = false; print("FAIL  video id")
         }
-        print("youtube spoken: \(cases.count) cases \(ok ? "ok" : "with failures")")
+        for (text, want) in [("Skip the ad.", true), ("Play and skip the ad. Skip the ad, skip the ad.", true), ("Skip ads", true),
+                             ("Skip, click the skip the R button.", true), ("Ollie, skip this commercial", true),
+                             ("Skip this song", false), ("Skip to the next one", false), ("Skip this song and add it to my playlist", false),
+                             ("Add milk to my list", false)] where isSkipAd(text) != want {
+            ok = false; print("FAIL  skip ad: \(text) → \(!want)")
+        }
+                print("youtube spoken: \(cases.count) cases \(ok ? "ok" : "with failures")")
         if online {
             let t0 = Date()
             do {

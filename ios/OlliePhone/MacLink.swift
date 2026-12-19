@@ -46,6 +46,8 @@ final class MacLink: ObservableObject {
     @Published private(set) var theme: [String: [Color]] = [:]
 
     @AppStorage("speakReplies") var speakReplies = true
+    /// The in-bed talk screen is up: Ollie's replies are always spoken here (that's the whole point of it).
+    var inBed = false
     @AppStorage("ollieVoice") var ollieVoice = true
 
     let speaker = Speaker()
@@ -168,7 +170,7 @@ final class MacLink: ObservableObject {
                             kind: l["kind"] as? String ?? "note", text: l["text"] as? String ?? "", icon: l["icon"] as? String ?? "")
             if let i = lines.firstIndex(where: { $0.id == line.id }) { lines[i] = line } else { lines.append(line) }
             if line.kind == "you" { pending = nil }
-            if loaded, line.kind == "ollie", speakReplies, Date().timeIntervalSince(askedAt) < 15 * 60 {
+            if loaded, line.kind == "ollie", speakReplies || inBed, Date().timeIntervalSince(askedAt) < 15 * 60 {
                 speaker.say(line.text)
             }
         }
@@ -190,18 +192,48 @@ final class MacLink: ObservableObject {
         await send(body: nil, heard: t, typed: true)
     }
 
-    private func send(body: Data?, heard: String, typed: Bool) async {
+    // MARK: the in-bed talk button (a remote Fn key)
+
+    private var talkDownTask: Task<Void, Never>?
+
+    /// The talk button went down: like Fn down on the Mac, Ollie stops talking (here and there) and listens.
+    func talkDown() {
         speaker.stop()
         askedAt = Date()
-        pending = heard.isEmpty ? "…" : heard
+        problem = nil
+        talkDownTask = Task { _ = try? await request("/phone/talk", method: "POST", timeout: 8) }
+    }
+
+    /// The talk button came up: send the recording (may be empty: a tap) like Fn up. Answers what the Mac did:
+    /// "sent" (it's working on it), "stopped" (a tap or "stop" over a running task), "nothing" (nothing heard);
+    /// nil when it couldn't be reached (`problem` says why).
+    func talkUp(wav: Data?, heard: String) async -> String? {
+        await talkDownTask?.value   // the Mac must hear "down" before "up", or a tap can't stop a task
+        talkDownTask = nil
+        return await send(body: wav, heard: heard, typed: false, talk: true)
+    }
+
+    @discardableResult
+    private func send(body: Data?, heard: String, typed: Bool, talk: Bool = false) async -> String? {
+        speaker.stop()
+        askedAt = Date()
+        pending = heard.isEmpty ? (talk ? nil : "…") : heard
         var h = ["X-Ollie-Heard": heard.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""]
         if typed { h["X-Ollie-Typed"] = "1" }
+        if talk { h["X-Ollie-Talk"] = "1" }
         if body != nil { h["Content-Type"] = "audio/wav" }
         do {
             let (d, code) = try await request("/phone/ask", method: "POST", body: body, headers: h, timeout: 30)
             guard code == 200 else { throw LinkError.http(code, Self.message(d)) }
             let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
             let said = (o?["heard"] as? String) ?? ""
+            if talk {
+                // An older Ollie on the Mac doesn't know the talk button: it answers like a plain ask (no "did").
+                let did = (o?["did"] as? String) ?? (said.isEmpty ? "nothing" : "sent")
+                pending = did == "sent" ? said : nil
+                if did == "sent" { resume() }
+                return did
+            }
             if said.isEmpty {
                 pending = nil
                 problem = "Didn't catch that. Try again?"
@@ -210,9 +242,11 @@ final class MacLink: ObservableObject {
                 pending = said
                 resume()
             }
+            return "sent"
         } catch {
             pending = nil
             problem = Self.explain(error)
+            return nil
         }
     }
 

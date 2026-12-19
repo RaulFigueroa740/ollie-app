@@ -333,11 +333,36 @@ WHAT = {"shutdown": "shut down the Mac", "restart": "restart the Mac", "sleep": 
         "close": "close or quit something"}
 
 
+# Ollie's own code. Dec 18 the brain edited ~/ollie/Sources/GameOverlay.swift and ran ./build.sh mid-task (the build
+# relaunches Ollie, killing the brain's own turn). Reading it is fine (questions about Ollie); changing it goes to Claude.
+SELF_DIRS = [os.path.expanduser("~/ollie"), os.path.expanduser("~/Applications/Ollie.app"),
+             os.path.expanduser("~/Applications/Ollie Local.app")]
+SELF_REF = r"(?:~|\$HOME|" + re.escape(os.path.expanduser("~")) + r")/(?:ollie\b|Applications/Ollie(?: Local)?\.app)|\bcd\s+(?:~/)?ollie\b"
+SELF_WRITE = r"\bbuild(?:_local)?\.sh\b|\bswiftc\b|\bsed\s+-i|\btee\b|>>?\s*\S|\b(?:rm|mv|cp|touch|patch|ditto|codesign)\b|" \
+             r"\bgit\s+(?:commit|push|reset|checkout|restore|apply|stash|rm|mv|revert|merge|rebase|pull|add)\b|" \
+             r"\bperl\s+-[a-z]*i|\bpython3?\b.*\bopen\(.*['\"][wa]['\"]"
+SELF_WHY = ("Ollie's own code (~/ollie and the installed app) is never changed by you: rebuilding it restarts Ollie and ends "
+            "this task. Reading it is fine. To change Ollie, send the request to Claude in the ollie project "
+            "(/claude/send?project=ollie&chat=new) and reply \"Sent to Claude.\"")
+
+
+def touches_self(tool, inp):
+    if tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
+        path = os.path.realpath(os.path.expanduser(str(inp.get("file_path") or inp.get("notebook_path") or "")))
+        return any(path == d or path.startswith(os.path.realpath(d) + "/") for d in SELF_DIRS)
+    if tool == "Bash":
+        cmd = str(inp.get("command") or "")
+        return bool(re.search(SELF_REF, cmd)) and bool(re.search(SELF_WRITE, cmd))
+    return False
+
+
 def decide(tool, inp, said, said_close=None, opened=()):
     """None = allowed, else the reason it's blocked. `said`: the user's words that may ask for a power action
     (this task); `said_close`: words that may ask to close something (the last few minutes); `opened`: apps Ollie
     launched itself (lowercase), which it may quit again."""
     said_close = said if said_close is None else said_close
+    if touches_self(tool, inp):
+        return SELF_WHY
     found = actions(tool, inp)
     for kind, what in found:
         if kind == "close":
@@ -537,6 +562,17 @@ def selftest():
         (B("launchctl bootout gui/501"), "log out of twitter on my computer", True),
         (B("launchctl bootout gui/501"), "log me out of my mac", False),
         (B("killall Terminal"), "open terminal and run ls", True),
+        # Ollie's own code: read it, never change or rebuild it (Dec 18: the brain ran ./build.sh mid-task).
+        (("Edit", {"file_path": os.path.expanduser("~/ollie/Sources/GameOverlay.swift"), "old_string": "a", "new_string": "b"}), "fix the game", True),
+        (("Write", {"file_path": os.path.expanduser("~/Documents/Ollie/games/drift.html"), "content": "x"}), "make a game", False),
+        (B("cd ~/ollie && ./build.sh 2>&1 | tail -15"), "fix it", True),
+        (B("cd ~/ollie/Sources && sed -n 90,200p GameOverlay.swift"), "why is it broken", False),
+        (B("grep -rn Whisper ~/ollie/Sources | head"), "how do you hear me", False),
+        (B("cat ~/ollie/CLAUDE.md | head -50"), "how were you made", False),
+        (B("sed -i '' 's/a/b/' ~/ollie/Sources/main.swift"), "change your voice", True),
+        (B("cd ~/ollie && git commit -am x && git push"), "save it", True),
+        (B("cp x.png ~/Applications/Ollie.app/Contents/Resources/AppIcon.icns"), "new icon", True),
+        (B("cd ~/Documents/Ollie/games && sed -i '' 's/a/b/' drift-core.html"), "fix it", False),
     ]
     bad = 0
     for (tool, inp), said, blocked in cases:

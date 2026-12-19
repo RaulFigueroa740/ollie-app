@@ -362,6 +362,7 @@ final class PhoneLink {
                 let o: [String: Any] = [
                     "name": Host.current().localizedName ?? "Mac", "app": Variant.name,
                     "whisper": Whisper.shared.ready, "voice": Kokoro.shared.ready, "state": Self.stateName(Ollie.shared.state),
+                    "talk": true,   // knows the in-bed talk button (/phone/talk)
                 ]
                 self.reply(c, 200, json: o)
             }
@@ -371,6 +372,11 @@ final class PhoneLink {
             onMain { self.events(c, after: after, wait: wait) }
         case ("POST", "/phone/ask"):
             ask(c, r)
+        case ("POST", "/phone/talk"):
+            // The app's in-bed talk button went down: a remote Fn down (Ollie hushes; the words follow on /phone/ask
+            // with X-Ollie-Talk: 1).
+            onMain { Ollie.shared.remoteTalkBegin() }
+            reply(c, 200, json: ["ok": true])
         case ("GET", "/phone/screen"):
             // The Mac's screen, live (PhoneScreen.swift): ?width=1200&fps=8[&display=<id from /phone/displays>].
             PhoneScreen.shared.add(c, width: Int(r.query["width"] ?? "") ?? 1200, fps: Int(r.query["fps"] ?? "") ?? 8,
@@ -433,12 +439,22 @@ final class PhoneLink {
 
     /// Body: the recording as a 16-bit mono WAV (may be empty); header `X-Ollie-Heard`: what the phone heard itself
     /// (percent-encoded). Whisper's text wins when it has one. Answers `{"heard": …}` once it's handed to Ollie.
+    /// `X-Ollie-Talk: 1` = the in-bed talk button let go (after `/phone/talk`): handled like Fn up (`Ollie.remoteTalk`):
+    /// "stop" stops at once from the phone's words, an empty press over a task stops it; answers add `"did"`.
     private func ask(_ c: NWConnection, _ r: Request) {
         let phoneText = (r.headers["x-ollie-heard"]?.removingPercentEncoding ?? "").trimmed
         let typed = r.headers["x-ollie-typed"] == "1"
+        let talk = r.headers["x-ollie-talk"] == "1" && !typed
         let samples = r.body.isEmpty ? nil : Self.samples(fromWAV: r.body)
         onMain {
+            let stoppedEarly = talk && Ollie.shared.remoteTalkUp(live: phoneText)
             func go(_ text: String, via: String) {
+                if talk {
+                    let did = Ollie.shared.remoteTalk(text, stoppedEarly: stoppedEarly)
+                    olog("phone: talk button (\(via)): \(did): \(text.trimmed.prefix(80))")
+                    self.reply(c, 200, json: ["heard": did == "sent" ? text.trimmed : "", "did": did])
+                    return
+                }
                 let t = text.trimmed
                 guard !t.isEmpty else {
                     olog("phone: heard nothing")
