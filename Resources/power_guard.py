@@ -34,7 +34,10 @@ SHELL = [
     ("restart", r"\bfdesetup\s+authrestart\b"),
     ("restart", r"\bsoftwareupdate\b[^\n;|&]*\s(?:-R|--restart)\b"),
     ("sleep", r"\bpmset\b[^\n;|&]*\b(?:sleepnow|displaysleepnow)\b"),
-    ("power", r"\bpmset\b[^\n;|&]*\s(?:schedule|repeat)\s+(?!cancel)"),
+    # Only schedules that sleep, shut down or restart the Mac. Wake-only ones (wake, poweron, wakeorpoweron) and
+    # cancels are sleep *settings*: the user may have Ollie change those (Dec 18: "pmset repeat wakeorpoweron …" was
+    # blocked as if it were a shutdown, and Ollie couldn't set the Mac's sleep back up).
+    ("power", r"\bpmset\b[^\n;|&]*\s(?:schedule|repeat)\s+(?!cancel)[^\n;|&]*\b(?:sleep|shutdown|restart)\b"),
     ("lock", r"\bCGSession\b[^\n;|&]*-suspend"),
     ("lock", r"\bScreenSaverEngine\b"),
     ("logout", r"\blaunchctl\s+bootout\s+(?:gui|user)/"),
@@ -506,6 +509,16 @@ def selftest():
         (B("caffeinate -dimsu &"), "keep my computer awake", False),
         (B("pmset schedule shutdown '12/17/26 01:00:00'"), "turn off my computer at 1am", False),
         (B("pmset schedule shutdown '12/17/26 01:00:00'"), "remind me at 1am", True),
+        # Sleep settings and wake schedules aren't power actions (Dec 18): allowed whatever was said.
+        (B("pkill -x caffeinate; sleep 1; pmset repeat wakeorpoweron MTWRFSU 08:00:00 2>&1; pmset -g sched"), "wake my Mac at 8", False),
+        (B("sudo -n /usr/bin/pmset repeat wakeorpoweron MTWRFSU 08:00:00"), "open notes", False),
+        (B("sudo -n /usr/bin/pmset schedule wake '12/19/26 08:00:00'"), "set an alarm", False),
+        (B("sudo -n /usr/bin/pmset repeat cancel"), "turn off the schedule", False),
+        (B("sudo -n /usr/bin/pmset -a disablesleep 0"), "let my Mac sleep", False),
+        (B("sudo -n /usr/bin/pmset -a sleep 15 displaysleep 5"), "set my sleep to 15 minutes", False),
+        (B("sudo -n /usr/bin/pmset repeat sleep MTWRFSU 23:00:00"), "open notes", True),
+        (B("pmset repeat wakeorpoweron MTWRFSU 08:00:00 shutdown MTWRFSU 23:00:00"), "wake my Mac at 8", True),
+        (B("sudo -n /usr/bin/pmset schedule restart '12/19/26 03:00:00'"), "set my sleep settings", True),
         (B("/System/Library/CoreServices/Menu\\ Extras/User.menu/Contents/Resources/CGSession -suspend"), "lock my screen", False),
         (B("osascript -e 'tell application \"System Events\" to keystroke \"q\" using {control down, command down}'"), "open x", True),
         (B("osascript -e 'tell application \"System Events\" to keystroke \"q\" using {control down, command down}'"), "lock my computer", False),

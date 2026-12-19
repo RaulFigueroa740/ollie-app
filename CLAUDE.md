@@ -194,6 +194,16 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `./build.sh`, which restarts Ollie and kills its own turn): Write/Edit into `~/ollie` or the installed apps, and Bash
   that both names them and writes (build.sh, swiftc, sed -i, >, cp/mv/rm, git commit/push…) are denied with "send it to
   Claude in the ollie project"; reading stays fine. Persona says the same (owner-only line). Now 88 test cases.
+  **Sleep settings are not power actions** (Dec 18: the Mac had `disablesleep 1`, and "pmset repeat wakeorpoweron
+  MTWRFSU 08:00:00" was blocked as a scheduled shutdown, so Ollie couldn't turn sleep back on or set a wake). The guard
+  now blocks only schedules/repeats that name sleep/shutdown/restart; wake/poweron/wakeorpoweron and cancels pass, and
+  `pmset -a …` settings always did (97 test cases). pmset changes need root: the persona's one sudo exception is exactly
+  `sudo -n /usr/bin/pmset …` (persona SLEEP AND WAKE: look with pmset -g / -g sched / -g assertions, change, check). It
+  works once the user has run `Resources/allow_pmset.sh` (bundled; Ollie opens it in Terminal with `do script`, the
+  user types their password once): `/etc/sudoers.d/ollie-pmset` = `<user> ALL=(root) NOPASSWD: /usr/bin/pmset`,
+  checked with visudo. Undo: `sudo rm /etc/sudoers.d/ollie-pmset`. Without it, "sleep back on" falls back to System
+  Settings (Battery → Options, "Prevent automatic sleeping…"); a scheduled wake has no Settings screen since macOS 13.
+  Not run yet: the setup script itself (needs the user's password) and a wake set through it.
 - **Check-ins and steering (`Ollie.command` / `send`, while a task runs):** "how's it going?", "are you done?", "are you
   setting it up?", "hello?", "hurry up" (`isCheckIn`) are answered instantly from the task's progress (last step chip,
   minutes in, step count; `checkIn` / `sayAside`). Anything else said mid-task (a fix, "also …", "when you're done …", a
@@ -937,7 +947,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   "Ollie stop" stopped live, "also tell me what day it is" steered into a 20 s step, "what's two plus two" said
   on the Mac ~1 s later; screen seen in the Simulator.
   Not run yet: a real hold on the iPhone (installed Dec 18). **Staying reachable** (Dec 16 audit): the Mac is kept from idle sleep plugged in *or* on battery
-  down to 20% (`batteryFloor`; display still sleeps); closing the lid still sleeps it (no app can stop that; only
+  down to 20% (`batteryFloor`; display still sleeps), unless the `keepAwake` setting is off (Dec 18: menu → Look & Feel →
+  Keep the Mac Awake for the iPhone, `/prefs?keepAwake=off`, the phone's settings; "let my Mac sleep" turns it off;
+  verified: the assertion goes and comes back at once). Closing the lid still sleeps it (no app can stop that; only
   `sudo pmset -a disablesleep 1` or an external display). The listener heals itself: `.failed`/unexpected `.cancelled` →
   rebuilt after 1, 2, 4 … 30 s (`relisten`), every 30 s and 3 s after wake Ollie connects to its own port and rebuilds it
   if nothing answers (`checkListener`). TCP keepalive (15 s idle, 2 × 5 s) drops phones that vanished, so a dead screen

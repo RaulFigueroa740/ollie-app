@@ -680,8 +680,12 @@ final class PhoneLink {
         return (src == nil || src == kIOPMACPowerKey, percent)
     }
 
+    /// The "Keep the Mac awake" setting changed: apply it now (the 30 s check would anyway).
+    func powerChanged() { DispatchQueue.main.async { self.checkPower() } }
+
     private func checkPower() {
         let (ac, percent) = Self.power()
+        guard Prefs.shared.keepAwake else { allowSleep(why: "keep-awake is off"); return }
         let stay = ac || (percent ?? 100) >= Self.batteryFloor
         if stay, assertion == 0 {
             let r = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
