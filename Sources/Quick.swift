@@ -571,12 +571,7 @@ enum Quick {
 
     private static func mediaAction(_ s: String) -> Action? {
         let pause: Set<String> = ["pause", "pause it", "pause that", "pause the video", "pause the music", "pause music",
-                                  "pause the song", "pause video", "pause this",
-                                  // Dec 18: "Stop the music." from bed was taken as "stop Ollie's task" and the music played on
-                                  "stop the music", "stop music", "stop the song", "stop the video", "stop the youtube",
-                                  "stop this song", "stop this video", "turn off the music", "turn the music off",
-                                  "turn off music", "turn music off", "turn off the video", "shut off the music", "kill the music",
-                                  "pause the youtube", "pause youtube", "stop youtube"]
+                                  "pause the song", "pause video", "pause this"]
         let play: Set<String> = ["play", "resume", "unpause", "play it", "resume it", "resume the video", "play the music",
                                  "resume the music", "keep playing"]
         let next: Set<String> = ["next song", "skip", "skip it", "skip this", "skip song", "skip this song", "skip the song",
@@ -758,8 +753,6 @@ enum Quick {
             ("Open Gmail.", "opened https://mail.google.com/mail/u/0/#inbox in Google Chrome"),
             ("Quit Chrome.", "quit Google Chrome"), ("Close Messages.", "quit Messages"), ("Close X.", "closed the X tabs"),
             ("Pause.", "pressed play/pause (pause)"), ("Pause it.", "pressed play/pause (pause)"), ("Volume up.", "volume up"),
-            ("Stop the music.", "pressed play/pause (pause)"), ("Turn off the music.", "pressed play/pause (pause)"),
-            ("Stop the video.", "pressed play/pause (pause)"),
             ("Turn it down.", "volume down"), ("Next song.", "pressed next track"),
             ("What time is it?", "told the time"), ("What day is it?", "told the date"),
             ("Open System Settings.", "opened System Settings"), ("Open calculator.", "opened Calculator"),
