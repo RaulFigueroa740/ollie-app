@@ -3036,7 +3036,9 @@ enum Memory {
     static let file = dir + "/memory.md"
     static let log = dir + "/history.jsonl"
     /// Past this, the Learner is asked to condense; the persona only ever gets this much.
-    static let maxChars = 6000
+    /// Above the Learner's own limits (6,500 soft, 9,000 hard): at 6,000 the file's end (its `## Vocabulary`, which is
+    /// Whisper's prompt too) was cut off once the file reached 6.4k (Dec 18).
+    static let maxChars = 9000
 
     static func read() -> String {
         let s = (try? String(contentsOfFile: file, encoding: .utf8))?.trimmed ?? ""
@@ -3244,6 +3246,9 @@ final class Learner {
     /// Learn if enough new tasks piled up and Ollie isn't busy.
     func maybeLearn(force: Bool = false) {
         guard !running, isBusy?() != true else { return }
+        // A rewrite that was just thrown away isn't retried at once (Dec 18: one Sonnet call every 1–2 minutes, 5 of 6
+        // rejected as too long, since the mark doesn't move on a rejection).
+        if !force, let r = rejectedAt, Date().timeIntervalSince(r) < 20 * 60 { return }
         // Called after every task: count the log's lines (cheap) and parse only the tasks it will learn from.
         let total = Memory.episodeCount()
         if learnedUpTo > total { learnedUpTo = 0 }  // log was cleared
@@ -3317,8 +3322,11 @@ final class Learner {
         return out
     }
 
+    private var rejectedAt: Date?
+
     private func apply(_ result: String, upTo: Int) {
         self.running = false
+        rejectedAt = Date()   // cleared below when the rewrite is taken
         // Sanity check: a real memory file, not an error or a refusal.
         var mem = result
         if mem.hasPrefix("```") {
@@ -3342,6 +3350,7 @@ final class Learner {
         }
         #endif
         Memory.write(mem)
+        rejectedAt = nil
         self.learnedUpTo = upTo
         olog("learner: memory updated (\(mem.count) chars)")
         self.onLearned?()

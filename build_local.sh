@@ -43,7 +43,9 @@ mkdir -p "$HOME/Applications"
 # Reopen it right after installing if it was running, so the iPhone app only loses it for a moment.
 WAS_RUNNING=0; pgrep -x OllieLocal >/dev/null 2>&1 && WAS_RUNNING=1
 pkill -x "$EXE" 2>/dev/null || true
+# pkill doesn't wait: opening while the old one is still quitting failed with -600 and left Ollie closed (Dec 18).
+for _ in $(seq 1 50); do pgrep -x "$EXE" >/dev/null 2>&1 || break; sleep 0.1; done
 rm -rf "$HOME/Applications/$NAME.app"
 cp -R "$APP" "$HOME/Applications/$NAME.app"
-if [ "$WAS_RUNNING" = 1 ]; then open "$HOME/Applications/Ollie Local.app"; echo "reopened Ollie Local"; fi
+if [ "$WAS_RUNNING" = 1 ]; then open "$HOME/Applications/Ollie Local.app" || { sleep 1; open "$HOME/Applications/Ollie Local.app"; }; echo "reopened Ollie Local"; fi
 echo "done: $HOME/Applications/$NAME.app"

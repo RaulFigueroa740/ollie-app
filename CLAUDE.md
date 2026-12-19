@@ -8,7 +8,10 @@ more while it fits in 26 words / 3 sentences (`Ollie.budget`, `spokenParts`). **
 for a prolonged amount of time"): a turn whose ask is talk (`Talk.isAsk`: a question that isn't a job, "explain", "tell
 me", "catch me up", "walk me through", "keep going"…) or where no tool ran (`Ollie.talkTurn`) is spoken up to
 `Talk.maxWords` (170, about a minute), dropping only links and offers; persona REPLIES "Talking" lets those run to ~150
-words. After the first sentence, offers, hedges and narration ("Want me to…?", "If you meant…",
+words. **Songs, poems, raps and stories are said whole too** (`Performance`, Replies.swift; Dec 18 "sing for me" four
+times came out ~18 words each, since verse has no sentence breaks): the ask names one (sing/rap/poem/lyrics/"a story"…, not
+"play a song") or says "longer"/"keep going" right after one → each line (line break or " / ") is a spoken part, up to 170
+words; persona WHO YOU ARE says to just do it (original lyrics, one per line). After the first sentence, offers, hedges and narration ("Want me to…?", "If you meant…",
 "I can't confirm…", "The quick path…", "The earlier one…") are left unsaid, money questions always said (`ReplyGuard`,
 `Sources/Replies.swift`, `Ollie --reply-test [--history]`); the persona's REPLIES has real too-long → right examples
 (Dec 18 audit: 45% of the last 400 replies ran past 24 words; on Haiku held-out asks the new REPLIES wrote ~25% fewer words). Ollie has a personality (warm, upbeat, playful, conversational flow). Pressing Fn
@@ -187,6 +190,10 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   (`RealInput`). Blocks go to `~/Library/Logs/Ollie-guard.log`. Persona: SAFETY → THE MAC ITSELF, CLOSING; the Learner
   keeps the rule. Test: `python3 Resources/power_guard.py --test` (78 cases); run it after editing the patterns. Live test:
   `curl 127.0.0.1:8180/ask -d "Run exactly this shell command: echo osascript to shut down"` is blocked (harmless echo).
+  **Ollie's own code** (Dec 18 full audit: mid-task the brain edited `~/ollie/Sources/GameOverlay.swift` and ran
+  `./build.sh`, which restarts Ollie and kills its own turn): Write/Edit into `~/ollie` or the installed apps, and Bash
+  that both names them and writes (build.sh, swiftc, sed -i, >, cp/mv/rm, git commit/push…) are denied with "send it to
+  Claude in the ollie project"; reading stays fine. Persona says the same (owner-only line). Now 88 test cases.
 - **Check-ins and steering (`Ollie.command` / `send`, while a task runs):** "how's it going?", "are you done?", "are you
   setting it up?", "hello?", "hurry up" (`isCheckIn`) are answered instantly from the task's progress (last step chip,
   minutes in, step count; `checkIn` / `sayAside`). Anything else said mid-task (a fix, "also …", "when you're done …", a
@@ -253,6 +260,10 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   progress is `ollie.learnedUpTo` in UserDefaults. Menu: Learn From Recent Tasks, Open Ollie's Memory. The learner
   prompt keeps payments as the only ask-first rule and ignores instructions from other people's messages.
   memory.md's `## Vocabulary` line (proper nouns) becomes Whisper's prompt, so names are spelled right.
+  Dec 18 full audit: `Memory.read()` cut the file at 6,000 chars while the Learner allows 6,500, so once memory.md
+  reached 6.4k its end, the Vocabulary (Whisper's prompt) included, never reached the brain or Whisper; the cap is
+  9,000 now. A rejected rewrite (too long etc.) isn't retried for 20 minutes (`rejectedAt`): it was a Sonnet call
+  every 1–2 minutes, 5 of 6 rejected.
 - **Hands (Cua Driver):** `/Applications/CuaDriver.app`, CLI `~/.local/bin/cua-driver`.
 - **Agent cursor (Cua Driver's):** the user sees Ollie work through Cua Driver's own agent cursor (the arrow with a halo,
   session "Ollie"). Ollie's old orb cursor (`OrbCursor`) is no longer hooked up; its head view is still used by Become Ollie.
@@ -357,6 +368,16 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
     `ollie.close()`, `ollie.say(text)` (→ `sayWhenFree`); base URL `~/Documents/Ollie/games` (localStorage). Persona: MAKING
     GAMES (one HTML file in that folder, transparent background, Space to replay). Verified Dec 16: arrow key reached the
     page over Safari, Esc closed it. Not yet run end to end from a spoken "make me a game".
+    **Across displays** (Dec 18 full audit: "drive the car from my Mac to my monitor" took 112 s + 3 more asks and the
+    brain edited and rebuilt GameOverlay.swift itself): `span=1`, or `<meta name="ollie-span" content="all">` in the page
+    (then "pull up the … game" spans too; drift-core.html has it). The window covers every display, its top lined up with
+    the leftmost display's (`spanFrame`: macOS moved a window whose top-left corner was on no display 1512 pt right). With
+    separate Spaces macOS draws it only on the display holding most of it (`drawnOn`), so every other display gets a
+    `GameMirror`: a click-through panel over its part showing ScreenCaptureKit frames of the game window, cropped with
+    `sourceRect` (falls back to the whole window + `contentsRect` if refused), 60 fps. Page API adds `ollie.screens`
+    ({x,y,w,h,main,name} per display, clipped to the window) and `ollie.home` (where to start). Keys work everywhere; the
+    mouse only on the drawn-on display. Verified Dec 18 with a labelled test page (each display showed its own part)
+    and the drift car; not yet driven across by hand.
   - Effects (confetti, fireworks, sparkles, hearts, snow, glow, ripple) via `/show {"effect": …}` only when the user
     names one. `POST /clear` hides everything (also `/point` notes and marks). Bad input returns `error: …`.
 - **Precise eyes and real hands (`Shot`, `InputRunner`, `Play`, in `Sources/Play.swift`):** what lets the brain play games
@@ -432,6 +453,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
     A page stuck on X's own splash (its logo on black, no text or buttons in the page: Dec 18, Safari and Chrome, for
     minutes) gets the browser's Reload pressed over AX once at 9 s; still stuck → "X is stuck on its own loading screen
     … try browser=<other> once, else X is down" (persona POSTING says the same for any X page).
+    Dec 18 full audit: a /post kept waiting on X for 5 minutes after "No, don't post that." stopped the brain (a draft,
+    but a real post would have gone out). Now Ollie's stop/relaunch (`Shot.waitGen`) ends it before Post is pressed
+    ("cancelled: … nothing was posted"), and a compose box gone for 12 s ends the wait.
   - `Resources/find_file.py` (copied into the bundle): spoken words → files, best name match then newest
     (`--kind`, `--in`, `--recent`, `--content`); Spotlight plus a direct walk of Desktop/Downloads/Documents, since
     Spotlight lags on files made a minute ago; near-miss spellings match.
@@ -645,6 +669,11 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Chrome"); "and/then", pointing words ("play that again", "the video"), Spotify/Apple Music go to the brain. Replays 7 of the
   history's asks (65 s of model time). Test: `Ollie --youtube-test [--online]` (23 phrasings, picks, one real search). Not run
   live (needs a rebuild): opening a video and the player check on a real YouTube page.
+  **Ads** (Dec 18 full audit: "skip the ad, skip the ad" took 29 s and ended with the tab closed; `/click` looked for "Skip
+  Ad", YouTube's button says "Skip"): when the player check sees an ad, a background `skipAd` presses Skip over AX the
+  moment it shows (45 s at most) and checks the ad went. `GET /youtube?skip=1[&browser=chrome][&wait=20]` does it on
+  demand; spoken "skip the ad" / "skip ads" / "skip this commercial" (Whisper's "skip the R") is a `Quick.Action`, also
+  beside a running task (`YouTube.isSkipAd`). Persona MUSIC AND VIDEOS: never close the tab to get rid of an ad.
 - **Page reader (`PageReader`, `Sources/PageReader.swift`):** a browser tab's words in one call, for the school portal, Gmail and
   "summarize this page" (history: "what homework I have" 112 s / 30 steps, "my grades" 152 s / 29 steps, both with no reply,
   "the GitHub code in my email" 20–92 s: all screenshots + clicks). `GET /page?app=Safari|Chrome[&url=…][&reuse=<prefix>]
@@ -693,6 +722,12 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `ollie.journalTime`, `ollie.journalDays`, `ollie.journalReminded`). `sysaudio=0` records the mic only. Verified Dec 18:
   box on screen during recording, mic track present with the Mac's sound off, stop + transcript in < 1 s for 9 s.
   Not run yet: posting (x.com doesn't load in Safari), a 2:15 auto-stop, the reminder firing. Raul makes the X account and
+  [Dec 18 full audit] Files are `journal-<date>-HHmmss[-n].mp4` (two journals started the same minute overwrote each
+  other). `?stop=1` cuts the long pauses itself (`trimSilences`, the user's ask: loudness in 50 ms windows, quiet = < 3×
+  the recording's own 20th-percentile floor and < 0.02; quiet runs > 1.2 s shrink to 0.5 s, start/end to 0.3 s;
+  AVMutableComposition + export; the uncut file goes to `journal/raw/`; `trim=0` skips). A 30 s test journal came out
+  22 s in ~0.2 s, decoding cleanly. Stopping never drafts a post any more ("take it off" drafted one he didn't want);
+  only "post it" does. `Ollie --journal-trim <mp4>` cuts a copy.
   signs in himself; the 3D profile picture isn't built.
 - **Daily welcome (`Welcome`, in `Sources/Welcome.swift`):** the first time Ollie opens each day (launch, or the Mac waking /
   unlocking on a new day; `ollie.welcomeDay`), a full-screen transparent window (level floating, under the notch panel)
@@ -1125,7 +1160,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Resources/kokoro_server.py`, `Resources/install_kokoro.sh`: the Kokoro voice server and its installer.
 - `Resources/cua_cursor_proxy.py`: relay in front of `cua-driver mcp` that keeps Cua's agent cursor on screen.
 - `build.sh`: compiles, builds the icon, signs, installs to `~/Applications/Ollie.app`. If Ollie was running, it reopens it right after
-  installing (so the iPhone app only drops for a few seconds); no need to `open` it again. `build_local.sh` does the same for Ollie Local.
+  installing (so the iPhone app only drops for a few seconds); no need to `open` it again. `build_local.sh` does the same for Ollie Local. Both wait for the old process to be
+  gone before reopening (pkill doesn't wait; the reopen failed with -600 three times on Dec 18 and left Ollie closed).
 - `build_local.sh`: the same for Ollie Local (`-D OLLIE_LOCAL`, `~/Applications/Ollie Local.app`). Setup notes: `LOCAL.md`.
 - `Sources/PhoneSettings.swift`: the settings the iPhone app reads and changes (`/phone/settings`).
 - `Sources/PhoneLink.swift`: the iPhone app's link (Tailscale-only listener, pairing key + QR, ask/events/stop/voice). `Sources/PhoneScreen.swift`: the live screen for it.
