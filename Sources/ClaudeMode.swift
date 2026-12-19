@@ -311,10 +311,20 @@ final class ClaudeMode {
         let title = j.title
         q.async {
             let ps = ClaudeApp.projects()
-            ClaudeApp.show(chat: title)   // buttons are pressed on the chat that's on screen
+            let shown = ClaudeApp.show(chat: title)   // buttons are pressed on the chat that's on screen
             let card = ask == nil ? ClaudeApp.permissionPrompt() : nil
             DispatchQueue.main.async {
                 guard self.step == .chat, self.fromJob else { return }
+                // Its chat couldn't be put on screen: an answer would land in whatever chat is there instead
+                // (Dec 18 test: "Blue." went to another chat mid-turn). Say the question, answer in Claude.
+                guard shown else {
+                    olog("claude mode: couldn't open “\(title)” in Claude; the question is said, not answered here")
+                    self.leave()
+                    let qn = ask?.0 ?? card ?? "It's waiting on a permission."
+                    self.o.announce("Claude asks in \(j.name): \(ClaudeDigest.cap(qn, words: 20)) Answer it in Claude.",
+                                    chat: "Claude asks in \(j.name): \(qn)")
+                    return
+                }
                 if !ps.isEmpty { self.projects = ps }
                 self.project = ps.first { p in p.sessions.contains { $0.title == title } }
                     ?? ClaudeMatch.best(j.project, ps, floor: 0.8, name: { [$0.name] })

@@ -741,6 +741,7 @@ final class ClaudeWatcher {
     private var seen = Set<String>()
     private var lastSize: UInt64 = 0
     private var lastChange = Date()
+    private var cached: (size: UInt64, snap: Snapshot)?
     private let q = DispatchQueue(label: "ollie.claude-watcher")
 
     static let root = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".claude/projects")
@@ -749,19 +750,28 @@ final class ClaudeWatcher {
     func follow(prompt: String) {
         stop()
         file = nil
+        cached = nil
         lookFor = String(prompt.trimmed.prefix(50))
         since = Date().addingTimeInterval(-5)
         start()
     }
 
-    /// Watch a known session file; what's already in it isn't announced.
-    func follow(file url: URL) {
+    /// Watch a known session file; what's already in it isn't announced (unless `announceNow`: a chat
+    /// found by `ClaudeJobs.scout` the moment it asked something). `skipKey` = a state already handled.
+    func follow(file url: URL, announceNow: Bool = false, skipKey: String? = nil) {
         stop()
         file = url
+        cached = nil
         lookFor = nil
-        if let s = Self.analyze(url) { seen.insert(s.key) }
+        if let k = skipKey { seen.insert(k) }
+        if !announceNow, let s = Self.analyze(url) { seen.insert(s.key) }
         start()
     }
+
+    /// The key of the last state this watcher passed on (so a later watcher of the same chat skips it).
+    private(set) var lastKey: String?
+
+    var isRunning: Bool { timer != nil }
 
     func stop() {
         timer?.invalidate()
@@ -800,11 +810,16 @@ final class ClaudeWatcher {
             let size = (try? FileManager.default.attributesOfItem(atPath: f.path)[.size] as? UInt64) ?? 0
             if size != self.lastSize { self.lastSize = size; self.lastChange = Date() }
             let quiet = Date().timeIntervalSince(self.lastChange)
-            guard quiet > 1.2, let s = Self.analyze(f), let u = s.update else { return }
+            guard quiet > 1.2 else { return }
+            // Parse the transcript once per change, not every tick (a quiet chat can be followed for hours).
+            let s: Snapshot
+            if let c = self.cached, c.size == size { s = c.snap }
+            else { guard let a = Self.analyze(f) else { return }; s = a; self.cached = (size, a) }
+            guard let u = s.update else { return }
             if case .waitingOnTool = u, quiet < 5 { return }   // most tools finish quickly
             guard !self.seen.contains(s.key) else { return }
             self.seen.insert(s.key)
-            DispatchQueue.main.async { self.onUpdate?(u) }
+            DispatchQueue.main.async { self.lastKey = s.key; self.onUpdate?(u) }
         }
     }
 

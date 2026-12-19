@@ -30,6 +30,7 @@ final class ClaudeJobs {
         var state: State = .working("")
         var changed = Date()
         var card = ""                         // its ClaudeCard key ("" = none)
+        var auto = false                      // a chat the user runs themselves (found by `scout`): only its questions are said
         let watcher = ClaudeWatcher()
         init(id: Int, project: String, prompt: String) { self.id = id; self.project = project; self.prompt = prompt }
 
@@ -190,10 +191,12 @@ final class ClaudeJobs {
     // MARK: following jobs
 
     @discardableResult
-    private func track(project: String, title: String, prompt: String, file: URL? = nil) -> Job {
+    private func track(project: String, title: String, prompt: String, file: URL? = nil, auto: Bool = false,
+                       announceNow: Bool = false, skipKey: String? = nil) -> Job {
         let j = Job(id: nextId, project: project, prompt: prompt)
         nextId += 1
         j.title = title
+        j.auto = auto
         j.watcher.onFound = { [weak self, weak j] url in
             guard let self, let j else { return }
             self.found(j, url)
@@ -202,7 +205,8 @@ final class ClaudeJobs {
             guard let self, let j else { return }
             self.update(j, u)
         }
-        if let file { j.watcher.follow(file: file); found(j, file) } else { j.watcher.follow(prompt: prompt) }
+        if let file { j.watcher.follow(file: file, announceNow: announceNow, skipKey: skipKey); found(j, file) }
+        else { j.watcher.follow(prompt: prompt) }
         jobs.append(j)
         // Keep the 20 newest; drop old finished ones first.
         while jobs.count > 20 {
@@ -261,6 +265,110 @@ final class ClaudeJobs {
         return ["running", "working", "thinking", "needs", "waiting"].contains { l.contains($0) }
     }
 
+    // MARK: every chat the user runs (Dec 18: "whenever a running Claude prompt has a question, let me know")
+
+    // Before, only chats Ollie sent (/claude/send) or was told to watch were followed, so a question in a chat
+    // the user started in the Claude app waited unseen. `scout` looks at Claude Code's transcripts every 3 s:
+    // any Claude-app chat (entrypoint claude-desktop, with a sidebar title; not Ollie's own sessions) written
+    // to in the last 90 s is followed as an `auto` job. Only its questions are said: an AskUserQuestion
+    // (options on a card), a permission card, or a reply that ends on a question; then Claude mode attaches
+    // to that chat for one answer, as for any job. Nothing is said while that chat is on screen in Claude.
+
+    private var scoutTimer: Timer?
+    private var scouting = false
+    private var appChats: [URL: (desktop: Bool, checked: Date)] = [:]   // q only
+    private var handled: [URL: String] = [:]      // main: the last state an earlier job passed on, per chat
+
+    func startScout() {
+        guard scoutTimer == nil else { return }
+        scoutTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.scout() }
+    }
+
+    private func scout() {
+        guard Prefs.shared.claudeQuestions, !scouting,
+              !NSRunningApplication.runningApplications(withBundleIdentifier: ClaudeApp.bundleID).isEmpty else { return }
+        scouting = true
+        // An `auto` job keeps following its chat after a reply (the next turn may ask); 30 quiet minutes end it.
+        for j in jobs where j.auto && j.watcher.isRunning {
+            let m = j.file.flatMap { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate }
+            if Date().timeIntervalSince(m ?? .distantPast) > 1800 { j.watcher.stop(); if !j.finished { j.state = .done("") } }
+        }
+        jobs.removeAll { $0.auto && $0.finished && !$0.watcher.isRunning }
+        let followed = Set(jobs.filter(following).compactMap(\.file))
+        q.async { [self] in
+            let found = Self.activeChats(within: 90).filter { !followed.contains($0) && isAppChat($0) }
+            var picks: [(URL, String, String, ClaudeWatcher.Snapshot?)] = []
+            for f in found {
+                guard let title = ClaudeWatcher.title(of: f) else { continue }   // no sidebar title (yet): not a chat
+                let cwd = ClaudeWatcher.tail(f, bytes: 200_000).last?["cwd"] as? String ?? ""
+                picks.append((f, title, (cwd as NSString).lastPathComponent, ClaudeWatcher.analyze(f)))
+            }
+            DispatchQueue.main.async { [self] in
+                scouting = false
+                for (f, title, project, snap) in picks where !jobs.contains(where: { $0.file == f && following($0) }) {
+                    guard !ClaudeMode.shared.isFollowing(f) else { continue }
+                    // A question asked right now is said; a state an earlier job already passed on isn't.
+                    var asking = false
+                    if case .asking? = snap?.update { asking = true }
+                    if case .finished(let r)? = snap?.update, ClaudeDigest.question(r) != nil { asking = true }
+                    let fresh = asking && snap?.key != handled[f]
+                    let prompt = ClaudeWatcher.tail(f, bytes: 400_000).reversed().lazy.compactMap { ClaudeWatcher.promptText($0) }.first ?? title
+                    let j = track(project: project, title: title, prompt: prompt, file: f, auto: true,
+                                  announceNow: fresh, skipKey: handled[f])
+                    olog("claude jobs: following the user's chat “\(title)” (\(project)) as #\(j.id)\(fresh ? ", it asks now" : "")")
+                }
+            }
+        }
+    }
+
+    private func following(_ j: Job) -> Bool { !j.finished || (j.auto && j.watcher.isRunning) }
+
+    /// Transcripts (outside Ollie's own folders) written to in the last `within` seconds.
+    private static func activeChats(within: TimeInterval) -> [URL] {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(at: ClaudeWatcher.root, includingPropertiesForKeys: nil) else { return [] }
+        let cutoff = Date().addingTimeInterval(-within)
+        var out: [URL] = []
+        for d in dirs where !d.lastPathComponent.hasPrefix(ClaudeWatcher.ollieDir) {
+            for f in (try? fm.contentsOfDirectory(at: d, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            where f.pathExtension == "jsonl" {
+                if let m = (try? f.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, m > cutoff {
+                    out.append(f)
+                }
+            }
+        }
+        return out
+    }
+
+    /// A chat in the Claude app (not a terminal `claude` or someone's `claude -p`), judged by its entrypoint. On q.
+    private func isAppChat(_ f: URL) -> Bool {
+        if let c = appChats[f], Date().timeIntervalSince(c.checked) < 600 { return c.desktop }
+        let lines = ClaudeWatcher.tail(f, bytes: 300_000)
+        let entry = lines.last { $0["entrypoint"] != nil }?["entrypoint"] as? String ?? ""
+        let desktop = entry == "claude-desktop"
+        appChats[f] = (desktop, Date())
+        return desktop
+    }
+
+    /// The user has this chat on screen in Claude right now (then a question needn't be said). Blocking.
+    private static func looking(at title: String) -> Bool {
+        guard !title.isEmpty, NSWorkspace.shared.frontmostApplication?.bundleIdentifier == ClaudeApp.bundleID else { return false }
+        return ClaudeApp.currentChat() == title
+    }
+
+    /// For an `auto` job: say it unless its chat is on screen in Claude (checked off the main thread).
+    private func unlessLooking(_ j: Job, _ f: @escaping () -> Void) {
+        guard j.auto else { return f() }
+        let title = j.title
+        q.async {
+            let looking = Self.looking(at: title)
+            DispatchQueue.main.async {
+                if looking { olog("claude jobs: #\(j.id) asks, but “\(title)” is on screen: not said"); return }
+                f()
+            }
+        }
+    }
+
     /// A chat Claude mode was following when it was left: keep an ear on it.
     func adopt(file: URL, title: String, project: String) {
         if jobs.contains(where: { $0.file == file && !$0.finished }) { return }
@@ -301,9 +409,20 @@ final class ClaudeJobs {
         switch u {
         case .finished(let reply):
             j.state = .done(reply)
-            j.watcher.stop()
+            if !j.auto { j.watcher.stop() }
+            if let f = j.file, let k = j.watcher.lastKey { handled[f] = k }
             guard !claudeModeHasIt else { return }
             olog("claude jobs: #\(j.id) done")
+            if j.auto {
+                // The user's own chat: only a reply that asks something is said.
+                guard let qn = ClaudeDigest.question(reply), Prefs.shared.claudeQuestions else { return }
+                unlessLooking(j) { [self] in whenFree { [self] in
+                    o.note("Claude asks in \(j.name): \(qn)", icon: "text.bubble")
+                    if ClaudeMode.shared.active { o.announce("Claude has a question in \(j.name).") }
+                    else { ClaudeMode.shared.attach(job: j, ask: (qn, []), intro: "Claude asks in \(j.title.isEmpty ? "a chat" : j.name)") }
+                } }
+                return
+            }
             whenFree { [self] in
                 let plain = ClaudeDigest.plain(reply)
                 o.note("Claude: \(plain.prefix(220))\(plain.count > 220 ? "…" : "")", icon: "text.bubble")
@@ -319,11 +438,13 @@ final class ClaudeJobs {
         case .asking(let qn, let options):
             j.state = .asking(qn, options)
             guard !claudeModeHasIt else { return }
+            if let f = j.file, let k = j.watcher.lastKey { handled[f] = k }
             olog("claude jobs: #\(j.id) asks: \(qn.prefix(80))")
-            whenFree { [self] in
+            if j.auto && !Prefs.shared.claudeQuestions { return }
+            unlessLooking(j) { [self] in whenFree { [self] in
                 if ClaudeMode.shared.active { o.announce("Claude has a question in \(j.name).") }
-                else { ClaudeMode.shared.attach(job: j, ask: (qn, options), intro: "Claude asks") }
-            }
+                else { ClaudeMode.shared.attach(job: j, ask: (qn, options), intro: j.auto ? "Claude asks in \(j.name)" : "Claude asks") }
+            } }
         case .waitingOnTool(let tool):
             j.state = .working(tool)
             guard !claudeModeHasIt else { return }
@@ -335,12 +456,14 @@ final class ClaudeJobs {
                 let flagged = status.contains("need") || status.contains("permission") || status.contains("waiting")
                 let onScreen = ClaudeApp.permissionPrompt()
                 let mine = title.isEmpty || ClaudeApp.currentChat() == title
+                let looking = Self.looking(at: title)
                 guard flagged || (onScreen != nil && mine) else { return }
                 DispatchQueue.main.async {
                     guard let self, let j, case .working = j.state else { return }
                     j.state = .permission(onScreen ?? "Claude wants to use \(tool).")
                     if !j.card.isEmpty { ClaudeCard.shared.update(key: j.card, .needs(onScreen ?? "Allow \(tool)?")) }
                     olog("claude jobs: #\(j.id) waits for permission (\(tool))")
+                    if j.auto && (!Prefs.shared.claudeQuestions || looking) { return }
                     self.whenFree {
                         if ClaudeMode.shared.active { self.o.announce("Claude needs permission in \(j.name).") }
                         else { ClaudeMode.shared.attach(job: j, ask: nil, intro: "") }

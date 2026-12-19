@@ -758,6 +758,19 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Now `ClaudeApp.open`: still unreadable 4 s after the repair (or no window) → Claude comes forward and stays until it
   can be read (24 s at most), then the app that was in front gets the keyboard back. The error tells the brain not to
   retry at once (`ClaudeJobs.openError`). Not run live (needs Claude in that state).
+- **Every Claude chat's questions (`ClaudeJobs.scout`, Dec 18):** the user's ask: "whenever a running Claude prompt has a
+  question, Ollie has to let me know and I tell it what I want". Before, only chats Ollie sent or was told to watch were
+  followed. Every 3 s Ollie looks for transcripts in `~/.claude/projects` written to in the last 90 s that are Claude-app
+  chats (entrypoint `claude-desktop`, a `customTitle`; Ollie's own folders skipped) and follows each as an `auto` job.
+  Only questions are said: an AskUserQuestion (options card), a permission card, or a reply ending on a question
+  ("Claude asks in “Full audit”: Want me to …?"); then Claude mode attaches to that chat for one answer (as for any job),
+  so the answer is just said. Not said while that chat is on screen in a frontmost Claude. Finishes are silent. An auto
+  job keeps following after a reply (the next turn may ask) until 30 quiet minutes; `handled` keeps a state an earlier
+  job passed on from being said again. If the chat can't be put on screen in Claude, the question is said with "Answer it
+  in Claude." and Claude mode doesn't attach (a test's "Blue." landed in another chat mid-turn). Menu → Look & Feel →
+  "Tell Me When a Claude Chat Asks Something", `/prefs?claudeQuestions=off`. `ClaudeWatcher` now parses a transcript once
+  per change (it re-read up to 6 MB every 0.8 s). Verified Dec 18: a made-up chat with a pending AskUserQuestion was said
+  ~7 s after it appeared; a real chat's closing question was said.
 - **Watching chats you started (`ClaudeJobs.watch`):** "let me know when Claude replies" (handled locally in
   `ClaudeJobs.handle`, no model) or `GET /claude/watch[?chat=current|<title words>]`: with no chat, every sidebar chat whose
   status is Running/Needs…, else the open chat. Each is adopted as a job, so Ollie says "Claude's done. …" when it finishes;

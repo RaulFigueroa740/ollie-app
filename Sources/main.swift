@@ -6899,6 +6899,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         o.agent.warmUp()
         Whisper.shared.warmUp()
         Journal.shared.startDaily()
+        ClaudeJobs.shared.startScout()   // any Claude chat that asks something gets said
         Kokoro.shared.warmUp()
         showAnimated()
         Welcome.shared.watch()   // once a day: the 3D head + today's to-do list, until you say "ready"
@@ -7239,6 +7240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         lookMenu.addItem(.sectionHeader(title: "Animations"))
         pref("Idle Buddy (the orb plays in the notch)", "idleBuddy", "toggle", on: pf.idleBuddy, in: lookMenu)
         pref("Done Ring When a Task Finishes", "doneRing", "toggle", on: pf.doneRing, in: lookMenu)
+        pref("Tell Me When a Claude Chat Asks Something", "claudeQuestions", "toggle", on: pf.claudeQuestions, in: lookMenu)
         pref("Fold Into the Notch on Desktop Switch", "notchFold", "toggle", on: pf.notchFold, in: lookMenu)
         lookMenu.addItem(.separator())
         lookMenu.addItem(.sectionHeader(title: "Sounds"))

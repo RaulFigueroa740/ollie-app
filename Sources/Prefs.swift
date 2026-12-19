@@ -155,6 +155,8 @@ final class Prefs: ObservableObject {
     @Published var idleBuddy: Bool { didSet { save("idleBuddy", idleBuddy) } }
     @Published var doneRing: Bool { didSet { save("doneRing", doneRing) } }
     @Published var notchFold: Bool { didSet { save("notchFold", notchFold) } }
+    /// Any Claude chat that asks something (a question, a permission card) gets said out loud (ClaudeJobs.scout).
+    @Published var claudeQuestions: Bool { didSet { save("claudeQuestions", claudeQuestions) } }
 
     private var loading = true
 
@@ -183,6 +185,7 @@ final class Prefs: ObservableObject {
         idleBuddy = b("idleBuddy", true)
         doneRing = b("doneRing", true)
         notchFold = b("notchFold", true)
+        claudeQuestions = b("claudeQuestions", true)
         // Dec 16: the user wanted the cursor "wayyy faster". A click took ~1 s, 0.6 s+ of it the cursor's glide
         // (`steady` timing has a 600 ms floor) and the pause after it. Once, move everyone to Instant.
         if !UserDefaults.standard.bool(forKey: "ollie.pref.fastCursor1") {
@@ -252,6 +255,7 @@ final class Prefs: ObservableObject {
     func resetLook() {
         personality = .playful; voiceSpeed = .normal; orbEnergy = .normal
         heardTick = true; gesturePop = true; openPop = true; idleBuddy = true; doneRing = true; notchFold = true
+        claudeQuestions = true
     }
 
     // MARK: one way in (menu and /prefs)
@@ -268,7 +272,7 @@ final class Prefs: ObservableObject {
         "trail": "Trail", "glow": "Glow", "ripple": "Click ripple", "squish": "Click squish", "cursorLabel": "\"Ollie\" label",
         "personality": "Personality", "voiceSpeed": "Speaking speed", "orbEnergy": "Orb energy", "theme": "Theme",
         "heardTick": "\"Heard you\" tick", "gesturePop": "Gesture pop", "openPop": "Panel pop", "idleBuddy": "Idle buddy",
-        "doneRing": "Done ring", "notchFold": "Fold on desktop switch",
+        "doneRing": "Done ring", "notchFold": "Fold on desktop switch", "claudeQuestions": "Tell me when Claude asks",
     ]
     static func choiceName(_ key: String, _ raw: String) -> String {
         func n<T: RawRepresentable>(_ t: T.Type, _ f: (T) -> String) -> String where T.RawValue == String { T(rawValue: raw).map(f) ?? raw }
@@ -284,12 +288,12 @@ final class Prefs: ObservableObject {
         default: return raw
         }
     }
-    static let boolKeys = ["trail", "glow", "ripple", "squish", "cursorLabel", "heardTick", "gesturePop", "openPop", "idleBuddy", "doneRing", "notchFold"]
+    static let boolKeys = ["trail", "glow", "ripple", "squish", "cursorLabel", "heardTick", "gesturePop", "openPop", "idleBuddy", "doneRing", "notchFold", "claudeQuestions"]
 
     private var boolPaths: [String: ReferenceWritableKeyPath<Prefs, Bool>] {
         ["trail": \.trail, "glow": \.glow, "ripple": \.ripple, "squish": \.squish, "cursorLabel": \.cursorLabel,
          "heardTick": \.heardTick, "gesturePop": \.gesturePop, "openPop": \.openPop, "idleBuddy": \.idleBuddy, "doneRing": \.doneRing,
-         "notchFold": \.notchFold]
+         "notchFold": \.notchFold, "claudeQuestions": \.claudeQuestions]
     }
 
     /// Set one setting by name. Bools take on/off/true/false/1/0/toggle. Returns an error, or nil when it worked.
