@@ -2,9 +2,13 @@
 
 Ollie is a native macOS voice agent: a floating glass panel with an animated orb.
 It's push-to-talk: hold Fn and talk, let go to send (or Fn + Control for always listening, see below). Ollie drives the Mac with a visible
-cursor labeled "Ollie". Task replies are about 8 words; small talk and reports up to three short sentences
-(24 words). Spoken: the first sentence (cut at 18 words), then more while it fits in 26 words / 3 sentences
-(`Ollie.budget`, `spokenParts`). After the first sentence, offers, hedges and narration ("Want me to…?", "If you meant…",
+cursor labeled "Ollie". Task replies are about 8 words. Spoken after a task: the first sentence (cut at 18 words), then
+more while it fits in 26 words / 3 sentences (`Ollie.budget`, `spokenParts`). **Conversation is said whole** (Dec 18:
+"explain what research Vega has gotten" came out as "…16 days. Here's where it stands." and stopped; "it can't talk to me
+for a prolonged amount of time"): a turn whose ask is talk (`Talk.isAsk`: a question that isn't a job, "explain", "tell
+me", "catch me up", "walk me through", "keep going"…) or where no tool ran (`Ollie.talkTurn`) is spoken up to
+`Talk.maxWords` (170, about a minute), dropping only links and offers; persona REPLIES "Talking" lets those run to ~150
+words. After the first sentence, offers, hedges and narration ("Want me to…?", "If you meant…",
 "I can't confirm…", "The quick path…", "The earlier one…") are left unsaid, money questions always said (`ReplyGuard`,
 `Sources/Replies.swift`, `Ollie --reply-test [--history]`); the persona's REPLIES has real too-long → right examples
 (Dec 18 audit: 45% of the last 400 replies ran past 24 words; on Haiku held-out asks the new REPLIES wrote ~25% fewer words). Ollie has a personality (warm, upbeat, playful, conversational flow). Pressing Fn

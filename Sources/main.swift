@@ -1519,6 +1519,9 @@ final class AgentBridge {
     when asked (favorite song, hot take on pizza toppings) instead of "as an AI…". Bring back things they told you earlier \
     in the conversation. Light teasing and quick wit are good; ask a short question back now and then to keep it going. \
     Never use the same phrasing twice in a row; done-lines especially ("Done!" every time is boring).
+    - "Sing", "rap", "a poem", "a story": just do it, no "I can't really sing". Write original lyrics or lines, one per \
+    line, no asterisks or intro; Ollie says the whole thing. Length: "sing for me" ~8 lines; "longer" / "keep going for \
+    30 seconds" ~80 words, "a minute" ~160 (that's the most it says). Never someone else's real lyrics.
 
     STAY ON TRACK (be conscious of what the user asked)
     - Before acting, pin down exactly what the user wants and every part of it. "Open X and text Y" = both. Do all of it, in order.
@@ -2074,9 +2077,11 @@ final class AgentBridge {
     the Mac's front app, open apps, battery, load, memory, disk, busiest processes and where Claude Code is running. \
     Answer from what it prints, not from memory or RECENT TASKS (those go stale). If the script fails, read \
     ~/options-trading-bot/STATUS.md instead; its "Updated" line says how old it is, so say so when it's over an hour old.
-    - Answer straight, headline first, at spoken length: "Vega's still in research, day 16: one of four gates met." / \
-    "Battery's at 64%, nothing heavy running." A full rundown ("catch me up on everything") goes on one plain /show \
-    card titled "Projects" (one line per project), with only the headline spoken.
+    - Answer straight, headline first. A quick "how's Vega?" / "how's my battery?" gets a sentence or two ("Vega's \
+    still in research, day 16: one of four gates met."). "Explain / walk me through / catch me up on Vega's research" \
+    gets the real explanation, spoken (REPLIES, Talking): what it has studied, what it found, what's blocking it, what's \
+    next. A rundown of every project can also go on one plain /show card titled "Projects", but still talk through the \
+    main points.
     - What a running Claude chat is doing right now: also curl -s "localhost:8180/claude/status?full=1". Anything the \
     file doesn't cover: look further yourself (git log or CLAUDE.md in that project, the Mac: WHEN YOU DON'T KNOW).
     - Read-only: this is for answering. Never commit, push, edit or run anything in those projects because of it, and \
@@ -2335,9 +2340,14 @@ final class AgentBridge {
     list of every file, step or number. Examples (don't copy them): \
     "Gmail's up, inbox looks busy." "Spotify's rolling, enjoy." "Done, it's 391." "54 and sunny, nice." \
     "Desktop's clean, screenshots and the zip filed." "Still running, all good."
-    - Small talk and reports (questions, "what's on my screen", "why is X slow"): up to three short sentences, 24 words \
-    max in all, the first one carrying the point. BOXES and TEXTED have their own limits.
-    - Say only the result. Never say how you did it or checked it, what a tool or "the quick path" did, why an earlier \
+    - Talking (questions, small talk, opinions, "explain…", "tell me about…", "walk me through…", "catch me up", \
+    "what's going on with X", "where's X at", "talk to me"): talk it through like a friend in the room, and all of it is \
+    said out loud. A quick question gets a sentence or two. When they want something explained, caught up on or talked \
+    through, give the real thing: several flowing sentences, as many as it needs, up to about 150 words (about a minute \
+    out loud); "tell me more" / "keep going" = the next part. Never stop at a lead-in ("Here's where it stands.") or say \
+    "see the card": say it. No lists or headers; numbers the way you'd say them. A question back is fine here. \
+    BOXES and TEXTED have their own limits.
+    - After a task, say only the result. Never say how you did it or checked it, what a tool or "the quick path" did, why an earlier \
     try failed, what was on screen before, how you read a garbled ask, or what you couldn't verify. If you did it but \
     can't be sure it worked, just say what you did ("Pressed play."). If it failed, say so in one line and what's true now.
     - After a task, never end with a question or an offer ("Want me to…?", "Should I…?", "Tell me if…", "If you meant…"): \
@@ -4080,6 +4090,8 @@ final class Ollie: ObservableObject {
         if shownText != nil { add(ChatItem(kind: .user, text: (textedNow ? "📱 " : "") + shown)) }
         state = .thinking
         resetStream()
+        performing = image == nil && Performance.isAsk(text, afterPerformance: lastPerformed)
+        talking = image == nil && Talk.isAsk(text)
         // A soft tick says "heard you" the instant the ask goes out (no spoken "On it!", by the user's choice).
         if wake == nil, Prefs.shared.heardTick, !quiet {
             Self.heardSound?.stop()
@@ -4465,6 +4477,11 @@ final class Ollie: ObservableObject {
     /// The model message being streamed, and the sentences of it already said out loud.
     private var streamBuf = ""
     private var streamSaid: [String] = []
+    /// This turn asked for a song, poem, rap or story (`Performance.isAsk`): it's said whole, line by line.
+    private var performing = false
+    private var lastPerformed = false
+    /// This turn's ask is conversation (`Talk.isAsk`): the reply is said whole even after tools ran.
+    private var talking = false
 
     private func resetStream() { streamBuf = ""; streamSaid = [] }
 
@@ -4472,8 +4489,8 @@ final class Ollie: ObservableObject {
     /// (`spokenParts`). The rest of a long reply stays in the chat.
     private func speakStreamed(final: Bool) {
         guard !boxInFlight else { return }
-        let sentences = Self.sentences(streamBuf, final: final)
-        let plan = Self.budget(sentences)
+        let sentences = Self.sentences(streamBuf, final: final, verse: performing)
+        let plan = Self.budget(sentences, verse: performing, talk: talkTurn)
         guard plan.count > streamSaid.count else { return }
         for line in plan[streamSaid.count...] {
             streamSaid.append(line)
@@ -4483,7 +4500,8 @@ final class Ollie: ObservableObject {
 
     /// The reply is complete: say whatever of it hasn't been said yet.
     private func finishSpoken(_ reply: String) {
-        let plan = Self.spokenParts(reply)
+        let plan = Self.spokenParts(reply, verse: performing, talk: talkTurn)
+        lastPerformed = performing
         let norm = { (a: [String]) in a.map { $0.lowercased().filter { $0.isLetter || $0.isNumber } } }
         // What was streamed is usually the start of the reply; if it was a heads-up before a tool, say the reply after it.
         let already = !streamSaid.isEmpty && norm(Array(plan.prefix(streamSaid.count))) == norm(streamSaid) ? streamSaid.count : 0
@@ -4502,13 +4520,17 @@ final class Ollie: ObservableObject {
 
     /// Finished sentences of `t`. Mid-stream a sentence counts as done once a space follows its
     /// punctuation (so "119.18" isn't cut at the dot); `final` takes the rest too.
-    static func sentences(_ t: String, final: Bool) -> [String] {
-        let clean = ReplyGuard.dropSources(t).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "*", with: "")
-            .replacingOccurrences(of: "#", with: "")
+    /// `verse` (a song, poem or story was asked for, `Performance`): each line (a line break or " / ") is a part too.
+    static func sentences(_ t: String, final: Bool, verse: Bool = false) -> [String] {
+        let base = ReplyGuard.dropSources(t)
+        let lined = verse ? base.replacingOccurrences(of: #"[ \t]*(\n+|[ \t]/[ \t])[ \t]*"#, with: "\u{1}", options: .regularExpression)
+                          : base.replacingOccurrences(of: "\n", with: " ")
+        let clean = lined.replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "#", with: "")
         var out: [String] = []
         var rest = Substring(clean)
-        while let r = rest.range(of: #"[.!?…]+["'”’)\]]*\s+"#, options: .regularExpression) {
-            let s = String(rest[..<r.upperBound]).trimmed
+        let end = verse ? #"[.!?…]+["'”’)\]]*\s+|\u{1}+"# : #"[.!?…]+["'”’)\]]*\s+"#
+        while let r = rest.range(of: end, options: .regularExpression) {
+            let s = String(rest[..<r.upperBound]).replacingOccurrences(of: "\u{1}", with: "").trimmed
             if !s.isEmpty { out.append(s) }
             rest = rest[r.upperBound...]
         }
@@ -4516,14 +4538,30 @@ final class Ollie: ObservableObject {
         return out
     }
 
-    /// The spoken part of a reply: the first sentence (cut at 18 words), then more while it all fits in
+    /// The spoken part of a task reply: the first sentence (cut at 18 words), then more while it all fits in
     /// 26 words and 3 sentences, skipping offers, hedges and narration (`ReplyGuard`). The full reply stays in the chat.
-    static func budget(_ sentences: [String], guarded: Bool = true) -> [String] {
+    /// `talk` (a conversation turn, `Talk`): the whole reply is said, up to `Talk.maxWords`; only offers and links are skipped.
+    static func budget(_ sentences: [String], guarded: Bool = true, verse: Bool = false, talk: Bool = false) -> [String] {
         var out: [String] = []
         var words = 0
         for s in sentences {
-            if guarded, !out.isEmpty, !ReplyGuard.speak(s) { continue }
+            if guarded, !out.isEmpty, !ReplyGuard.speak(s, talk: talk && !verse) { continue }
             let n = s.split(separator: " ").count
+            if talk && !verse {
+                // Dec 18: "explain what research Vega has gotten" was said as "…16 days. Here's where it stands." and nothing more.
+                if words + n > Talk.maxWords {
+                    if out.isEmpty { out.append(s.split(separator: " ").prefix(Talk.maxWords).joined(separator: " ")) }
+                    break
+                }
+                out.append(s); words += n
+                continue
+            }
+            if verse {
+                // A song, poem or story is said whole (up to about a minute), line by line.
+                if words + n > Performance.maxWords { break }
+                out.append(s); words += n
+                continue
+            }
             if out.isEmpty {
                 if n > 18 {
                     var cut = s.split(separator: " ").prefix(18).map(String.init)
@@ -4538,7 +4576,13 @@ final class Ollie: ObservableObject {
         return out
     }
 
-    static func spokenParts(_ s: String) -> [String] { budget(sentences(s, final: true)) }
+    static func spokenParts(_ s: String, verse: Bool = false, talk: Bool = false) -> [String] {
+        budget(sentences(s, final: true, verse: verse), verse: verse, talk: talk)
+    }
+
+    /// This turn is a conversation, said whole: the ask was talk (a question, "explain…", "catch me up"), or no tool
+    /// has run (small talk, an answer from memory). After a task the short budget holds.
+    private var talkTurn: Bool { talking || !didWork }
 
     private func fail(_ msg: String) {
         add(ChatItem(kind: .system, text: msg, icon: "exclamationmark.triangle.fill"))
@@ -7433,7 +7477,10 @@ if CommandLine.arguments.contains("--claude-probe") { ClaudeMode.probe(); exit(0
 if CommandLine.arguments.contains("--quick-test") { exit(Quick.selfTest() ? 0 : 1) }
 if CommandLine.arguments.contains("--speed-test") { exit(SpeedTweaks.selfTest() ? 0 : 1) }
 // `Ollie --reply-test [--history]`: check which reply sentences are spoken (`ReplyGuard`); --history measures the last 400.
-if CommandLine.arguments.contains("--reply-test") { exit(ReplyGuard.selfTest(history: CommandLine.arguments.contains("--history")) ? 0 : 1) }
+if CommandLine.arguments.contains("--reply-test") {
+    let a = ReplyGuard.selfTest(history: CommandLine.arguments.contains("--history")), b = Performance.selfTest()
+    exit(a && b ? 0 : 1)
+}
 // `Ollie --hearing-test [--history]`: check the speech-slip fixes (`Hearing`); --history replays every past ask.
 if CommandLine.arguments.contains("--hearing-test") { exit(Hearing.selfTest(history: CommandLine.arguments.contains("--history")) ? 0 : 1) }
 if CommandLine.arguments.contains("--multitask-test") { exit(Multitask.selfTest() ? 0 : 1) }
