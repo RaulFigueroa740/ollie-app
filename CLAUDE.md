@@ -669,6 +669,14 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   my stocks doing" used to look up a ticker "are my"); `Ollie --quick-test` checks it. "Pull up E*TRADE" is a Quick site
   (owner only). On other Macs `forOthers` drops the whole section. Verified Dec 18 via `/ask` on Raul's signed-in Complete
   View (two accounts): day's gain and total spoken, also with the tab closed first.
+- **Projects and the Mac (persona PROJECTS AND THIS MAC, owner only):** "what's going on with Vega", "catch me up on my
+  projects", "what's running on my Mac", battery/disk/slow → one Bash call, `/usr/bin/python3 ~/options-trading-bot/deploy/status.py`
+  (lives in the Vega repo; ~2 s; rewrites and prints the git-ignored `STATUS.md`: Vega's state from its public /state, every
+  project with a Claude chat in the last 3 days with its commits and uncommitted work, the Mac's front/open apps, battery,
+  load, memory, disk, heavy processes, Claude Code processes by project). The LaunchAgent `com.vega.status` refreshes it
+  every 10 minutes (fallback when the script fails). Read-only. In the persona (not only memory.md) since Dec 18 so the
+  Learner's rewrites can't drop it; the Learner prompt says it needs no memory line. `forOthers` drops the section and any
+  `options-trading-bot/` line. Verified Dec 18 via `/ask`: "what's going on with Vega and how's my battery?" → the script, one reply.
 - **Daily X journal (`Journal`, `CameraBox`, in `Sources/Journal.swift`; persona DAILY JOURNAL):** Raul's plan (Dec 18):
   an X account for him + Ollie, a video journal each day. "Start my journal" → `GET /journal?start=1`: his camera in a
   plain 256×192 rounded box bottom right of the target screen (floating, non-activating, draggable, "● 0:42 / 2:15"
