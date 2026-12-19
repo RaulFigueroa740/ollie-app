@@ -545,6 +545,12 @@ enum InputRunner {
         for (i, a) in actions.prefix(400).enumerated() {
             let fail = { (m: String) -> PlayError in PlayError.msg("action \(i + 1): \(m); \(done) ran before it") }
             let btn: RealInput.Button = (a["button"] as? String) == "right" ? .right : .left
+            // Ollie's cursor goes along (visual only: its own queue, no waits).
+            if let p = point(a["click"]) ?? point(a["move"]) ?? (a["drag"] as? [Any])?.compactMap(point).last {
+                SmartClick.showCursorAsync(at: p)
+            } else if a["key"] != nil || a["keys"] != nil || a["type"] != nil {
+                SmartClick.showCursorAtFocus()
+            }
             if let p = point(a["click"]) {
                 RealInput.click(p, button: btn, count: (a["count"] as? Int) ?? 1)
             } else if let raw = a["drag"] as? [Any] {

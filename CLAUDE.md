@@ -505,6 +505,13 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   /input key with the app in front 0.23 → 0.09 s; open a page: set URL + /wait 15.2 s (example.com, Wikipedia; 1.0 s
   apple.com) → /go 0.3–0.6 s; Wikipedia link + next page loaded 8.6 s → 0.7–1.0 s. End to end via `/ask` "open the
   Wikipedia page for the iMac and click the link to the iMac G4": one Bash call (go + click, 1.2 s), 3.1 s ask → reply.
+  **Ollie's cursor on every action it can show** (the user's ask, same day; "don't change the way Ollie works"):
+  `AXQ.press` (so /pick, /post, YouTube's play/skip), `/input` (clicks, drags, moves: the overlay goes along with the
+  real pointer; keys/typing: to the focused element) and `/go` (the browser's address field) now move the agent cursor
+  too, like /click, /notify and Seek already did. Visual only: `SmartClick.showCursor(on:)` / `showCursorAtFocus` /
+  `showCursorAsync` run on their own queue, add no waits, and skip anything not really on screen (the spot's owner
+  must be the element's app, `ownerAt`), so Claude on another desktop or a full-screen Safari's hidden toolbar
+  don't pull the cursor somewhere wrong. Quick paths (open/close an app) have no element and still show none.
 - **Looking everywhere before "it's not there" (`Seek`, `Sources/Seek.swift`; persona BEFORE YOU SAY IT'S NOT THERE):**
   Dec 18: "hit X on that agent call notification" → `/notify?press=Close&match=agent+call` said "no notification is on
   screen" and the brain told the user (twice) it had slid away. It was a pill drawn by another app's own floating window

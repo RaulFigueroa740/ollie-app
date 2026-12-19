@@ -45,6 +45,35 @@ enum SmartClick {
         }
     }
 
+    private static let cursorQ = DispatchQueue(label: "ollie.cursor", qos: .utility)
+
+    /// Show Ollie's cursor on an element it's about to act on, when that element is really on screen (its app owns the
+    /// spot: not on another desktop or behind a window). Visual only: runs on its own queue and never delays, focuses or
+    /// moves the real pointer.
+    static func showCursor(on el: AXUIElement) {
+        cursorQ.async {
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(el, &pid) == .success, let f = frame(el), f.width > 0, f.height > 0 else { return }
+            let p = CGPoint(x: f.midX, y: f.midY)
+            guard ownerAt(p) == pid else { return }
+            showCursor(at: p)
+        }
+    }
+
+    /// Show Ollie's cursor where the keyboard is in the front app (typing, key presses). Visual only, as above.
+    static func showCursorAtFocus() {
+        cursorQ.async {
+            guard let run = NSWorkspace.shared.frontmostApplication else { return }
+            let app = AXUIElementCreateApplication(run.processIdentifier)
+            AXUIElementSetMessagingTimeout(app, 0.3)
+            guard let f = AXQ.attr(app, kAXFocusedUIElementAttribute), CFGetTypeID(f) == AXUIElementGetTypeID() else { return }
+            showCursor(on: f as! AXUIElement)
+        }
+    }
+
+    /// The same for a screen point (a real-mouse click or drag): the overlay goes along with the pointer.
+    static func showCursorAsync(at p: CGPoint) { cursorQ.async { showCursor(at: p) } }
+
     // MARK: Accessibility bits
 
     static func frame(_ el: AXUIElement) -> CGRect? {

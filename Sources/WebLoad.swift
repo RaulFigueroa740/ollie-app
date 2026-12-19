@@ -123,6 +123,25 @@ enum WebLoad {
         return String(format: "the page loaded in %.1f s: “%@” %@", secs, String(title.prefix(80)), String(s.url.prefix(140)))
     }
 
+    /// Ollie's cursor on the browser's address field while a page opens (visual only, its own queue).
+    static func showCursorAtAddressBar(pid: pid_t) {
+        DispatchQueue.global(qos: .utility).async {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 0.3)
+            guard let w = attr(app, kAXFocusedWindowAttribute) ?? attr(app, kAXMainWindowAttribute),
+                  CFGetTypeID(w) == AXUIElementGetTypeID() else { return }
+            var queue = [w as! AXUIElement], seen = 0
+            while !queue.isEmpty, seen < 300 {
+                let e = queue.removeFirst()
+                seen += 1
+                let role = attr(e, kAXRoleAttribute) as? String
+                if role == "AXTextField" { SmartClick.showCursor(on: e); return }
+                if role == "AXWebArea" { continue }   // the page's own fields aren't the address bar
+                queue += (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+            }
+        }
+    }
+
     // MARK: /go
 
     /// GET /go?url=…[&app=Safari|Chrome][&here=1 (this tab)][&reuse=<url prefix>][&front=0][&wait=10]
@@ -158,6 +177,7 @@ enum WebLoad {
         let launchEnd = Date().addingTimeInterval(6)
         while pid == nil || state(pid: pid!) == nil, Date() < launchEnd { usleep(100_000); pid = pidOf() }
         guard let pid else { return "opened \(url) in \(browser) (\(how)); it isn't running yet" }
+        if front { showCursorAtAddressBar(pid: pid) }
         let gen = Shot.waitGen
         let seen = follow(pid: pid, before: before, appear: how == "reused a tab" ? 0.5 : 1.2, limit: limit,
                           cancelled: { Shot.waitGen != gen })

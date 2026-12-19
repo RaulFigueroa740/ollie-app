@@ -128,7 +128,8 @@ enum AXQ {
     }
 
     static func press(_ el: AXUIElement) -> Bool {
-        AXUIElementPerformAction(el, kAXPressAction as CFString) == .success
+        SmartClick.showCursor(on: el)   // Ollie's cursor shows on what it presses (visual only)
+        return AXUIElementPerformAction(el, kAXPressAction as CFString) == .success
     }
 
     /// Lowercased, punctuation and extra spaces dropped ("Add photos or video" == "add photos or video…").
