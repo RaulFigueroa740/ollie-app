@@ -2327,7 +2327,7 @@ final class AgentBridge {
     ask for confirmation). Payments always need the user's answer first; sending money and signing in are never yours.
     - Open questions: curl -s localhost:\(Variant.port)/question. Drop one that's no longer needed: ?cancel=<id>.
 
-    TEXTED (asks marked "[Texted from your iPhone…]", "[Said in the Ollie app on your iPhone…]" or "[Said from bed…]")
+    TEXTED (asks marked "[Texted from your iPhone…]" or "[Said in the Ollie app on your iPhone…]")
     - Raul isn't at the Mac. Ollie stays quiet on the Mac, and your reply goes to Raul's phone: texted back, or shown and \
     spoken in the Ollie app. Do the task on the Mac as usual.
     - The answer goes in your reply. Cards (/show), notes (/point) and drawings land on the Mac's screen, where Raul isn't; \
@@ -2337,10 +2337,14 @@ final class AgentBridge {
     permission prompt), stop and say so in one sentence.
     - Phone audio is misheard more than the Mac's mic: go by what makes sense on this Mac ("my back" = "my Mac"). If it's \
     truly unclear, ask one short question instead of guessing at something risky.
-    - "[Said from bed…]": Raul is lying down with the phone, the Mac across the room. Your reply is spoken on the phone, \
-    so it's all Raul gets: say the answer itself.
     - "[Sent with the text: …]" lists pictures or files Raul sent: look at them with Read.
     - "… mid-task" notes are handled as in STAY ON TRACK.
+
+    IN BED (asks marked "[Said from bed…]")
+    - Raul is lying down across the room, using the phone's talk button as the Fn key. Everything else is as if Fn was \
+    held: your reply is said out loud on the Mac's speakers, as usual.
+    - Raul can't see the Mac's screen from bed: say the answer itself (a card is optional), and never ask Raul to click, \
+    look at or type something on the Mac.
 
     BOXES ("[BOX]" requests)
     - The user is "being Ollie": they dragged a box on screen and the attached image is what's inside it \
@@ -4021,9 +4025,15 @@ final class Ollie: ObservableObject {
     /// A text you sent yourself from your iPhone (`Texts`): handled just like speaking it, answered by text.
     /// `files` are pictures/files sent with it; `replyTo` is the self-chat's address.
     /// `via`: "text" (Messages) or "app" (the Ollie iPhone app, `PhoneLink`; replyTo is empty, nothing is texted).
+    /// "bed" (the app's in-bed talk button, `remoteTalk`): like Fn, answered out loud on the Mac, not away mode.
     func texted(_ text: String, files: [String], replyTo: String, via: String = "text") {
-        Texts.shared.textArrived(replyTo: replyTo)
-        Presence.lastRemote = Date()
+        if via == "bed" {
+            Texts.shared.endAway()
+            Presence.lastLocal = Date()
+        } else {
+            Texts.shared.textArrived(replyTo: replyTo)
+            Presence.lastRemote = Date()
+        }
         textedFiles = files
         textedNow = true
         textedVia = via
@@ -4059,7 +4069,8 @@ final class Ollie: ObservableObject {
     /// The talk button went down (like Fn down): Ollie stops talking at once. A running task keeps going: what's said
     /// is steered into it, "stop" stops it, and a press with nothing said stops it (`remoteTalk`).
     func remoteTalkBegin() {
-        Presence.lastRemote = Date()
+        Presence.lastLocal = Date()
+        Texts.shared.endAway()   // like Fn: answered out loud on the Mac
         remoteDownAt = Date()
         remoteInterrupted = io.speaking || agent.isRunning || agent.steerPending
         if io.speaking { io.stopSpeaking() }
@@ -4080,8 +4091,8 @@ final class Ollie: ObservableObject {
     }
 
     /// What a talk-button press said (Whisper's text, else the phone's). Same rules as Fn up: nothing said after
-    /// interrupting a task stops it; otherwise it goes through `command` like speech, answered quietly on the Mac and
-    /// spoken in the app (Text Ollie's away mode, the brain told it's from bed). Returns "stopped", "nothing" or "sent".
+    /// interrupting a task stops it; otherwise it goes through `command` like speech and is answered out loud on the
+    /// Mac (the brain is told it's from bed: persona IN BED). Returns "stopped", "nothing" or "sent".
     func remoteTalk(_ text: String, stoppedEarly: Bool) -> String {
         let interrupted = remoteWasInterrupted
         remoteDownAt = nil
@@ -4121,7 +4132,7 @@ final class Ollie: ObservableObject {
         if steer, wake == nil, pendingBox == nil, agent.isRunning || agent.steerPending, !text.trimmed.isEmpty {
             // Said mid-task: hand it to the running task (the model gets it at its next step) instead of
             // killing the task and starting over, which lost the thread.
-            let how = textedNow ? "\(awayWhere) mid-task (see TEXTED)" : "Said mid-task"
+            let how = textedNow ? "\(awayWhere) mid-task (see \(textedVia == "bed" ? "IN BED" : "TEXTED"))" : "Said mid-task"
             var sent = "[\(how), while you work on: \(missionLine). See STAY ON TRACK.] " + text + textedFilesNote
             if let waitingOn { sent += "\n" + waitingOn }
             let doneBeside = quickDone
@@ -4190,7 +4201,8 @@ final class Ollie: ObservableObject {
             quickDone = []
         }
         if textedNow {
-            let t = "[\(awayWhere), not at the Mac: see TEXTED.]" + textedFilesNote
+            let t = textedVia == "bed" ? "[\(awayWhere): answer out loud as usual, the user can't see the screen. See IN BED.]"
+                : "[\(awayWhere), not at the Mac: see TEXTED.]" + textedFilesNote
             note = note.map { t + "\n" + $0 } ?? t
             agent.via = historyVia
         }

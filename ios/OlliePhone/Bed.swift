@@ -1,13 +1,13 @@
 import SwiftUI
 import UIKit
 
-/// In bed: the phone is Ollie's Fn key. A dark screen with one big orb: hold it and talk, let go to send, and the
-/// answer is spoken here. It works like holding Fn on the Mac (`Ollie.remoteTalkBegin` / `remoteTalk` there):
+/// In bed: the phone is Ollie's Fn key. A dark screen with one big orb: hold it and talk, let go to send, and Ollie
+/// answers out loud on the Mac's speakers (the phone stays quiet). It works like holding Fn on the Mac (`Ollie.remoteTalkBegin` / `remoteTalk` there):
 ///  - pressing hushes Ollie at once, on the Mac and here;
 ///  - talking while Ollie works goes into the running task (a fix, "also …"), it doesn't start over;
 ///  - "stop" stops it the moment you let go, and so does a quick tap while it works;
 ///  - a quick tap while it's idle does nothing (it says to hold).
-/// The Mac stays quiet (Text Ollie's away mode) and the brain is told the ask came from bed.
+/// The brain is told the ask came from bed (persona IN BED: you can't see the Mac's screen).
 struct BedView: View {
     @EnvironmentObject var mac: MacLink
     @StateObject private var rec = Recorder()
@@ -66,7 +66,7 @@ struct BedView: View {
     /// Ollie is doing something you're waiting on (the phone shouldn't lock in the middle of it).
     private var busy: Bool {
         rec.recording || wantStart || mac.busy || speaker.speaking || mac.pending != nil
-            || mac.state == "thinking" || mac.state == "working"
+            || mac.state == "thinking" || mac.state == "working" || mac.state == "speaking"
     }
 
     /// The screen stays on while you wait for an answer, then locks as usual.
@@ -74,7 +74,7 @@ struct BedView: View {
 
     private var orbState: String {
         if rec.recording { return "listening" }
-        if speaker.speaking { return "speaking" }
+        if speaker.speaking || mac.state == "speaking" { return "speaking" }
         if mac.busy || mac.state == "working" { return "working" }
         if mac.state == "thinking" || mac.pending != nil { return "thinking" }
         if mac.problem != nil && !mac.online { return "error" }

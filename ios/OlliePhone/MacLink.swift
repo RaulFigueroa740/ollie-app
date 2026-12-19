@@ -46,7 +46,7 @@ final class MacLink: ObservableObject {
     @Published private(set) var theme: [String: [Color]] = [:]
 
     @AppStorage("speakReplies") var speakReplies = true
-    /// The in-bed talk screen is up: Ollie's replies are always spoken here (that's the whole point of it).
+    /// The in-bed talk screen is up: Ollie answers out loud on the Mac (like Fn), so nothing is spoken here.
     var inBed = false
     @AppStorage("ollieVoice") var ollieVoice = true
 
@@ -170,7 +170,7 @@ final class MacLink: ObservableObject {
                             kind: l["kind"] as? String ?? "note", text: l["text"] as? String ?? "", icon: l["icon"] as? String ?? "")
             if let i = lines.firstIndex(where: { $0.id == line.id }) { lines[i] = line } else { lines.append(line) }
             if line.kind == "you" { pending = nil }
-            if loaded, line.kind == "ollie", speakReplies || inBed, Date().timeIntervalSince(askedAt) < 15 * 60 {
+            if loaded, line.kind == "ollie", speakReplies, !inBed, Date().timeIntervalSince(askedAt) < 15 * 60 {
                 speaker.say(line.text)
             }
         }
