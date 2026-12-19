@@ -41,6 +41,22 @@ final class GameOverlay: NSObject, WKScriptMessageHandler {
         return u
     }
 
+    /// Every display's area as one window. macOS moves a window whose top-left corner isn't on any display (Dec 18:
+    /// the Mac on the left is shorter than the monitor, the union's corner was above it, and the whole window landed
+    /// 1512 pt to the right), so the top is the leftmost display's top; a taller display loses its top strip.
+    static func spanFrame(from screen: NSScreen) -> NSRect {
+        let all = NSScreen.screens.reduce(screen.frame) { $0.union($1.frame) }
+        let left = NSScreen.screens.filter { abs($0.frame.minX - all.minX) < 1 }.max { $0.frame.maxY < $1.frame.maxY }
+        var f = all
+        if let left { f.size.height = left.frame.maxY - all.minY }
+        return f
+    }
+
+    static func drawnOn(_ frame: NSRect) -> NSScreen? {
+        func area(_ s: NSScreen) -> CGFloat { let r = s.frame.intersection(frame); return r.isNull ? 0 : r.width * r.height }
+        return NSScreen.screens.max { area($0) < area($1) }
+    }
+
     /// A page that asks to span every display.
     static func wantsSpan(html: String?, file: URL?) -> Bool {
         let text = html ?? file.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
@@ -53,11 +69,12 @@ final class GameOverlay: NSObject, WKScriptMessageHandler {
         win = w
         stopMirrors()
         spanning = (span || Self.wantsSpan(html: html, file: file)) && NSScreen.screens.count > 1
-        let frame = spanning ? NSScreen.screens.reduce(screen.frame) { $0.union($1.frame) } : screen.frame
+        let frame = spanning ? Self.spanFrame(from: screen) : screen.frame
         w.setFrame(frame, display: false)
         // Each display's rect in page pixels (top-left origin), and the one to start on.
-        func rect(_ f: NSRect) -> String {
-            "{x:\(Int(f.minX - frame.minX)),y:\(Int(frame.maxY - f.maxY)),w:\(Int(f.width)),h:\(Int(f.height))"
+        func rect(_ full: NSRect) -> String {
+            let f = full.intersection(frame)
+            return "{x:\(Int(f.minX - frame.minX)),y:\(Int(frame.maxY - f.maxY)),w:\(Int(f.width)),h:\(Int(f.height))"
         }
         let shown = spanning ? NSScreen.screens : [screen]
         let list = shown.map { s in rect(s.frame) + ",main:\(s == NSScreen.screens.first),name:\(jsString(s.localizedName))}" }
@@ -95,7 +112,7 @@ final class GameOverlay: NSObject, WKScriptMessageHandler {
         w.makeKeyAndOrderFront(nil)
         if let web { w.makeFirstResponder(web) }
         watchFocus()
-        olog("game: on screen, has keyboard: \(w.isKeyWindow)")
+        olog("game: on screen, has keyboard: \(w.isKeyWindow), frame \(w.frame)")
         startMirrors()
     }
 
@@ -106,14 +123,16 @@ final class GameOverlay: NSObject, WKScriptMessageHandler {
         let frame = w.frame
         // The display macOS draws it on: the one with most of the window (`w.screen` said the Mac while it was drawn on
         // the bigger monitor, Dec 18).
-        func area(_ s: NSScreen) -> CGFloat { let r = s.frame.intersection(frame); return r.isNull ? 0 : r.width * r.height }
-        let owner = NSScreen.screens.max { area($0) < area($1) }
-        let others = NSScreen.screens.filter { $0 != owner }
+        // macOS draws it on the display with most of it (only there, with "Displays have separate Spaces"). Checked
+        // Dec 18 with the Mac (1512x982) left of a 1920x1080 monitor: drawn on the monitor, the Mac's part mirrored.
+        let owner = Self.drawnOn(frame)
+        let others = NSScreen.screens.filter { $0 != owner && !$0.frame.intersection(frame).isNull }
         guard !others.isEmpty else { return }
         let id = CGWindowID(w.windowNumber)
         mirrors = others.map { s in
-            GameMirror(screen: s, source: CGRect(x: s.frame.minX - frame.minX, y: frame.maxY - s.frame.maxY,
-                                                 width: s.frame.width, height: s.frame.height), window: frame.size)
+            let part = s.frame.intersection(frame)
+            return GameMirror(screen: s, area: part, source: CGRect(x: part.minX - frame.minX, y: frame.maxY - part.maxY,
+                                                                    width: part.width, height: part.height), window: frame.size)
         }
         let ms = mirrors
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false) { content, err in
@@ -228,9 +247,8 @@ final class GameOverlay: NSObject, WKScriptMessageHandler {
         root.frame = NSRect(origin: .zero, size: w.frame.size)
         web?.frame = root.bounds
         // Below the menu bar / notch strip, top right of the display the window is really drawn on.
-        func area(_ s: NSScreen) -> CGFloat { let r = s.frame.intersection(w.frame); return r.isNull ? 0 : r.width * r.height }
-        let shown = NSScreen.screens.max { area($0) < area($1) }
-        let s = shown?.frame ?? w.frame
+        let shown = Self.drawnOn(w.frame)
+        let s = (shown?.frame ?? w.frame).intersection(w.frame)
         let top = (shown?.safeAreaInsets.top ?? 0) + 40
         closeButton?.frame = NSRect(x: s.maxX - w.frame.minX - 28 - 16, y: s.maxY - w.frame.minY - 28 - top, width: 28, height: 28)
     }
@@ -274,11 +292,11 @@ final class GameMirror: NSObject, SCStreamOutput, SCStreamDelegate {
     private let q = DispatchQueue(label: "ollie.game.mirror", qos: .userInteractive)
     private var frames = 0
 
-    init(screen: NSScreen, source: CGRect, window: CGSize) {
+    init(screen: NSScreen, area: NSRect, source: CGRect, window: CGSize) {
         self.source = source
         windowSize = window
         scale = screen.backingScaleFactor
-        panel = NSPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = NSPanel(contentRect: area, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         super.init()
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -287,13 +305,13 @@ final class GameMirror: NSObject, SCStreamOutput, SCStreamDelegate {
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
         panel.isReleasedWhenClosed = false
-        let v = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        let v = NSView(frame: NSRect(origin: .zero, size: area.size))
         v.wantsLayer = true
         layer.frame = v.bounds
         layer.contentsGravity = .resize
         v.layer?.addSublayer(layer)
         panel.contentView = v
-        panel.setFrame(screen.frame, display: false)
+        panel.setFrame(area, display: false)
     }
 
     func start(_ window: SCWindow) {

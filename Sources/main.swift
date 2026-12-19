@@ -6601,7 +6601,7 @@ final class ScreenServer {
             let (size, count) = onMain { () -> (CGSize, Int) in
                 let n = NSScreen.screens.count
                 guard span, n > 1, let t = ScreenShow.targetScreen() else { return (ScreenShow.targetScreen()?.frame.size ?? .zero, 1) }
-                return (NSScreen.screens.reduce(t.frame) { $0.union($1.frame) }.size, n)
+                return (GameOverlay.spanFrame(from: t).size, n)
             }
             DispatchQueue.main.async { GameOverlay.shared.open(html: file == nil ? html : nil, file: file, title: title, seconds: secs, span: span) }
             text = "game on screen (\(Int(size.width))x\(Int(size.height)) points, " +
