@@ -483,6 +483,28 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   before. Verified Dec 16 via `/ask`: "work out 12 times 4 by clicking" = 5 clicks in one Bash call, 0.13–0.16 s each,
   7.7 s for the whole task; "close that notification" 1.6 s. The mouse fallback was not run live (tests never post real
   mouse events).
+  **Dec 18 speed audit** ("clicking around takes forever"; brain transcripts: a /click Bash call p50 1.9 s, /input 2.1 s,
+  /wait 2.4 s, a cua click 0.9 s, plus `sleep 1` between clicks and a model step of ~1.9 s per action). Found: an
+  Accessibility press that took but showed no pixel change waited the whole `settle` (0.7 s + spot checks, 1.6 s for a
+  Calculator digit) and then **clicked again with the real mouse** (4 times in the log: a toggle flipped back, a 2nd photo,
+  a doubled digit); `/wait` after `set URL` sat out its whole timeout (15 s) whenever the page loaded before its first
+  look. Now: (1) after an AX press that succeeds, `/click` checks only Accessibility (windows/focus, the thing gone, moved,
+  its value; `afterPress`, 0.12 s) and never falls back to the mouse; `verify=1` = the old pixel check + ladder.
+  (2) No ScreenCaptureKit lookup up front (`target()` is lazy: only the mouse/text routes need it). (3) On a web page the
+  page's own search (`AXUIElementsForSearchPredicate`, `AXQ.search`, ~30 ms vs ~0.3 s walking a Wikipedia page) goes
+  first; the full walk only without an exact label. (4) A label not there yet is looked for again for `wait` s (2 in a
+  browser, 0.8 elsewhere) instead of the brain sleeping. (5) A press on a web page that starts a load returns once the
+  page has loaded (`WebLoad.follow`: the web area's `AXURL`/`AXLoaded`/`AXLoadingProgress`, Sources/WebLoad.swift).
+  **`GET /go?url=…[&app=Chrome][&here=1][&front=0][&wait=10]`** opens a page (same-site tab reused, `PageReader.open`) and
+  returns when it has loaded, with its title; persona OPENING THINGS/CLICKING say: /go then /click in one Bash call, never
+  sleep or /wait between clicks, a press with no visible change still happened. `/wait` in a browser returns when a load
+  in progress finishes (`load=1`: at once if loaded). `/input` finds the app's pid from the running apps (not
+  ScreenCaptureKit) and skips the 120 ms pause when it's already in front. `cua_cursor_proxy.py` adds
+  `post_action_wait: none` to every left token click (0.5 → 0.2 s); persona says get_window_state with
+  `include_screenshot:false`. Measured (same Mac, Safari on the external display): Calculator button 1.6–2.3 s → 0.17 s;
+  /input key with the app in front 0.23 → 0.09 s; open a page: set URL + /wait 15.2 s (example.com, Wikipedia; 1.0 s
+  apple.com) → /go 0.3–0.6 s; Wikipedia link + next page loaded 8.6 s → 0.7–1.0 s. End to end via `/ask` "open the
+  Wikipedia page for the iMac and click the link to the iMac G4": one Bash call (go + click, 1.2 s), 3.1 s ask → reply.
 - **Looking everywhere before "it's not there" (`Seek`, `Sources/Seek.swift`; persona BEFORE YOU SAY IT'S NOT THERE):**
   Dec 18: "hit X on that agent call notification" → `/notify?press=Close&match=agent+call` said "no notification is on
   screen" and the brain told the user (twice) it had slid away. It was a pill drawn by another app's own floating window
@@ -1147,6 +1169,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/GameOverlay.swift`: games Ollie makes, played on screen (`/game`).
 - `Sources/Play.swift`: precise eyes and real hands (`/shot`, `/wait`, `/input`) and the `/play` reflex loop for games.
 - `Sources/Click.swift`: smart clicks (`/click`: Accessibility → real mouse → keyboard, each verified → screen text → everywhere) and notification/pill buttons (`/notify`).
+- `Sources/WebLoad.swift`: page loads over Accessibility (`follow` after a click or open) and `/go` (open a page, return when loaded).
 - `Sources/Seek.swift`: looking everywhere (`/find`), close buttons by looking (✕ glyphs and shapes), the shared click ladder.
 - `Sources/Pointer.swift`: answers on screen (`/point`: note beside the window, highlights/circles/arrows on found text).
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.

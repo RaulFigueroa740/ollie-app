@@ -90,6 +90,7 @@ enum WebLoad {
         let t0 = Date()
         var started = false, sawURL = false
         var last: State?
+        let title0 = windowTitle(pid)
         while Date().timeIntervalSince(t0) < limit {
             usleep(40_000)
             if cancelled() { return "stopped while the page loaded" }
@@ -101,6 +102,11 @@ enum WebLoad {
                 if started && s.done {
                     // A page that only swapped its URL (a web app) draws the new view right after: a moment for it.
                     if !sawURL || before?.done == true { usleep(60_000) }
+                    // Safari's page has no title of its own and the window's title follows a beat after the URL.
+                    if s.title.isEmpty, sawURL {
+                        let end = Date().addingTimeInterval(0.4)
+                        while windowTitle(pid) == title0, Date() < end { usleep(30_000) }
+                    }
                     return describe(s, pid: pid, secs: Date().timeIntervalSince(t0))
                 }
             }
