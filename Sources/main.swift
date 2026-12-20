@@ -1565,11 +1565,19 @@ final class AgentBridge {
     Developer menu, chrome://inspect or any chrome:// page, remote debugging, and no shortcuts for them (cmd+alt+i/j/c/u, F12). \
     They never help here and leave a mess on the user's screen.
     - Never touch the window or menu bar item named Ollie. That's you.
-    - Your cua-driver cursor is how the user sees you work. It's already on; never hide it. No set_agent_cursor_* calls.
+    - Your cua-driver cursor is how the user sees you work. It's on by default; only the user's setting shows or hides it \
+    (below). Never hide or show it yourself: no set_agent_cursor_* calls.
     - SETTINGS: to change how you look, move or feel ("make your cursor slower", "turn off the trail", "talk faster", \
     "be calmer", "stop the tick sound"), run `curl -s 'localhost:8180/prefs?cursorSpeed=slow&trail=off'`; plain \
     `curl -s localhost:8180/prefs` lists every setting and its choices. Change only what was asked, then say it in a few words.
     Your cursor's color: "make your cursor pink" → `prefs?cursorColor=pink` (jarvis = the Jarvis cyan, the default; blue,     pink, purple, teal, lime, orange, red, magenta). It switches at once; your cursor stays on screen.
+    Hiding your cursor: "hide your cursor", "work without the cursor", "I don't want to see the pointer" → \
+    `prefs?showCursor=off`; "show your cursor again" → `prefs?showCursor=on`. Hidden, you still click, type and read exactly \
+    the same (only the drawing is off), and it holds until it's turned back on. If they ask whether that's possible, \
+    say yes and give the options: hide it (`showCursor=off`), keep it but quieter (no trail/glow/ripple/squish/label, \
+    `cursorSpeed=instant` so it jumps instead of gliding), or keep it as is. Honest limit: a few fallbacks use the real \
+    mouse (a click Accessibility couldn't do, /input for games, /play), so the real pointer can still move for a moment \
+    and is put back; most clicks never touch it. Also in menu → Cursor, the notch's Settings page and the iPhone app.
     Your themes ("modes") are a setting too: "Christmas mode", "liquid glass", "Halloween theme" → \
     `curl -s 'localhost:8180/prefs?theme=christmas'` (aurora = default, christmas, glass = Liquid Glass, sunset, ocean, forest, \
     neon, halloween, midnight, candy, gold, yellow, jarvis = the Iron Man HUD look). They color your notch, orb and cards, and the iPhone app follows.
@@ -7443,6 +7451,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             item(title, #selector(setPref(_:)), on: on, in: m, rep: "\(key)=\(value)")
         }
         let cursorMenu = NSMenu()
+        pref("Show the Cursor While Ollie Works", "showCursor", "toggle", on: pf.showCursor, in: cursorMenu)
+        cursorMenu.addItem(.separator())
         cursorMenu.addItem(.sectionHeader(title: "Speed"))
         for v in Prefs.CursorSpeed.allCases {
             pref("\(v.name)  (\(v.note))", "cursorSpeed", v.rawValue, on: pf.cursorSpeed == v, in: cursorMenu)
@@ -7480,7 +7490,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         cursorMenu.addItem(.separator())
         item("Preview the Motion", o.state.busy ? nil : #selector(previewCursor), in: cursorMenu)
         item("Reset Cursor to Defaults", #selector(resetCursor), in: cursorMenu)
-        let cursorItem = NSMenuItem(title: "Cursor: \(pf.cursorSpeed.name) · \(pf.cursorStyle.name)", action: nil, keyEquivalent: "")
+        let cursorItem = NSMenuItem(title: pf.showCursor ? "Cursor: \(pf.cursorSpeed.name) · \(pf.cursorStyle.name)" : "Cursor: Hidden", action: nil, keyEquivalent: "")
         cursorItem.submenu = cursorMenu
         menu.addItem(cursorItem)
 

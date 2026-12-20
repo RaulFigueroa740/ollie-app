@@ -283,6 +283,13 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Cua refuses session "Ollie" calls from any other ("session is live on another connection"), and the agent skipped the
   step when the persona asked for it. The persona tells the agent to click/type/press keys with cua-driver (not osascript
   System Events), so the cursor shows, and never to hide it. Don't poll `cua-driver` from Ollie with session "Ollie".
+  **Hidden cursor** (Dec 20, Raul's ask: the work without the pointer moving on screen): the `showCursor` setting (on by
+  default; menu → Cursor → Show the Cursor While Ollie Works, the notch Settings page's "Show", the iPhone's Cursor list,
+  `/prefs?showCursor=off`, or "hide your cursor" through the persona's SETTINGS) writes `"visible"` into cursor.json and
+  the proxy sends `set_agent_cursor_enabled` (no longer forced on at setup, so a hidden cursor never flashes). Cua acts
+  the same with it off (checked on a test session and live via `/ask`: a Cua press on Calculator landed, `enabled`
+  stayed false). While hidden the proxy skips Ollie's own UDP moves; Preview the Motion shows it for the preview only.
+  It can't hide the real pointer: the mouse fallbacks (`/click`'s mouse route, `/input`, `/play`) still move it briefly.
   **The 2026 MCP era has no handshake** (Claude Code 2.1.3+ opens with `server/discover`, never `initialize` /
   `notifications/initialized`), so until Dec 16 the proxy's setup never ran: no cursor settings, Cua's slow defaults. It now
   starts on the first of discover/initialized/tools/list/tools/call, calls `start_session` first (an ended name stays ended

@@ -165,6 +165,9 @@ final class Prefs: ObservableObject {
     @Published var ripple: Bool { didSet { save("ripple", ripple); writeCursor() } }
     @Published var squish: Bool { didSet { save("squish", squish); writeCursor() } }
     @Published var cursorLabel: Bool { didSet { save("cursorLabel", cursorLabel); writeCursor() } }
+    /// Show the agent cursor while Ollie works (Dec 20, Raul: "do the work without showing the cursor"). Off = Cua's
+    /// `set_agent_cursor_enabled false` (cua_cursor_proxy.py); clicks, typing and reading work the same. On by default.
+    @Published var showCursor: Bool { didSet { save("showCursor", showCursor); writeCursor() } }
     @Published var cursorColor: CursorColor { didSet { save("cursorColor", cursorColor.rawValue); writeCursor() } }
 
     @Published var personality: Personality {
@@ -204,6 +207,7 @@ final class Prefs: ObservableObject {
         ripple = b("ripple", true)
         squish = b("squish", true)
         cursorLabel = b("cursorLabel", true)
+        showCursor = b("showCursor", true)
         cursorColor = e("cursorColor", CursorColor.jarvis)
         personality = e("personality", Personality.playful)
         voiceSpeed = e("voiceSpeed", VoiceSpeed.normal)
@@ -251,7 +255,7 @@ final class Prefs: ObservableObject {
     /// Write cursor.json for the proxy. Called at launch too, so the file always matches the settings.
     func writeCursor(path: [[Double]]? = nil) {
         guard !loading, !batching else { return }
-        var o: [String: Any] = ["motion": cursorMotion, "badge": cursorLabel, "color": cursorColor.rawValue, "preview": previewCount]
+        var o: [String: Any] = ["motion": cursorMotion, "badge": cursorLabel, "visible": showCursor, "color": cursorColor.rawValue, "preview": previewCount]
         if let path { o["path"] = path }
         guard let data = try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys]) else { return }
         try? FileManager.default.createDirectory(atPath: Variant.dataDir, withIntermediateDirectories: true)
@@ -279,7 +283,7 @@ final class Prefs: ObservableObject {
     func resetCursor() {
         batch {
             cursorSpeed = .instant; cursorStyle = .swoop; drift = .subtle; clickPause = .none
-            trail = true; glow = true; ripple = true; squish = true; cursorLabel = true; cursorColor = .jarvis
+            trail = true; glow = true; ripple = true; squish = true; cursorLabel = true; showCursor = true; cursorColor = .jarvis
         }
     }
 
@@ -301,7 +305,7 @@ final class Prefs: ObservableObject {
     /// Display names, for the iPhone app's settings (PhoneSettings).
     static let titles: [String: String] = [
         "cursorSpeed": "Cursor speed", "cursorStyle": "Cursor motion", "drift": "Drift", "clickPause": "Pause after a click",
-        "trail": "Trail", "glow": "Glow", "ripple": "Click ripple", "squish": "Click squish", "cursorLabel": "\"Ollie\" label", "cursorColor": "Cursor color",
+        "trail": "Trail", "glow": "Glow", "ripple": "Click ripple", "squish": "Click squish", "cursorLabel": "\"Ollie\" label", "showCursor": "Show Ollie's cursor", "cursorColor": "Cursor color",
         "personality": "Personality", "voiceSpeed": "Speaking speed", "orbEnergy": "Orb energy", "theme": "Theme",
         "heardTick": "\"Heard you\" tick", "gesturePop": "Gesture pop", "openPop": "Panel pop", "idleBuddy": "Idle buddy",
         "doneRing": "Done ring", "notchFold": "Fold on desktop switch", "actionFX": "Jarvis action effects", "claudeQuestions": "Tell me when Claude asks",
@@ -322,10 +326,10 @@ final class Prefs: ObservableObject {
         default: return raw
         }
     }
-    static let boolKeys = ["trail", "glow", "ripple", "squish", "cursorLabel", "heardTick", "gesturePop", "openPop", "idleBuddy", "doneRing", "notchFold", "actionFX", "claudeQuestions", "keepAwake"]
+    static let boolKeys = ["showCursor", "trail", "glow", "ripple", "squish", "cursorLabel", "heardTick", "gesturePop", "openPop", "idleBuddy", "doneRing", "notchFold", "actionFX", "claudeQuestions", "keepAwake"]
 
     private var boolPaths: [String: ReferenceWritableKeyPath<Prefs, Bool>] {
-        ["trail": \.trail, "glow": \.glow, "ripple": \.ripple, "squish": \.squish, "cursorLabel": \.cursorLabel,
+        ["showCursor": \.showCursor, "trail": \.trail, "glow": \.glow, "ripple": \.ripple, "squish": \.squish, "cursorLabel": \.cursorLabel,
          "heardTick": \.heardTick, "gesturePop": \.gesturePop, "openPop": \.openPop, "idleBuddy": \.idleBuddy, "doneRing": \.doneRing,
          "notchFold": \.notchFold, "actionFX": \.actionFX, "claudeQuestions": \.claudeQuestions, "keepAwake": \.keepAwake]
     }
@@ -509,6 +513,7 @@ struct CustomizePage: View {
                 toggle("dot.radiowaves.left.and.right", "Ripple", p.ripple) { p.ripple.toggle() }
                 toggle("arrow.down.right.and.arrow.up.left", "Squish", p.squish) { p.squish.toggle() }
                 toggle("tag", "Label", p.cursorLabel) { p.cursorLabel.toggle() }
+                toggle(p.showCursor ? "cursorarrow" : "cursorarrow.slash", "Show", p.showCursor) { p.showCursor.toggle() }
             }
             header("Feel", "Reset all", "arrow.counterclockwise") { p.resetCursor(); p.resetLook() }
                 .padding(.top, 2)

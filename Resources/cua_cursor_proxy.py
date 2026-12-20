@@ -41,6 +41,11 @@ trying names on screen, `cursor_color_probe.py`), so the color chosen in Ollie (
 Jarvis theme's cyan) picks the name Cua is told. The brain still sees and says plain "Ollie" (see renamed/unrenamed).
 A change switches names live: the old cursor is ended, the new one takes its place and settings.
 
+Hidden cursor (Dec 20, Raul's ask: the work without the pointer moving on screen): cursor.json's "visible" false
+→ set_agent_cursor_enabled false for the session. Cua still clicks, types and reads exactly the same (checked: a
+background press on Calculator's 7 landed with the cursor off, and it stayed off). Ollie's own moves (UDP) are
+skipped while hidden; Preview the Motion shows it for the preview only. Default: shown.
+
 Usage: cua_cursor_proxy.py <cua-driver path> [args for cua-driver...]
 """
 import json
@@ -58,8 +63,7 @@ _ZW = (rb"(?:\\u(?:200[bBcCdD]|2060|[fF][eE][fF][fF])"
        rb"|\xe2\x80[\x8b\x8c\x8d]|\xe2\x81\xa0|\xef\xbb\xbf)")
 STANDIN = re.compile(re.escape(SESSION.encode()) + _ZW + b"+")
 SESSION_ARG = re.compile(rb'"session"\s*:\s*"' + re.escape(SESSION.encode()) + _ZW + b'*"')
-SETUP = [
-    ("set_agent_cursor_enabled", {"enabled": True}),
+SETUP = [  # shown or hidden comes from cursor.json's "visible" (apply_prefs), so a hidden cursor never flashes on
     ("set_agent_cursor_motion", {"idle_hide_ms": 0}),
 ]
 KEEPALIVE = float(os.environ.get("OLLIE_CUA_KEEPALIVE", "120"))  # seconds of quiet before a keep-alive read
@@ -418,6 +422,11 @@ def read_prefs():
         return None
 
 
+def visible(prefs):
+    """Whether the agent cursor is shown (cursor.json's "visible"; shown unless it says false)."""
+    return (prefs or {}).get("visible") is not False
+
+
 COLOR = [color_of(read_prefs())]
 NAMES = [color_names(COLOR[0])]  # this color's names, in order
 NAME = [NAMES[0][0]]  # the name Cua is told: the color's first name, or a stand-in when Cua won't give it (see claim)
@@ -680,6 +689,11 @@ def main():
         badge = p.get("badge")
         if isinstance(badge, bool) and (last is None or badge != last.get("badge")):
             call("set_agent_cursor_badge", {"session": NAME[0], "show_session_label": badge})
+        vis = visible(p)
+        if last is None or vis != visible(last):
+            call("set_agent_cursor_enabled", {"session": NAME[0], "enabled": vis})
+            if last is not None:
+                log("cursor " + ("shown" if vis else "hidden"))
         return p
 
     def recolor(color):
@@ -705,11 +719,18 @@ def main():
         return read_prefs() or {}
 
     def preview(path):
-        # Waits for each move to land before the next, so the motion style shows whole.
+        # Waits for each move to land before the next, so the motion style shows whole. A hidden cursor is shown
+        # for the preview only (asking to see the motion means seeing it).
+        hidden = not visible(read_prefs())
+        if hidden:
+            call("set_agent_cursor_enabled", {"session": NAME[0], "enabled": True}, wait=2)
         for pt in path[:8]:
             if isinstance(pt, list) and len(pt) == 2:
                 call("move_cursor", {"session": NAME[0], "x": pt[0], "y": pt[1]}, wait=5)
                 time.sleep(0.25)
+        if hidden and not visible(read_prefs()):
+            time.sleep(0.6)
+            call("set_agent_cursor_enabled", {"session": NAME[0], "enabled": False})
 
     def watch_prefs():
         last = apply_prefs(read_prefs() or {}, None)
@@ -760,6 +781,8 @@ def main():
             try:
                 data, _ = sock.recvfrom(2048)
                 o = json.loads(data)
+                if not visible(read_prefs()):
+                    continue  # hidden: nothing to move (and a move must not bring it back)
                 call("move_cursor", {"session": NAME[0], "x": float(o["x"]), "y": float(o["y"])})
             except (ValueError, KeyError, TypeError, OSError):
                 continue
