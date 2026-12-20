@@ -57,10 +57,10 @@ import threading
 import time
 
 SESSION = os.environ.get("OLLIE_CUA_SESSION", "Ollie")  # override only for testing
-# Invisible characters after the name, JSON-escaped or raw UTF-8: the color's own (U+200C, U+200D, U+2060, U+FEFF)
-# and the stand-in's (U+200B).
-_ZW = (rb"(?:\\u(?:200[bBcCdD]|2060|[fF][eE][fF][fF])"
-       rb"|\xe2\x80[\x8b\x8c\x8d]|\xe2\x81\xa0|\xef\xbb\xbf)")
+# Invisible characters after the name, JSON-escaped or raw UTF-8: the color's (U+200B, U+FEFF, U+034F) and the
+# stand-in's (U+200B); U+200C, U+200D and U+2060 too, from the first table (gone: the label drew them as boxes).
+_ZW = (rb"(?:\\u(?:200[bBcCdD]|2060|[fF][eE][fF][fF]|034[fF])"
+       rb"|\xe2\x80[\x8b\x8c\x8d]|\xe2\x81\xa0|\xef\xbb\xbf|\xcd\x8f)")
 STANDIN = re.compile(re.escape(SESSION.encode()) + _ZW + b"+")
 SESSION_ARG = re.compile(rb'"session"\s*:\s*"' + re.escape(SESSION.encode()) + _ZW + b'*"')
 SETUP = [  # shown or hidden comes from cursor.json's "visible" (apply_prefs), so a hidden cursor never flashes on
@@ -73,19 +73,21 @@ PREFS = os.environ.get("OLLIE_CURSOR_PREFS",
 # Cua's cursor color comes from the session's name. These invisible endings on "Ollie" were each seen to give that
 # color on screen (Cua 0.73.7, Dec 20; re-check with cursor_color_probe.py after a Cua update changes them). The first
 # is used; the rest are stand-ins of the same color for when the name is held by an old connection (see claim).
-# Never try these names with `cua-driver call`: the CLI's connection to Cua stays open as long as Cua runs, and Cua
+# Only U+200B, U+FEFF and U+034F: Cua's cursor label draws every other invisible character tried as a box
+# ("Ollie▯▯▯", Dec 20). Never try these names with `cua-driver call`: the CLI's connection to Cua stays open as long as Cua runs, and Cua
 # then refuses a name it touched to every other connection, the proxy's included (the first table was lost that way).
 DEFAULT_COLOR = "jarvis"
 COLORS = {  # Ollie's name for it: endings, in order of use
-    "jarvis": ["\u200c\u200d\ufeff\u200d", "\u200c\u200d\ufeff\u2060", "\u200c\u2060\u200c\ufeff", "\u200c\u2060\u200d\u200d"],  # #4BCCE0
-    "blue": ["\u200c\u200c\u200c\u200c", "\u200c\u200c\u200c\u2060", "\u200c\u200c\ufeff\u200c", "\u200c\u2060\u200d\ufeff"],  # #4F7EEC
-    "pink": ["", "\u200c\u200c\u200c\ufeff", "\u200c\u200c\u200d\u2060", "\u200c\u200d\u200d\u200d", "\u200c\u200d\u200d\ufeff"],  # #F784AA, plain "Ollie" (the old one)
-    "purple": ["\u200c\u200c\u200c\u200d", "\u200c\u200d\u200d\u200c", "\u200c\u200d\ufeff\ufeff", "\u200c\ufeff\u200d\u200d"],  # #B284FF
-    "teal": ["\u200c\u2060\u200c\u200d", "\u200c\u2060\u2060\u2060", "\u200c\u2060\ufeff\u200d", "\u200c\ufeff\u200c\u200d"],  # #60DAAE
-    "lime": ["\u200c\u200c\u200d\u200c", "\u200c\u200c\u2060\u200d", "\u200c\u200c\u2060\u2060", "\u200c\u200c\u2060\ufeff"],  # #B8DC35
-    "orange": ["\u200c\u200c\u200d\ufeff", "\u200c\u200c\ufeff\u2060", "\u200c\u200c\ufeff\ufeff", "\u200c\u200d\u200d\u2060"],  # #F4B242
-    "red": ["\u200c\u200c\u200d\u200d", "\u200c\u200c\u2060\u200c", "\u200c\u200d\u200c\u200d", "\u200c\u200d\u200c\u2060"],  # #E85261
-    "magenta": ["\u200c\u2060\u200d\u200c", "\u200c\u2060\u2060\u200d", "\u200c\u2060\ufeff\u2060", "\u200c\ufeff\u2060\u2060"],  # #DD71EC
+    "jarvis": ["\u034f\ufeff\u200b", "\u034f\u034f\u034f", "\u200b\u200b\ufeff\ufeff", "\u200b\u200b\u034f\u200b"],  # #4BCCE0
+    "blue": ["\u034f\u034f", "\u200b\u200b\ufeff\u034f", "\u200b\u034f\ufeff\u034f", "\u200b\u034f\u034f\ufeff"],  # #4F7EEC
+    # #F784AA; plain "Ollie" (the old one) last: it may be held by another connection
+    "pink": ["\ufeff\u200b\ufeff", "\u034f\u200b\ufeff", "\u034f\ufeff\u034f", "\ufeff\ufeff\u200b\u200b", ""],
+    "purple": ["\u200b\u200b\u200b\u034f", "\u200b\u200b\u034f\ufeff", "\u200b\u200b\u034f\u034f", "\u200b\ufeff\u200b\u200b"],  # #B284FF
+    "teal": ["\u200b\u034f\ufeff", "\ufeff\u034f\u200b", "\u034f\ufeff\ufeff", "\u200b\u200b\ufeff\u200b"],  # #60DAAE
+    "lime": ["\u034f\u034f\u200b", "\u200b\ufeff\ufeff\u200b", "\u200b\ufeff\ufeff\u034f", "\ufeff\u200b\u200b\u200b"],  # #B8DC35
+    "orange": ["\u200b\u200b\u200b\u200b", "\u200b\u200b\u200b\ufeff", "\u200b\ufeff\u034f\u200b", "\u200b\u034f\u200b\u034f"],  # #F4B242
+    "red": ["\u034f\u200b\u034f", "\u200b\ufeff\u034f\ufeff", "\u200b\u034f\u200b\u200b", "\u200b\u034f\u200b\ufeff"],  # #E85261
+    "magenta": ["\u034f\u034f\ufeff", "\ufeff\u034f\ufeff\u034f", "\ufeff\u034f\u034f\u034f", "\u034f\ufeff\ufeff\ufeff"],  # #DD71EC
 }
 
 
@@ -524,7 +526,7 @@ def main():
                     i = names.index(NAME[0]) if NAME[0] in names else len(names)
                     if i + 1 < len(names):
                         NAME[0] = names[i + 1]
-                    elif NAME[0].count("\u200b") >= 3:
+                    elif len(NAME[0]) - len(SESSION) >= 8:
                         log("no session name could be started: " + (result_text(r)[0][:120] if r else "no reply"))
                         return False
                     else:

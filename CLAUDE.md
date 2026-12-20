@@ -290,6 +290,22 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   the same with it off (checked on a test session and live via `/ask`: a Cua press on Calculator landed, `enabled`
   stayed false). While hidden the proxy skips Ollie's own UDP moves; Preview the Motion shows it for the preview only.
   It can't hide the real pointer: the mouse fallbacks (`/click`'s mouse route, `/input`, `/play`) still move it briefly.
+  **Cursor color** (Dec 20, Raul's ask: the Jarvis blue instead of pink): the `cursorColor` setting (default `jarvis` =
+  Cua's cyan #4BCCE0, nearest to the theme's #22D3EE; also blue, pink (the old one), purple, teal, lime, orange, red,
+  magenta; menu → Cursor → Color, the notch Settings page's "Color", the iPhone's Cursor list, `/prefs?cursorColor=`).
+  Cua has no color option: it colors a cursor from its session's *name* (a palette of nine), and plain "Ollie" is pink.
+  So the proxy tells Cua "Ollie" + invisible characters that land on the chosen color (`COLORS` in the proxy, found on
+  screen by `Resources/cursor_color_probe.py`; the first name of a color is used, the rest are same-color stand-ins for
+  `claim`), renames the brain's calls to it and Cua's replies back (`renamed`/`unrenamed`: the brain only ever sees
+  "Ollie"). A change ends the old session and shows the new one where it was, live (`recolor`). Only U+200B, U+FEFF and
+  U+034F are used: the label drew U+200C/200D/2060, variation selectors and tags as boxes ("Ollie▯▯▯"). Only for session
+  "Ollie" (Ollie Local's name hashes to other colors, so it keeps its own). A Cua update may change the hash or palette:
+  re-run the probe and paste its table. **Never try a session name with `cua-driver call`**: the CLI's connection to Cua
+  stays open as long as Cua runs, and Cua then refuses that name to every other connection, the proxy's included (the
+  first table and plain "Ollie" were lost that way on Dec 20, until Cua restarts); the probe uses its own short MCP
+  connection, whose names come free when it exits. Also fixed then: the cursor's position is in Cua's
+  `structuredContent`, not its text, so the Jarvis effects' position lookup (`cursor_pos`) had always come back empty.
+  Verified Dec 20: cyan live, a live switch to red in place, clean "Ollie" labels. Not run: a Cua restart.
   **The 2026 MCP era has no handshake** (Claude Code 2.1.3+ opens with `server/discover`, never `initialize` /
   `notifications/initialized`), so until Dec 16 the proxy's setup never ran: no cursor settings, Cua's slow defaults. It now
   starts on the first of discover/initialized/tools/list/tools/call, calls `start_session` first (an ended name stays ended
