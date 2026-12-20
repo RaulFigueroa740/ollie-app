@@ -73,17 +73,19 @@ PREFS = os.environ.get("OLLIE_CURSOR_PREFS",
 # Cua's cursor color comes from the session's name. These invisible endings on "Ollie" were each seen to give that
 # color on screen (Cua 0.73.7, Dec 20; re-check with cursor_color_probe.py after a Cua update changes them). The first
 # is used; the rest are stand-ins of the same color for when the name is held by an old connection (see claim).
+# Never try these names with `cua-driver call`: the CLI's connection to Cua stays open as long as Cua runs, and Cua
+# then refuses a name it touched to every other connection, the proxy's included (the first table was lost that way).
 DEFAULT_COLOR = "jarvis"
 COLORS = {  # Ollie's name for it: endings, in order of use
-    "jarvis": ["\u2060\u200c\u2060", "\u2060\u2060\u200d", "\u2060\u2060\ufeff", "\ufeff\u200c\u200d", "\ufeff\u200c\ufeff"],  # #4BCCE0
-    "blue": ["\u2060\u200c", "\ufeff\ufeff", "\u200c\u200c\u2060", "\u200c\u2060\u200c", "\u200d\u200c\u200d"],  # #4F7EEC
-    "pink": ["", "\u200c\u2060", "\u200d\u200c", "\u2060\u2060", "\u2060\ufeff"],  # #F784AA, plain "Ollie" (the old one)
-    "purple": ["\u2060", "\u200d\u200d", "\u2060\u200d", "\u200c\u200d\u200c", "\u200c\u2060\u200d"],  # #B284FF
-    "teal": ["\u200c", "\ufeff", "\u200c\u200c", "\u200d\u2060", "\u200d\ufeff"],  # #60DAAE
-    "lime": ["\u200c\ufeff", "\u200c\u200c\u200d", "\u200d\u200d\u2060", "\u200d\ufeff\u200c", "\u200d\ufeff\u2060"],  # #B8DC35
-    "orange": ["\u200d", "\u200c\u200d", "\ufeff\u2060", "\u200d\u200c\ufeff", "\u2060\u2060\u200c"],  # #F4B242
-    "red": ["\ufeff\u200c", "\u200c\u200c\u200c", "\u200c\ufeff\u200c", "\u200d\u2060\ufeff", "\u2060\u200c\u200d"],  # #E85261
-    "magenta": ["\ufeff\u200d", "\u200c\ufeff\u200d", "\u200c\ufeff\u2060", "\u200d\u200c\u2060", "\u2060\u200c\ufeff"],  # #DD71EC
+    "jarvis": ["\u200c\u200d\ufeff\u200d", "\u200c\u200d\ufeff\u2060", "\u200c\u2060\u200c\ufeff", "\u200c\u2060\u200d\u200d"],  # #4BCCE0
+    "blue": ["\u200c\u200c\u200c\u200c", "\u200c\u200c\u200c\u2060", "\u200c\u200c\ufeff\u200c", "\u200c\u2060\u200d\ufeff"],  # #4F7EEC
+    "pink": ["", "\u200c\u200c\u200c\ufeff", "\u200c\u200c\u200d\u2060", "\u200c\u200d\u200d\u200d", "\u200c\u200d\u200d\ufeff"],  # #F784AA, plain "Ollie" (the old one)
+    "purple": ["\u200c\u200c\u200c\u200d", "\u200c\u200d\u200d\u200c", "\u200c\u200d\ufeff\ufeff", "\u200c\ufeff\u200d\u200d"],  # #B284FF
+    "teal": ["\u200c\u2060\u200c\u200d", "\u200c\u2060\u2060\u2060", "\u200c\u2060\ufeff\u200d", "\u200c\ufeff\u200c\u200d"],  # #60DAAE
+    "lime": ["\u200c\u200c\u200d\u200c", "\u200c\u200c\u2060\u200d", "\u200c\u200c\u2060\u2060", "\u200c\u200c\u2060\ufeff"],  # #B8DC35
+    "orange": ["\u200c\u200c\u200d\ufeff", "\u200c\u200c\ufeff\u2060", "\u200c\u200c\ufeff\ufeff", "\u200c\u200d\u200d\u2060"],  # #F4B242
+    "red": ["\u200c\u200c\u200d\u200d", "\u200c\u200c\u2060\u200c", "\u200c\u200d\u200c\u200d", "\u200c\u200d\u200c\u2060"],  # #E85261
+    "magenta": ["\u200c\u2060\u200d\u200c", "\u200c\u2060\u2060\u200d", "\u200c\u2060\ufeff\u2060", "\u200c\ufeff\u2060\u2060"],  # #DD71EC
 }
 
 
@@ -480,6 +482,23 @@ def main():
             text += " " + json.dumps(msg["error"])
         return text, bool(res.get("isError")) or "error" in msg
 
+    def cursor_pos(name):
+        """Where the agent cursor is, (x, y) in screen points, or None. Cua puts it in the reply's structuredContent
+        (the text is only "Agent cursor state for session …"; reading the text found nothing, Dec 20)."""
+        r = call("get_agent_cursor_state", {"session": name}, wait=1.5)
+        res = (r or {}).get("result") or {}
+        st = res.get("structuredContent")
+        if not isinstance(st, dict):
+            try:
+                text = result_text(r)[0] if r else ""
+                st = json.loads(text[text.index("{"):])
+            except (ValueError, AttributeError):
+                st = {}
+        pos = st.get("position") if isinstance(st, dict) else None
+        if isinstance(pos, dict) and isinstance(pos.get("x"), (int, float)) and isinstance(pos.get("y"), (int, float)):
+            return pos["x"], pos["y"]
+        return None
+
     def started(r):
         return r is not None and not result_text(r)[1]
 
@@ -700,21 +719,16 @@ def main():
         """Switch to the new color's name: the old cursor goes away and the new one shows where it was, with the
         settings. Brain calls follow at once (renamed reads NAME). Returns the prefs applied."""
         old = NAME[0]
-        r = call("get_agent_cursor_state", {"session": old}, wait=1.5)
-        try:
-            text = result_text(r)[0] if r else ""
-            pos = json.loads(text[text.index("{"):]).get("position") or {}
-        except (ValueError, AttributeError):
-            pos = {}
+        pos = cursor_pos(old)
         with claim_lock:
             COLOR[0] = color
             NAMES[0] = color_names(color)
             NAME[0] = NAMES[0][0]
         if NAME[0] != old:
             call("end_session", {"session": old}, wait=3)
-            claim(6)
-            if isinstance(pos.get("x"), (int, float)) and isinstance(pos.get("y"), (int, float)):
-                call("move_cursor", {"session": NAME[0], "x": pos["x"], "y": pos["y"]})
+            claim(1.5)  # a held name won't come free soon here: go to a stand-in of the same color quickly
+            if pos:
+                call("move_cursor", {"session": NAME[0], "x": pos[0], "y": pos[1]})
             log(f"cursor color: {color}")
         return read_prefs() or {}
 
@@ -805,13 +819,7 @@ def main():
             return
         x = y = None
         if kind != "launch":
-            r = call("get_agent_cursor_state", {"session": NAME[0]}, wait=1.5)
-            try:
-                text = result_text(r)[0] if r else ""
-                pos = json.loads(text[text.index("{"):]).get("position") or {}
-                x, y = pos.get("x"), pos.get("y")
-            except (ValueError, AttributeError):
-                pass
+            x, y = cursor_pos(NAME[0]) or (None, None)
             if x is None and kind == "target":
                 return
         import socket
