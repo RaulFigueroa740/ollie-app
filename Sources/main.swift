@@ -7056,13 +7056,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         signal(SIGPIPE, SIG_IGN) // a dead Claude process must never take Ollie down
         ScreenServer.shared.start() // lets the agent put cards, text and animations on screen
         JarvisFX.listen()           // the brain's Cua clicks/typing, from cua_cursor_proxy.py (Jarvis theme HUD)
-        // Jarvis theme: an app the brain opens mid-task (`open -a`, launch_app) gets the launch ring.
+        // Jarvis theme: an app the brain opens mid-task (`open -a`, launch_app) gets its window outlined.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification,
                                                           object: nil, queue: .main) { n in
             guard Ollie.shared.state.busy,
                   let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app.activationPolicy == .regular, let name = app.localizedName else { return }
-            JarvisFX.launch(name)
+                  app.activationPolicy == .regular else { return }
+            JarvisFX.launch(pid: app.processIdentifier)
         }
         let o = Ollie.shared
         Texts.shared.start()        // texts you send yourself from your iPhone → Ollie

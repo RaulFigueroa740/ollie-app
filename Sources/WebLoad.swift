@@ -179,7 +179,7 @@ enum WebLoad {
         guard let pid else { return "opened \(url) in \(browser) (\(how)); it isn't running yet" }
         if front {
             showCursorAtAddressBar(pid: pid)
-            JarvisFX.launch(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host, detail: "ESTABLISHING LINK")
+            JarvisFX.launch(pid: pid)   // Jarvis theme: outline the window the page came up in
         }
         let gen = Shot.waitGen
         let seen = follow(pid: pid, before: before, appear: how == "reused a tab" ? 0.5 : 1.2, limit: limit,

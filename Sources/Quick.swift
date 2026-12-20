@@ -142,10 +142,10 @@ enum Quick {
         return Action(reply: reply,
                       log: "opened \(name)\(running ? " (brought it to the front)" : "")\(display.map { " on \($0.spoken)" } ?? "")\(fullScreen ? ", full screen" : "")") { done in
             remember(app: app)
-            JarvisFX.launch(name)
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
             NSWorkspace.shared.openApplication(at: app.url, configuration: cfg) { opened, err in
+                if err == nil { JarvisFX.launch(name, pid: opened?.processIdentifier) }   // Jarvis: outline its window
                 if err == nil, let display {
                     let moved = moveWindow(pid: opened?.processIdentifier, to: display, wait: 4)
                     let full = !fullScreen || setFullScreen(true, pid: opened?.processIdentifier, wait: 2)
@@ -169,7 +169,7 @@ enum Quick {
                            : pick(["\(site.name)'s up.", "Here's \(site.name).", "\(site.name), right there.", "\(site.name)'s open."]))
         return Action(reply: reply, log: "opened \(site.url) in \(browser)\(display.map { " on \($0.spoken)" } ?? "")\(fullScreen ? ", full screen" : "")") { done in
             remember(site: site)
-            JarvisFX.launch(site.name, detail: "ESTABLISHING LINK")
+            JarvisFX.launch(browser)   // Jarvis theme: outline the browser window once the tab is up
             DispatchQueue.global(qos: .userInitiated).async {
                 // Reuse an open tab for it (the user wants tidy tabs), else a new tab.
                 let found = focusTab(browser: browser, prefixes: site.prefixes)
