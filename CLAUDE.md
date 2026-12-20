@@ -1132,6 +1132,24 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   (`themeId` in every `/phone/events` reply, remembered as `macTheme`). The choice is saved on the phone (`theme`).
   It colors the backdrop (black → the theme's color, its particles), the orb (+ Santa hat), the accent, your chat bubbles
   and the round buttons; Liquid Glass uses real `glassEffect` (iOS 26+, a material before) over slow color blobs.
+- **Jarvis action effects (`JarvisFX`, `Sources/JarvisFX.swift`):** Dec 20, the user's ask: in the Jarvis theme every
+  action Ollie takes on screen gets a brief high-tech HUD (~2 s) that never gets in the way. Only with the Jarvis theme
+  and Look & Feel → Jarvis Action Effects on (`actionFX`, default on; `/prefs?actionFX=off`, the phone's settings).
+  Kinds: **target** (click/press/scroll/menu: corner brackets snap onto the element and flash amber, counter-spinning
+  reticle, ripple, scan line, "TARGET LOCKED · BUTTON · 8 · X/Y" readout typed out), **input** (typing/keys: brackets on
+  the focused field, a sweep, level bars, "INPUT STREAM" + what's typed), **launch** (an app or page opening: tick ring,
+  radar sweep, a progress arc counting to ONLINE, the name, brackets at the screen's corners; on the pointer's display).
+  Core Animation in one click-through, non-activating panel per display (status-bar level, every Space); every call
+  returns at once; a new effect at the same spot replaces the old one; one per spot per 0.6 s. Ollie's captures exclude
+  its own windows and `ownerAt` skips its pid, so /click's checks are unaffected (Calculator press still 0.24 s).
+  Fed by: `SmartClick.showCursor(at:/on:)` and `showCursorAtFocus(label:)` (so /click, /notify, Seek, AXQ.press,
+  /input, /go's address bar), Quick's opens, /go, apps launched while a task runs, and the brain's own Cua actions:
+  `cua_cursor_proxy.py` remembers action calls (click, type_text, press_key, hotkey, scroll, drag, set_value,
+  invoke_menu, launch_app, run_steps) and after a successful reply reads the agent cursor's position
+  (`get_agent_cursor_state`) and sends UDP `{kind, x, y, label, pid}` to the port in `fx.port` (label from the token's
+  tree line, e.g. "Button · Sign in"). Test: `curl '127.0.0.1:8180/fx?kind=target|input|launch&x=&y=[&w=&h=]&label=…&force=1'`
+  (`force=1` = any theme). Verified Dec 20: all three on screen, the proxy route with a fake cua-driver, a real
+  Calculator /click. Not yet seen during a real brain task.
 - **Hearing (`Hearing`, `Sources/Hearing.swift`):** known speech-to-text slips are fixed once in `Ollie.command`, right
   after whisper mode (which types exactly what was said), before stop words, Claude mode, Quick and the brain: claw/clawed/
   claws, "cloud" before mode/chat/window/app/code/usage or after open/exit/tell = Claude; "clothes" opening a clause and
@@ -1223,6 +1241,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/IdleBuddy.swift`: the idle orb with a face that plays in the line under the notch.
 - `Sources/DoneRing.swift`: the "task done" orb ring pop-up under the notch.
+- `Sources/JarvisFX.swift`: the Jarvis theme's action HUD (target lock, input stream, launch ring) and `/fx`.
 - `Widget/`: the desktop widget (WidgetKit extension: `OllieWidget.swift`, Info.plist, entitlements). `Sources/DesktopWidget.swift`: its `/widget` data, reloads and `ollie://widget/…` links.
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
 - `Sources/ClaudeCard.swift`: the "Sent to Claude" window (the prompt that went out, then Claude's progress and reply).

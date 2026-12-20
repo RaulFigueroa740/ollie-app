@@ -6872,6 +6872,9 @@ final class ScreenServer {
         case "/widget":
             // What the desktop widget shows (Sources/DesktopWidget.swift, Widget/): JSON.
             text = DesktopWidget.http()
+        case "/fx":
+            // Jarvis action effects (Sources/JarvisFX.swift); for testing.
+            text = JarvisFX.http(Self.query(path))
         case "/done":
             // The "task done" orb ring under the notch; for testing.
             DoneRing.shared.pop()
@@ -7052,6 +7055,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     func applicationDidFinishLaunching(_ n: Notification) {
         signal(SIGPIPE, SIG_IGN) // a dead Claude process must never take Ollie down
         ScreenServer.shared.start() // lets the agent put cards, text and animations on screen
+        JarvisFX.listen()           // the brain's Cua clicks/typing, from cua_cursor_proxy.py (Jarvis theme HUD)
+        // Jarvis theme: an app the brain opens mid-task (`open -a`, launch_app) gets the launch ring.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didLaunchApplicationNotification,
+                                                          object: nil, queue: .main) { n in
+            guard Ollie.shared.state.busy,
+                  let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app.activationPolicy == .regular, let name = app.localizedName else { return }
+            JarvisFX.launch(name)
+        }
         let o = Ollie.shared
         Texts.shared.start()        // texts you send yourself from your iPhone → Ollie
         Watchers.shared.start()     // standing watchers (chats, downloads, pages…) from last time (LongRun.swift)
@@ -7478,6 +7490,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         lookMenu.addItem(.sectionHeader(title: "Animations"))
         pref("Idle Buddy (the orb plays in the notch)", "idleBuddy", "toggle", on: pf.idleBuddy, in: lookMenu)
         pref("Done Ring When a Task Finishes", "doneRing", "toggle", on: pf.doneRing, in: lookMenu)
+        pref("Jarvis Action Effects (Jarvis theme)", "actionFX", "toggle", on: pf.actionFX, in: lookMenu)
         pref("Tell Me When a Claude Chat Asks Something", "claudeQuestions", "toggle", on: pf.claudeQuestions, in: lookMenu)
         pref("Keep the Mac Awake for the iPhone", "keepAwake", "toggle", on: pf.keepAwake, in: lookMenu)
         pref("Fold Into the Notch on Desktop Switch", "notchFold", "toggle", on: pf.notchFold, in: lookMenu)

@@ -28,6 +28,11 @@ enum SmartClick {
     /// Move the brain's agent cursor (Cua's overlay, owned by cua_cursor_proxy.py) to a screen point (top-left
     /// global points). Fire and forget: the proxy reads one UDP datagram per move.
     static func showCursor(at p: CGPoint) {
+        moveOverlay(p)
+        JarvisFX.target(at: p)   // Jarvis theme: a target lock where Ollie clicks (visual only, returns at once)
+    }
+
+    private static func moveOverlay(_ p: CGPoint) {
         guard let s = try? String(contentsOfFile: Variant.dataDir + "/cursor.port", encoding: .utf8),
               let port = UInt16(s.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
         let fd = socket(AF_INET, SOCK_DGRAM, 0)
@@ -50,24 +55,26 @@ enum SmartClick {
     /// Show Ollie's cursor on an element it's about to act on, when that element is really on screen (its app owns the
     /// spot: not on another desktop or behind a window). Visual only: runs on its own queue and never delays, focuses or
     /// moves the real pointer.
-    static func showCursor(on el: AXUIElement) {
+    static func showCursor(on el: AXUIElement, fx: JarvisFX.Kind = .target, label: String? = nil) {
         cursorQ.async {
             var pid: pid_t = 0
             guard AXUIElementGetPid(el, &pid) == .success, let f = frame(el), f.width > 0, f.height > 0 else { return }
             let p = CGPoint(x: f.midX, y: f.midY)
             guard ownerAt(p) == pid else { return }
-            showCursor(at: p)
+            moveOverlay(p)
+            JarvisFX.element(el, kind: fx, label: label)
         }
     }
 
     /// Show Ollie's cursor where the keyboard is in the front app (typing, key presses). Visual only, as above.
-    static func showCursorAtFocus() {
+    /// `label` is what goes in (the Jarvis theme's "INPUT STREAM" readout).
+    static func showCursorAtFocus(label: String = "") {
         cursorQ.async {
             guard let run = NSWorkspace.shared.frontmostApplication else { return }
             let app = AXUIElementCreateApplication(run.processIdentifier)
             AXUIElementSetMessagingTimeout(app, 0.3)
             guard let f = AXQ.attr(app, kAXFocusedUIElementAttribute), CFGetTypeID(f) == AXUIElementGetTypeID() else { return }
-            showCursor(on: f as! AXUIElement)
+            showCursor(on: f as! AXUIElement, fx: .input, label: label.isEmpty ? nil : label)
         }
     }
 
@@ -635,7 +642,7 @@ enum SmartClick {
                 ?? pick.actions.first { AXQ.norm($0.name).contains(wanted) || wanted.contains(AXQ.norm($0.name)) }
                 ?? (wanted == "open" ? pick.actions.first { AXQ.norm($0.name) == "show" } : nil)
             if let act {
-                if let f = pick.frame { showCursor(at: CGPoint(x: f.midX, y: f.midY)) }
+                if let f = pick.frame { moveOverlay(CGPoint(x: f.midX, y: f.midY)); JarvisFX.target(f, label: act.name) }
                 let r = AXUIElementPerformAction(pick.el, act.raw as CFString)
                 if r == .success {
                     // Look again: a close or open should take the banner away.

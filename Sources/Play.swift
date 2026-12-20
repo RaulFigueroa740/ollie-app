@@ -549,7 +549,9 @@ enum InputRunner {
             if let p = point(a["click"]) ?? point(a["move"]) ?? (a["drag"] as? [Any])?.compactMap(point).last {
                 SmartClick.showCursorAsync(at: p)
             } else if a["key"] != nil || a["keys"] != nil || a["type"] != nil {
-                SmartClick.showCursorAtFocus()
+                let what = (a["type"] as? String).map { "“\($0.prefix(26))”" }
+                    ?? ((a["keys"] ?? a["key"]).map { k in "KEY " + ((k as? [String])?.joined(separator: " ") ?? "\(k)") } ?? "")
+                SmartClick.showCursorAtFocus(label: what)
             }
             if let p = point(a["click"]) {
                 RealInput.click(p, button: btn, count: (a["count"] as? Int) ?? 1)

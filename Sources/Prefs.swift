@@ -155,6 +155,8 @@ final class Prefs: ObservableObject {
     @Published var idleBuddy: Bool { didSet { save("idleBuddy", idleBuddy) } }
     @Published var doneRing: Bool { didSet { save("doneRing", doneRing) } }
     @Published var notchFold: Bool { didSet { save("notchFold", notchFold) } }
+    /// Jarvis theme only: a short HUD (target lock, input stream, launch ring) where Ollie acts on screen (JarvisFX).
+    @Published var actionFX: Bool { didSet { save("actionFX", actionFX) } }
     /// Any Claude chat that asks something (a question, a permission card) gets said out loud (ClaudeJobs.scout).
     @Published var claudeQuestions: Bool { didSet { save("claudeQuestions", claudeQuestions) } }
     /// Keep the Mac from idle sleep so the iPhone app can reach it (PhoneLink). Off = the Mac sleeps on its own schedule
@@ -188,6 +190,7 @@ final class Prefs: ObservableObject {
         idleBuddy = b("idleBuddy", true)
         doneRing = b("doneRing", true)
         notchFold = b("notchFold", true)
+        actionFX = b("actionFX", true)
         claudeQuestions = b("claudeQuestions", true)
         keepAwake = b("keepAwake", true)
         // Dec 16: the user wanted the cursor "wayyy faster". A click took ~1 s, 0.6 s+ of it the cursor's glide
@@ -258,7 +261,7 @@ final class Prefs: ObservableObject {
 
     func resetLook() {
         personality = .playful; voiceSpeed = .normal; orbEnergy = .normal
-        heardTick = true; gesturePop = true; openPop = true; idleBuddy = true; doneRing = true; notchFold = true
+        heardTick = true; gesturePop = true; openPop = true; idleBuddy = true; doneRing = true; notchFold = true; actionFX = true
         claudeQuestions = true
     }
 
@@ -276,7 +279,7 @@ final class Prefs: ObservableObject {
         "trail": "Trail", "glow": "Glow", "ripple": "Click ripple", "squish": "Click squish", "cursorLabel": "\"Ollie\" label",
         "personality": "Personality", "voiceSpeed": "Speaking speed", "orbEnergy": "Orb energy", "theme": "Theme",
         "heardTick": "\"Heard you\" tick", "gesturePop": "Gesture pop", "openPop": "Panel pop", "idleBuddy": "Idle buddy",
-        "doneRing": "Done ring", "notchFold": "Fold on desktop switch", "claudeQuestions": "Tell me when Claude asks",
+        "doneRing": "Done ring", "notchFold": "Fold on desktop switch", "actionFX": "Jarvis action effects", "claudeQuestions": "Tell me when Claude asks",
         "keepAwake": "Keep the Mac awake for the iPhone",
     ]
     static func choiceName(_ key: String, _ raw: String) -> String {
@@ -293,12 +296,12 @@ final class Prefs: ObservableObject {
         default: return raw
         }
     }
-    static let boolKeys = ["trail", "glow", "ripple", "squish", "cursorLabel", "heardTick", "gesturePop", "openPop", "idleBuddy", "doneRing", "notchFold", "claudeQuestions", "keepAwake"]
+    static let boolKeys = ["trail", "glow", "ripple", "squish", "cursorLabel", "heardTick", "gesturePop", "openPop", "idleBuddy", "doneRing", "notchFold", "actionFX", "claudeQuestions", "keepAwake"]
 
     private var boolPaths: [String: ReferenceWritableKeyPath<Prefs, Bool>] {
         ["trail": \.trail, "glow": \.glow, "ripple": \.ripple, "squish": \.squish, "cursorLabel": \.cursorLabel,
          "heardTick": \.heardTick, "gesturePop": \.gesturePop, "openPop": \.openPop, "idleBuddy": \.idleBuddy, "doneRing": \.doneRing,
-         "notchFold": \.notchFold, "claudeQuestions": \.claudeQuestions, "keepAwake": \.keepAwake]
+         "notchFold": \.notchFold, "actionFX": \.actionFX, "claudeQuestions": \.claudeQuestions, "keepAwake": \.keepAwake]
     }
 
     /// Set one setting by name. Bools take on/off/true/false/1/0/toggle. Returns an error, or nil when it worked.

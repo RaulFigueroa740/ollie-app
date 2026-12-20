@@ -32,6 +32,9 @@ Ollie itself can move this cursor (its /click and /notify endpoints press things
 should still see Ollie's cursor go there): a UDP datagram `{"x":…, "y":…}` (screen points, top-left origin) to the
 port written in cursor.port next to cursor.json moves the overlay, never the real pointer.
 
+Jarvis theme (Dec 20): after each of the brain's actions that worked (click, typing, keys, scroll, launch…), Ollie is
+told what and where over UDP (port in fx.port), the agent cursor's position read after it, for its HUD (JarvisFX).
+
 Usage: cua_cursor_proxy.py <cua-driver path> [args for cua-driver...]
 """
 import json
@@ -317,6 +320,58 @@ def speed_batch(msg):
     return changed
 
 
+# Jarvis theme HUD (Dec 20): after each of the brain's own actions that worked, Ollie is told what and where over UDP
+# (port in fx.port next to cursor.json), so it can draw its target lock / input stream / launch ring there. Ollie
+# shows nothing unless its Jarvis theme is on. The agent cursor's position (read after the action) is where it acted.
+FX_KINDS = {"click": "target", "double_click": "target", "right_click": "target", "drag": "target",
+            "scroll": "target", "set_value": "target", "invoke_menu": "target",
+            "type_text": "input", "press_key": "input", "hotkey": "input", "launch_app": "launch"}
+QUOTED = re.compile(r'"([^"]{1,60})"')
+
+
+def fx_of(tool, args):
+    """(kind, label, pid) for one action call, or None."""
+    if not isinstance(args, dict):
+        return None
+    if tool == "run_steps":
+        last = None
+        for st in args.get("steps") or []:
+            if isinstance(st, dict):
+                f = fx_of(st.get("tool") or st.get("name"), st.get("args") or st.get("arguments") or {})
+                last = f or last
+        return last
+    kind = FX_KINDS.get(tool)
+    if not kind:
+        return None
+    label = ""
+    tok = args.get("element_token")
+    if isinstance(tok, str) and TOKEN.match(tok):
+        snap, row = tok.rsplit(":", 1)
+        line = (snapshots.get(snap) or {}).get("lines", {}).get(int(row), "")
+        role = line.split(" ", 1)[0][2:] if line.startswith("AX") else ""
+        m = QUOTED.search(line)
+        label = " · ".join(x for x in (role, m.group(1) if m else "") if x)
+    if tool == "type_text" and isinstance(args.get("text"), str):
+        label = "\u201c" + args["text"][:26] + "\u201d"
+    elif tool in ("press_key", "hotkey"):
+        keys = args.get("keys") or args.get("key") or ""
+        label = "KEY " + ("+".join(map(str, keys)) if isinstance(keys, list) else str(keys))
+    elif tool == "launch_app":
+        label = str(args.get("name") or args.get("app") or args.get("bundle_id") or "").split(".")[-1]
+    elif tool == "scroll":
+        label = (label + " · " if label else "") + "SCROLL " + str(args.get("direction") or "").upper()
+    pid = args.get("pid")
+    return kind, label, pid if isinstance(pid, int) else None
+
+
+def fx_port():
+    try:
+        with open(os.path.join(os.path.dirname(PREFS), "fx.port")) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
 def read_prefs():
     try:
         with open(PREFS) as f:
@@ -335,6 +390,7 @@ def main():
     replies = {}  # id of one of our own calls -> its reply
     meta = {}  # the brain's request `_meta` (protocol version, client), copied onto our own calls
     asked = {}  # id of a brain tools/call -> [request line, retries]
+    acting = {}  # id of a brain action call -> (tool, arguments), for the Jarvis HUD (tell_fx)
     counter = [0]
     closing = [False]  # the brain closed the connection
     active = [time.time()]  # when the session last did something (a brain call, or our keep-alive)
@@ -549,6 +605,13 @@ def main():
                 continue
             if asked:
                 asked.pop(reply_id(line), None)
+            if acting:
+                rid2 = reply_id(line)
+                if rid2 in acting:
+                    if b'"isError":true' in line[:400000].replace(b" ", b"") or b'"error"' in line[:200]:
+                        acting.pop(rid2, None)
+                    else:
+                        threading.Thread(target=tell_fx, args=(rid2,), daemon=True).start()
             with out_lock:
                 out.write(unrenamed(line))
                 out.flush()
@@ -633,6 +696,34 @@ def main():
         claim(12)
         watch_prefs()
 
+    def tell_fx(rid):
+        tool, args = acting.pop(rid)
+        fx = fx_of(tool, args)  # worked out now: the window read this click's token came from has been seen by now
+        if not fx:
+            return
+        kind, label, pid = fx
+        port = fx_port()
+        if not port:
+            return
+        x = y = None
+        if kind != "launch":
+            r = call("get_agent_cursor_state", {"session": NAME[0]}, wait=1.5)
+            try:
+                text = result_text(r)[0] if r else ""
+                pos = json.loads(text[text.index("{"):]).get("position") or {}
+                x, y = pos.get("x"), pos.get("y")
+            except (ValueError, AttributeError):
+                pass
+            if x is None and kind == "target":
+                return
+        import socket
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.sendto(json.dumps({"kind": kind, "x": x, "y": y, "label": label, "pid": pid}).encode(), ("127.0.0.1", port))
+            s.close()
+        except OSError:
+            pass
+
     begun = [False]
     try:
         for line in sys.stdin.buffer:
@@ -641,6 +732,12 @@ def main():
                 active[0] = time.time()
                 try:
                     m = json.loads(line)
+                    p = m.get("params") or {}
+                    if m.get("id") is not None and (p.get("name") in FX_KINDS or p.get("name") == "run_steps"):
+                        acting[m["id"]] = (p.get("name"), p.get("arguments"))
+                        if len(acting) > 100:
+                            for k in list(acting)[:50]:
+                                acting.pop(k, None)
                     if m.get("id") is not None and (m.get("params") or {}).get("name") != "ToolSearch":
                         asked[m["id"]] = [line, set(), None, time.time()]
                         if len(asked) > 200:

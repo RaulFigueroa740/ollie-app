@@ -135,7 +135,7 @@ enum WebLoad {
                 let e = queue.removeFirst()
                 seen += 1
                 let role = attr(e, kAXRoleAttribute) as? String
-                if role == "AXTextField" { SmartClick.showCursor(on: e); return }
+                if role == "AXTextField" { SmartClick.showCursor(on: e, fx: .input, label: "NAVIGATE"); return }
                 if role == "AXWebArea" { continue }   // the page's own fields aren't the address bar
                 queue += (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []
             }
@@ -177,7 +177,10 @@ enum WebLoad {
         let launchEnd = Date().addingTimeInterval(6)
         while pid == nil || state(pid: pid!) == nil, Date() < launchEnd { usleep(100_000); pid = pidOf() }
         guard let pid else { return "opened \(url) in \(browser) (\(how)); it isn't running yet" }
-        if front { showCursorAtAddressBar(pid: pid) }
+        if front {
+            showCursorAtAddressBar(pid: pid)
+            JarvisFX.launch(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host, detail: "ESTABLISHING LINK")
+        }
         let gen = Shot.waitGen
         let seen = follow(pid: pid, before: before, appear: how == "reused a tab" ? 0.5 : 1.2, limit: limit,
                           cancelled: { Shot.waitGen != gen })
