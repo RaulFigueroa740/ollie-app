@@ -82,6 +82,28 @@ final class Prefs: ObservableObject {
         }
     }
 
+    /// The agent cursor's color (Dec 20: Raul wanted the Jarvis blue, not pink). Cua has no color setting: it colors
+    /// a cursor from its session's name, from a palette of nine. cua_cursor_proxy.py tells Cua "Ollie" plus invisible
+    /// characters that land on the chosen color (its `COLORS` table); the label still reads "Ollie". Main Ollie only.
+    enum CursorColor: String, CaseIterable {
+        case jarvis, blue, pink, purple, teal, lime, orange, red, magenta
+        var name: String {
+            switch self {
+            case .jarvis: return "Jarvis Blue"; case .blue: return "Blue"; case .pink: return "Pink"
+            case .purple: return "Purple"; case .teal: return "Teal"; case .lime: return "Lime"
+            case .orange: return "Orange"; case .red: return "Red"; case .magenta: return "Magenta"
+            }
+        }
+        /// Cua's palette color, as seen on screen.
+        var hex: UInt32 {
+            switch self {
+            case .jarvis: return 0x4BCCE0; case .blue: return 0x4F7EEC; case .pink: return 0xF784AA
+            case .purple: return 0xB284FF; case .teal: return 0x60DAAE; case .lime: return 0xB8DC35
+            case .orange: return 0xF4B242; case .red: return 0xE85261; case .magenta: return 0xDD71EC
+            }
+        }
+    }
+
     enum ClickPause: String, CaseIterable {
         case none, short, long
         var name: String {
@@ -143,6 +165,7 @@ final class Prefs: ObservableObject {
     @Published var ripple: Bool { didSet { save("ripple", ripple); writeCursor() } }
     @Published var squish: Bool { didSet { save("squish", squish); writeCursor() } }
     @Published var cursorLabel: Bool { didSet { save("cursorLabel", cursorLabel); writeCursor() } }
+    @Published var cursorColor: CursorColor { didSet { save("cursorColor", cursorColor.rawValue); writeCursor() } }
 
     @Published var personality: Personality {
         didSet { save("personality", personality.rawValue); if personality != oldValue { Ollie.shared.agent.reloadPersona() } }
@@ -181,6 +204,7 @@ final class Prefs: ObservableObject {
         ripple = b("ripple", true)
         squish = b("squish", true)
         cursorLabel = b("cursorLabel", true)
+        cursorColor = e("cursorColor", CursorColor.jarvis)
         personality = e("personality", Personality.playful)
         voiceSpeed = e("voiceSpeed", VoiceSpeed.normal)
         orbEnergy = e("orbEnergy", OrbEnergy.normal)
@@ -227,7 +251,7 @@ final class Prefs: ObservableObject {
     /// Write cursor.json for the proxy. Called at launch too, so the file always matches the settings.
     func writeCursor(path: [[Double]]? = nil) {
         guard !loading, !batching else { return }
-        var o: [String: Any] = ["motion": cursorMotion, "badge": cursorLabel, "preview": previewCount]
+        var o: [String: Any] = ["motion": cursorMotion, "badge": cursorLabel, "color": cursorColor.rawValue, "preview": previewCount]
         if let path { o["path"] = path }
         guard let data = try? JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys]) else { return }
         try? FileManager.default.createDirectory(atPath: Variant.dataDir, withIntermediateDirectories: true)
@@ -255,7 +279,7 @@ final class Prefs: ObservableObject {
     func resetCursor() {
         batch {
             cursorSpeed = .instant; cursorStyle = .swoop; drift = .subtle; clickPause = .none
-            trail = true; glow = true; ripple = true; squish = true; cursorLabel = true
+            trail = true; glow = true; ripple = true; squish = true; cursorLabel = true; cursorColor = .jarvis
         }
     }
 
@@ -270,13 +294,14 @@ final class Prefs: ObservableObject {
     static let enumKeys: [String: [String]] = [
         "cursorSpeed": CursorSpeed.allCases.map(\.rawValue), "cursorStyle": CursorStyle.allCases.map(\.rawValue),
         "drift": Drift.allCases.map(\.rawValue), "clickPause": ClickPause.allCases.map(\.rawValue),
+        "cursorColor": CursorColor.allCases.map(\.rawValue),
         "personality": Personality.allCases.map(\.rawValue), "voiceSpeed": VoiceSpeed.allCases.map(\.rawValue),
         "orbEnergy": OrbEnergy.allCases.map(\.rawValue), "theme": Theme.all.map(\.id),
     ]
     /// Display names, for the iPhone app's settings (PhoneSettings).
     static let titles: [String: String] = [
         "cursorSpeed": "Cursor speed", "cursorStyle": "Cursor motion", "drift": "Drift", "clickPause": "Pause after a click",
-        "trail": "Trail", "glow": "Glow", "ripple": "Click ripple", "squish": "Click squish", "cursorLabel": "\"Ollie\" label",
+        "trail": "Trail", "glow": "Glow", "ripple": "Click ripple", "squish": "Click squish", "cursorLabel": "\"Ollie\" label", "cursorColor": "Cursor color",
         "personality": "Personality", "voiceSpeed": "Speaking speed", "orbEnergy": "Orb energy", "theme": "Theme",
         "heardTick": "\"Heard you\" tick", "gesturePop": "Gesture pop", "openPop": "Panel pop", "idleBuddy": "Idle buddy",
         "doneRing": "Done ring", "notchFold": "Fold on desktop switch", "actionFX": "Jarvis action effects", "claudeQuestions": "Tell me when Claude asks",
@@ -289,6 +314,7 @@ final class Prefs: ObservableObject {
         case "cursorStyle": return n(CursorStyle.self, \.name)
         case "drift": return n(Drift.self, \.name)
         case "clickPause": return n(ClickPause.self, \.name)
+        case "cursorColor": return n(CursorColor.self, \.name)
         case "personality": return n(Personality.self, \.name)
         case "voiceSpeed": return n(VoiceSpeed.self, \.name)
         case "orbEnergy": return n(OrbEnergy.self, \.name)
@@ -323,6 +349,10 @@ final class Prefs: ObservableObject {
         case "cursorStyle": if let x = pick(CursorStyle.self) { cursorStyle = x; return nil }
         case "drift": if let x = pick(Drift.self) { drift = x; return nil }
         case "clickPause": if let x = pick(ClickPause.self) { clickPause = x; return nil }
+        case "cursorColor":
+            let w = v.replacingOccurrences(of: " ", with: "")
+            if let x = pick(CursorColor.self) ?? CursorColor.allCases.first(where: { $0.name.lowercased().replacingOccurrences(of: " ", with: "") == w })
+                ?? (["cyan", "jarvisblue", "ironman", "hud"].contains(w) ? .jarvis : nil) { cursorColor = x; return nil }
         case "personality": if let x = pick(Personality.self) { personality = x; return nil }
         case "voiceSpeed": if let x = pick(VoiceSpeed.self) { voiceSpeed = x; return nil }
         case "orbEnergy": if let x = pick(OrbEnergy.self) { orbEnergy = x; return nil }
@@ -343,6 +373,7 @@ final class Prefs: ObservableObject {
         case "cursorStyle": return cursorStyle.rawValue
         case "drift": return drift.rawValue
         case "clickPause": return clickPause.rawValue
+        case "cursorColor": return cursorColor.rawValue
         case "personality": return personality.rawValue
         case "voiceSpeed": return voiceSpeed.rawValue
         case "orbEnergy": return orbEnergy.rawValue
@@ -470,6 +501,7 @@ struct CustomizePage: View {
                 pick("Motion", p.cursorStyle, \.name) { p.cursorStyle = $0 }
                 pick(p.cursorStyle.drifts ? "Drift" : "Drift (off)", p.drift, \.short) { p.drift = $0 }
                 pick("Click pause", p.clickPause, \.name) { p.clickPause = $0 }
+                pick("Color", p.cursorColor, \.name) { p.cursorColor = $0 }
             }
             HStack(spacing: 5) {
                 toggle("wind", "Trail", p.trail) { p.trail.toggle() }

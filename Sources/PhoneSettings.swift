@@ -40,7 +40,7 @@ enum PhoneSettings {
         let groups: [(String, [String])] = [
             ("Look & Feel", ["personality", "voiceSpeed", "orbEnergy", "idleBuddy", "doneRing", "actionFX", "notchFold",
                              "heardTick", "openPop", "gesturePop"]),
-            ("Cursor", ["cursorSpeed", "cursorStyle", "drift", "clickPause", "trail", "glow", "ripple", "squish", "cursorLabel"]),
+            ("Cursor", ["cursorSpeed", "cursorStyle", "drift", "clickPause", "cursorColor", "trail", "glow", "ripple", "squish", "cursorLabel"]),
         ]
         return [
             "app": Variant.name,

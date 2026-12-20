@@ -1569,6 +1569,7 @@ final class AgentBridge {
     - SETTINGS: to change how you look, move or feel ("make your cursor slower", "turn off the trail", "talk faster", \
     "be calmer", "stop the tick sound"), run `curl -s 'localhost:8180/prefs?cursorSpeed=slow&trail=off'`; plain \
     `curl -s localhost:8180/prefs` lists every setting and its choices. Change only what was asked, then say it in a few words.
+    Your cursor's color: "make your cursor pink" → `prefs?cursorColor=pink` (jarvis = the Jarvis cyan, the default; blue,     pink, purple, teal, lime, orange, red, magenta). It switches at once; your cursor stays on screen.
     Your themes ("modes") are a setting too: "Christmas mode", "liquid glass", "Halloween theme" → \
     `curl -s 'localhost:8180/prefs?theme=christmas'` (aurora = default, christmas, glass = Liquid Glass, sunset, ocean, forest, \
     neon, halloween, midnight, candy, gold, yellow, jarvis = the Iron Man HUD look). They color your notch, orb and cards, and the iPhone app follows.
@@ -7463,6 +7464,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         pref("Ripple on Click", "ripple", "toggle", on: pf.ripple, in: cursorMenu)
         pref("Squish on Click", "squish", "toggle", on: pf.squish, in: cursorMenu)
         pref("“\(Variant.cuaSession)” Label Under the Cursor", "cursorLabel", "toggle", on: pf.cursorLabel, in: cursorMenu)
+        #if !OLLIE_LOCAL
+        cursorMenu.addItem(.separator())
+        cursorMenu.addItem(.sectionHeader(title: "Color"))
+        for v in Prefs.CursorColor.allCases {
+            pref(v == .jarvis ? "\(v.name)  (the Jarvis theme's cyan)" : v == .pink ? "\(v.name)  (the old one)" : v.name,
+                 "cursorColor", v.rawValue, on: pf.cursorColor == v, in: cursorMenu)
+        }
+        #endif
         cursorMenu.addItem(.separator())
         cursorMenu.addItem(.sectionHeader(title: "Pause After a Click"))
         for v in Prefs.ClickPause.allCases {

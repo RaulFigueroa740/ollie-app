@@ -35,6 +35,12 @@ port written in cursor.port next to cursor.json moves the overlay, never the rea
 Jarvis theme (Dec 20): after each of the brain's actions that worked (click, typing, keys, scroll, launch…), Ollie is
 told what and where over UDP (port in fx.port), the agent cursor's position read after it, for its HUD (JarvisFX).
 
+Cursor color (Dec 20): Cua has no color setting; it colors a session's cursor from its name (a fixed palette of nine),
+and plain "Ollie" comes out pink. The same letters plus invisible characters land on other palette colors (found by
+trying names on screen, `cursor_color_probe.py`), so the color chosen in Ollie (cursor.json's `color`, default the
+Jarvis theme's cyan) picks the name Cua is told. The brain still sees and says plain "Ollie" (see renamed/unrenamed).
+A change switches names live: the old cursor is ended, the new one takes its place and settings.
+
 Usage: cua_cursor_proxy.py <cua-driver path> [args for cua-driver...]
 """
 import json
@@ -46,8 +52,10 @@ import threading
 import time
 
 SESSION = os.environ.get("OLLIE_CUA_SESSION", "Ollie")  # override only for testing
-NAME = [SESSION]  # the name Cua is told: SESSION, or a stand-in when Cua won't give SESSION back (see claim)
-_ZW = rb"(?:\\u200b|\xe2\x80\x8b)"  # the stand-in's invisible character, JSON-escaped or raw UTF-8
+# Invisible characters after the name, JSON-escaped or raw UTF-8: the color's own (U+200C, U+200D, U+2060, U+FEFF)
+# and the stand-in's (U+200B).
+_ZW = (rb"(?:\\u(?:200[bBcCdD]|2060|[fF][eE][fF][fF])"
+       rb"|\xe2\x80[\x8b\x8c\x8d]|\xe2\x81\xa0|\xef\xbb\xbf)")
 STANDIN = re.compile(re.escape(SESSION.encode()) + _ZW + b"+")
 SESSION_ARG = re.compile(rb'"session"\s*:\s*"' + re.escape(SESSION.encode()) + _ZW + b'*"')
 SETUP = [
@@ -57,6 +65,35 @@ SETUP = [
 KEEPALIVE = float(os.environ.get("OLLIE_CUA_KEEPALIVE", "120"))  # seconds of quiet before a keep-alive read
 PREFS = os.environ.get("OLLIE_CURSOR_PREFS",
                        os.path.expanduser("~/Library/Application Support/Ollie/cursor.json"))
+
+# Cua's cursor color comes from the session's name. These invisible endings on "Ollie" were each seen to give that
+# color on screen (Cua 0.73.7, Dec 20; re-check with cursor_color_probe.py after a Cua update changes them). The first
+# is used; the rest are stand-ins of the same color for when the name is held by an old connection (see claim).
+DEFAULT_COLOR = "jarvis"
+COLORS = {  # Ollie's name for it: endings, in order of use
+    "jarvis": ["\u2060\u200c\u2060", "\u2060\u2060\u200d", "\u2060\u2060\ufeff", "\ufeff\u200c\u200d", "\ufeff\u200c\ufeff"],  # #4BCCE0
+    "blue": ["\u2060\u200c", "\ufeff\ufeff", "\u200c\u200c\u2060", "\u200c\u2060\u200c", "\u200d\u200c\u200d"],  # #4F7EEC
+    "pink": ["", "\u200c\u2060", "\u200d\u200c", "\u2060\u2060", "\u2060\ufeff"],  # #F784AA, plain "Ollie" (the old one)
+    "purple": ["\u2060", "\u200d\u200d", "\u2060\u200d", "\u200c\u200d\u200c", "\u200c\u2060\u200d"],  # #B284FF
+    "teal": ["\u200c", "\ufeff", "\u200c\u200c", "\u200d\u2060", "\u200d\ufeff"],  # #60DAAE
+    "lime": ["\u200c\ufeff", "\u200c\u200c\u200d", "\u200d\u200d\u2060", "\u200d\ufeff\u200c", "\u200d\ufeff\u2060"],  # #B8DC35
+    "orange": ["\u200d", "\u200c\u200d", "\ufeff\u2060", "\u200d\u200c\ufeff", "\u2060\u2060\u200c"],  # #F4B242
+    "red": ["\ufeff\u200c", "\u200c\u200c\u200c", "\u200c\ufeff\u200c", "\u200d\u2060\ufeff", "\u2060\u200c\u200d"],  # #E85261
+    "magenta": ["\ufeff\u200d", "\u200c\ufeff\u200d", "\u200c\ufeff\u2060", "\u200d\u200c\u2060", "\u2060\u200c\ufeff"],  # #DD71EC
+}
+
+
+def color_of(prefs):
+    c = (prefs or {}).get("color")
+    return c if c in COLORS else DEFAULT_COLOR
+
+
+def color_names(color):
+    """The names Cua is told for this color, first choice first. The table holds for "Ollie" only (a test label or
+    Ollie Local's "Ollie Local" hashes to other colors), so any other name is used as it is."""
+    if SESSION != "Ollie":
+        return [SESSION]
+    return [SESSION + e for e in COLORS.get(color, COLORS[DEFAULT_COLOR])]
 
 
 # The power guard for clicks (Dec 16 audit). The brain's PreToolUse hook (power_guard.py) sees every Bash command,
@@ -381,6 +418,11 @@ def read_prefs():
         return None
 
 
+COLOR = [color_of(read_prefs())]
+NAMES = [color_names(COLOR[0])]  # this color's names, in order
+NAME = [NAMES[0][0]]  # the name Cua is told: the color's first name, or a stand-in when Cua won't give it (see claim)
+
+
 def main():
     ch = [subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE, stdout=subprocess.PIPE)]  # the live cua-driver
     out = sys.stdout.buffer
@@ -448,11 +490,19 @@ def main():
                 if started(r):
                     break
                 if time.time() >= end:
-                    if len(NAME[0]) - len(SESSION) >= 4:
+                    # The next name of the same color, so the cursor keeps its color; past the list, an extra
+                    # invisible character (any color).
+                    names = NAMES[0]
+                    i = names.index(NAME[0]) if NAME[0] in names else len(names)
+                    if i + 1 < len(names):
+                        NAME[0] = names[i + 1]
+                    elif NAME[0].count("\u200b") >= 3:
                         log("no session name could be started: " + (result_text(r)[0][:120] if r else "no reply"))
                         return False
-                    NAME[0] += "\u200b"
+                    else:
+                        NAME[0] += "\u200b"
                     log(f"'{SESSION}' is held by another connection: using a stand-in name")
+                    end = time.time() + min(patience, 2)
                     continue
                 time.sleep(0.4)
             for tool, args in SETUP:
@@ -461,15 +511,15 @@ def main():
             return True
 
     def renamed(line):
-        """A brain line with the session name swapped for the stand-in, when one is in use. Also a stand-in the brain
-        copied from an older reply ("Ollie" plus invisible characters) becomes the current one."""
+        """A brain line with the session name swapped for the one Cua is told (the color's, or a stand-in). Also a
+        name the brain copied from an older reply ("Ollie" plus invisible characters) becomes the current one."""
         if NAME[0] == SESSION or b'"session"' not in line:
             return line
         new = b'"session":' + json.dumps(NAME[0]).encode()
         return SESSION_ARG.sub(lambda m: new, line)
 
     def unrenamed(line):
-        """A line for the brain with the stand-in shown as the plain name. Cua's replies name the session (hints,
+        """A line for the brain with the color's name or stand-in shown as the plain name. Cua's replies name the session (hints,
         next_call, errors): the brain saw "Ollie\u200b" (Dec 18) and copied it into later calls."""
         if NAME[0] == SESSION:
             return line
@@ -632,6 +682,28 @@ def main():
             call("set_agent_cursor_badge", {"session": NAME[0], "show_session_label": badge})
         return p
 
+    def recolor(color):
+        """Switch to the new color's name: the old cursor goes away and the new one shows where it was, with the
+        settings. Brain calls follow at once (renamed reads NAME). Returns the prefs applied."""
+        old = NAME[0]
+        r = call("get_agent_cursor_state", {"session": old}, wait=1.5)
+        try:
+            text = result_text(r)[0] if r else ""
+            pos = json.loads(text[text.index("{"):]).get("position") or {}
+        except (ValueError, AttributeError):
+            pos = {}
+        with claim_lock:
+            COLOR[0] = color
+            NAMES[0] = color_names(color)
+            NAME[0] = NAMES[0][0]
+        if NAME[0] != old:
+            call("end_session", {"session": old}, wait=3)
+            claim(6)
+            if isinstance(pos.get("x"), (int, float)) and isinstance(pos.get("y"), (int, float)):
+                call("move_cursor", {"session": NAME[0], "x": pos["x"], "y": pos["y"]})
+            log(f"cursor color: {color}")
+        return read_prefs() or {}
+
     def preview(path):
         # Waits for each move to land before the next, so the motion style shows whole.
         for pt in path[:8]:
@@ -661,6 +733,9 @@ def main():
             stamp = now
             p = read_prefs()
             if p is None:
+                continue
+            if color_of(p) != COLOR[0]:
+                last = recolor(color_of(p))
                 continue
             last = apply_prefs(p, last)
             n = p.get("preview", 0)
