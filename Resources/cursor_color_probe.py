@@ -25,8 +25,9 @@ CUA = os.path.expanduser("~/.local/bin/cua-driver")
 # Palette seen on Cua 0.73.7 (Dec 20); a color not listed is printed as its hex.
 PALETTE = {"jarvis": 0x4BCCE0, "blue": 0x4F7EEC, "pink": 0xF784AA, "purple": 0xB284FF, "teal": 0x60DAAE,
            "lime": 0xB8DC35, "orange": 0xF4B242, "red": 0xE85261, "magenta": 0xDD71EC}
-# U+200B is left out: the proxy's stand-ins add it.
-CHARS = ["\u200c", "\u200d", "\u2060", "\ufeff"]
+# The only characters Cua's cursor label draws as nothing (Dec 20): U+200C/200D, U+2060, variation selectors, tags
+# and the invisible math operators all showed up as boxes ("Ollie▯▯▯") in the label.
+CHARS = ["\u200b", "\ufeff", "\u034f"]
 
 
 class Cua:
@@ -87,7 +88,7 @@ def nearest(rgb):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--per", type=int, default=5, help="names wanted per color")
-    ap.add_argument("--len", type=int, default=4, help="invisible characters per name")
+    ap.add_argument("--len", type=int, default=5, help="at most this many invisible characters per name")
     ap.add_argument("--x", type=int, default=600)
     ap.add_argument("--y", type=int, default=300)
     a = ap.parse_args()
@@ -95,7 +96,7 @@ def main():
     cua = Cua()
     shot = os.path.join(tempfile.mkdtemp(), "c.bmp")
     try:
-        for combo in itertools.product(CHARS, repeat=a.len):
+        for combo in (c for n in range(2, a.len + 1) for c in itertools.product(CHARS, repeat=n)):
             if all(len(v) >= a.per for v in found.values()):
                 break
             name = "Ollie" + "".join(combo)
