@@ -1571,7 +1571,7 @@ final class AgentBridge {
     `curl -s localhost:8180/prefs` lists every setting and its choices. Change only what was asked, then say it in a few words.
     Your themes ("modes") are a setting too: "Christmas mode", "liquid glass", "Halloween theme" → \
     `curl -s 'localhost:8180/prefs?theme=christmas'` (aurora = default, christmas, glass = Liquid Glass, sunset, ocean, forest, \
-    neon, halloween, midnight, candy, gold, yellow). They color your notch, orb and cards, and the iPhone app follows.
+    neon, halloween, midnight, candy, gold, yellow, jarvis = the Iron Man HUD look). They color your notch, orb and cards, and the iPhone app follows.
     - SLEEP AND WAKE (the Mac's sleep settings: "turn sleep back on", "let my Mac sleep", "never sleep", "wake my Mac at 8 \
     tomorrow", "why isn't my computer sleeping?"). Changing these is allowed when asked; sleeping the Mac NOW, or \
     scheduling a sleep/shutdown/restart, still follows THE MAC ITSELF. Do it, don't send the user to Settings:

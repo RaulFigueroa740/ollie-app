@@ -7,7 +7,7 @@ import AppKit
 // the cursor's trail and label, the shockwave and the checklist cards. Pick it with the arrow in the open
 // notch panel, the menu bar's Theme menu, or by saying "<name> theme". Stored in UserDefaults `ollie.theme`.
 
-enum ThemeParticles { case none, snow, embers, bubbles, stars, fireflies, hearts }
+enum ThemeParticles { case none, snow, embers, bubbles, stars, fireflies, hearts, hud }
 
 struct Theme: Identifiable, Equatable {
     let id: String
@@ -105,6 +105,11 @@ struct Theme: Identifiable, Equatable {
               thinking: [0xFACC15, 0xEAB308, 0xFDE047], working: [0xFDE047, 0xFACC15, 0xEAB308],
               speaking: [0xFEF9C3, 0xFDE047, 0xFACC15], accent: 0xFDE047, panel: 0x262100,
               title: [0xFEF08A, 0xFDE047, 0xFACC15]),
+        Theme(id: "jarvis", name: "Jarvis", symbol: "scope",
+              idle: [0x22D3EE, 0x0EA5E9, 0x38BDF8], listening: [0x67E8F9, 0x22D3EE, 0xE0F2FE],
+              thinking: [0x3B82F6, 0x22D3EE, 0x1E40AF], working: [0x22D3EE, 0x38BDF8, 0xFBBF24],
+              speaking: [0xA5F3FC, 0x22D3EE, 0xFFFFFF], accent: 0x22D3EE, panel: 0x031A26,
+              particles: .hud, particleColors: [0x22D3EE, 0x7DD3FC], title: [0xA5F3FC, 0x22D3EE, 0x7DD3FC]),
     ]
 
     /// "christmas theme", "theme ocean", "switch to the liquid glass theme" → that theme.
@@ -124,6 +129,9 @@ struct Theme: Identifiable, Equatable {
         }
         if said == "glass" || said == "liquid" || said == "liquid glass" { return all.first { $0.glass } }
         if ["xmas", "holiday", "santa", "christmas", "christmasy", "festive"].contains(said) { return all.first { $0.id == "christmas" } }
+        if ["iron man", "ironman", "stark", "tony stark", "jarvis", "hud", "high tech", "hightech"].contains(said) {
+            return all.first { $0.id == "jarvis" }
+        }
         return all.first { $0.name.lowercased() == said || $0.id == said }
     }
 }
@@ -215,13 +223,14 @@ struct ThemeParticlesView: View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { tl in
             Canvas { ctx, size in
                 let t = tl.date.timeIntervalSinceReferenceDate
+                if kind == .hud { Self.hud(ctx, size, t, colors, spacing: 14); return }
                 var r = SeededRandom(17)
                 let count = Int(Double(max(8, Int(size.width * size.height / 900))) * density)
                 for i in 0..<count {
                     let x0 = r.range(0, 1), y0 = r.range(0, 1), sp = r.range(0.5, 1.5), ph = r.range(0, 6.28), s = r.range(0.6, 1.4)
                     let col = colors[i % colors.count]
                     switch kind {
-                    case .none: return
+                    case .none, .hud: return
                     case .snow:
                         let h = size.height + 10
                         let y = (y0 * h + t * 14 * sp).truncatingRemainder(dividingBy: h) - 5
@@ -263,6 +272,40 @@ struct ThemeParticlesView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Jarvis: a faint technical grid, a thin scan line sweeping slowly down, and a few short readout dashes
+    /// that blink on the grid. Thin and quiet, so it stays clean.
+    static func hud(_ ctx: GraphicsContext, _ size: CGSize, _ t: Double, _ colors: [Color], spacing: CGFloat) {
+        let line = colors.first ?? .cyan, hi = colors.last ?? .white
+        var grid = Path()
+        var x: CGFloat = spacing / 2
+        while x < size.width { grid.move(to: CGPoint(x: x, y: 0)); grid.addLine(to: CGPoint(x: x, y: size.height)); x += spacing }
+        var y: CGFloat = spacing / 2
+        while y < size.height { grid.move(to: CGPoint(x: 0, y: y)); grid.addLine(to: CGPoint(x: size.width, y: y)); y += spacing }
+        ctx.stroke(grid, with: .color(line.opacity(0.06)), lineWidth: 0.5)
+        // scan line: a hairline with a soft fade above it, top to bottom every 6 s
+        let period = 6.0
+        let sy = CGFloat((t.truncatingRemainder(dividingBy: period)) / period) * (size.height + 20) - 10
+        let band = CGRect(x: 0, y: sy - spacing * 1.5, width: size.width, height: spacing * 1.5)
+        ctx.fill(Path(band), with: .linearGradient(Gradient(colors: [line.opacity(0), line.opacity(0.10)]),
+                                                   startPoint: CGPoint(x: 0, y: band.minY), endPoint: CGPoint(x: 0, y: band.maxY)))
+        var scan = Path(); scan.move(to: CGPoint(x: 0, y: sy)); scan.addLine(to: CGPoint(x: size.width, y: sy))
+        ctx.stroke(scan, with: .color(hi.opacity(0.35)), lineWidth: 0.6)
+        // readout dashes on grid lines, each blinking on its own beat
+        var r = SeededRandom(29)
+        let cols = max(1, Int(size.width / spacing)), rows = max(1, Int(size.height / spacing))
+        let count = max(3, cols * rows / 18)
+        for _ in 0..<count {
+            let cx = CGFloat(Int(r.range(0, Double(cols)))) * spacing + spacing / 2
+            let cy = CGFloat(Int(r.range(0, Double(rows)))) * spacing + spacing / 2
+            let len = spacing * CGFloat(r.range(0.4, 1.2)), sp = r.range(0.3, 0.9), ph = r.range(0, 6.28)
+            let on = max(0, sin(t * sp + ph))
+            guard on > 0.05 else { continue }
+            var d = Path(); d.move(to: CGPoint(x: cx, y: cy)); d.addLine(to: CGPoint(x: cx + len, y: cy))
+            ctx.stroke(d, with: .color(line.opacity(0.45 * on)), lineWidth: 0.8)
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - 1, y: cy - 1, width: 2, height: 2)), with: .color(hi.opacity(0.7 * on)))
         }
     }
 

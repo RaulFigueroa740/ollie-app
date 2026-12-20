@@ -1119,7 +1119,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   (black at the notch fading to the theme's color, plus ambient particles), the orb's state palettes (`OllieState.palette`
   reads `Theme.current`), the orb cursor (trail, glow, particles, label edge), the shockwave and the checklist cards.
   Themes: Aurora (default, the original colors), Christmas (red/green/gold, snow, a Santa hat on every orb), Liquid Glass
-  (real `glassEffect` on macOS 26+, blur fallback), Sunset, Ocean, Forest, Neon, Halloween, Midnight, Candy, Gold, Yellow (all yellow, no particles).
+  (real `glassEffect` on macOS 26+, blur fallback), Sunset, Ocean, Forest, Neon, Halloween, Midnight, Candy, Gold, Yellow (all yellow, no particles), Jarvis (Dec 20: the Iron Man HUD look: cyan on
+  deep navy, a faint grid with a slow scan line and blinking readout dashes, particle kind `.hud`; "Jarvis theme", "Iron Man
+  mode", "Stark mode").
   Pick one with the theme row's → arrow in the open notch panel (tap the row to step, right-click for the list), menu → Theme,
   or by voice ("Christmas theme", "next theme", also "switch to Christmas mode", "liquid glass mode": with "mode" only a
   theme's name counts; `Theme.spoken`, no model turn). The brain and the phone set it with `/prefs?theme=<id>` (persona
