@@ -1099,6 +1099,18 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Eyes' window swipe and ⌃←/⌃→ fire it directly (`go` / `lead`, back after 0.67 s). `activeSpaceDidChange` is the fallback
   (Mission Control etc.) and is skipped when a swipe already led. Desktop order comes from private `CGSCopyManagedDisplaySpaces`.
   Test: `curl '127.0.0.1:8180/dash?slow=4'` (slow motion).
+- **Desktop widget (`Widget/OllieWidget.swift`, `Sources/DesktopWidget.swift`):** a WidgetKit widget (small/medium/large)
+  built by build.sh into `Ollie.app/Contents/PlugIns/OllieWidget.appex` (sandboxed + network client, ad-hoc signed before
+  the app; bundle id `local.ollie.agent.widget`). It reads `GET 127.0.0.1:8180/widget` (`DesktopWidget.snapshot`: state,
+  task + step + start time while working, last ask/reply, the last 6 chat lines, model · effort, the orb's colors for the
+  state in the current theme, `Multitask.backgroundJobs` lines with the emoji dropped, open questions) and draws a plain
+  dark card; the still orb (OrbView's core sphere) is the only color. Ollie calls `WidgetCenter.reloadTimelines` when what
+  it shows changes (busy/idle, a new ask or reply, Fn held, jobs/theme/model looked at every 20 s; ≥ 2 s apart); the
+  timeline holds one entry a minute so "4 min ago" stays right. Buttons are links: `ollie://widget/talk` (tap to talk, tap
+  again to send, like the notch orb; the small size's whole face), `/stop`, `/show` (Info.plist CFBundleURLTypes,
+  `AppDelegate.openURL`); opening Ollie again while it runs shows the panel (`applicationShouldHandleReopen`). Ollie off →
+  "Ollie is off, click to open it". Add it: right-click the desktop → Edit Widgets → search "Ollie". Main build only
+  (Ollie Local has no widget). Not yet seen on a real desktop when built (Dec 20): rendered offscreen only.
 - **Done ring (`DoneRing`, in `Sources/DoneRing.swift`):** when a task that used a tool finishes (not chat-only replies,
   errors, stopped tasks or Become Ollie box answers; `Ollie.didWork`), a small themed orb pops in just under the notch
   (below the open panel if it's open), a ring sweeps around it, flashes outward, and it pops away after ~2 s. Click-through,
@@ -1209,6 +1221,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/Tracker.swift`: live window capture + Vision (hands, fingers, faces, bodies) for `/track` and `/look`.
 - `Sources/IdleBuddy.swift`: the idle orb with a face that plays in the line under the notch.
 - `Sources/DoneRing.swift`: the "task done" orb ring pop-up under the notch.
+- `Widget/`: the desktop widget (WidgetKit extension: `OllieWidget.swift`, Info.plist, entitlements). `Sources/DesktopWidget.swift`: its `/widget` data, reloads and `ollie://widget/…` links.
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
 - `Sources/ClaudeCard.swift`: the "Sent to Claude" window (the prompt that went out, then Claude's progress and reply).
 - `Sources/ClaudeJobs.swift`: jobs handed to the Claude app (`/claude/*` endpoints, background follow-up, spoken status).

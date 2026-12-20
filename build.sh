@@ -24,6 +24,15 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/kokoro_server.py Resources/install_kokoro.sh Resources/claude_chat.py Resources/messages.py Resources/notifications.py Resources/gmail_watch.py Resources/send_message.py Resources/etrade_page.py Resources/find_file.py Resources/cua_cursor_proxy.py Resources/power_guard.py Resources/allow_pmset.sh "$APP/Contents/Resources/"
 cp -R Resources/avatar "$APP/Contents/Resources/avatar"   # daily welcome page + 3D head (head data lives in App Support)
 
+echo "==> desktop widget"
+# WidgetKit extension (Widget/): reads 127.0.0.1:8180/widget. Sandboxed (WidgetKit requires it), signed before the app.
+WX="$APP/Contents/PlugIns/OllieWidget.appex"
+mkdir -p "$WX/Contents/MacOS"
+swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -parse-as-library -application-extension \
+  Widget/*.swift -o "$WX/Contents/MacOS/OllieWidget"
+cp Widget/Info.plist "$WX/Contents/Info.plist"
+codesign --force --sign - --identifier local.ollie.agent.widget --entitlements Widget/OllieWidget.entitlements "$WX"
+
 echo "==> signing (ad-hoc)"
 # Identifier-based requirement: rebuilds keep the same identity, so macOS keeps the Accessibility/Mic grants.
 codesign --force --sign - --identifier local.ollie.agent -r='designated => identifier "local.ollie.agent"' "$APP"

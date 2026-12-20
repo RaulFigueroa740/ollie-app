@@ -6869,6 +6869,9 @@ final class ScreenServer {
             // How Ollie looks, moves and feels (Sources/Prefs.swift): no query lists them; ?key=value changes them.
             text = Prefs.http(Self.query(path))
             if text.hasPrefix("error:") { status = "400 Bad Request" }
+        case "/widget":
+            // What the desktop widget shows (Sources/DesktopWidget.swift, Widget/): JSON.
+            text = DesktopWidget.http()
         case "/done":
             // The "task done" orb ring under the notch; for testing.
             DoneRing.shared.pop()
@@ -7029,6 +7032,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     let fnWatcher = FnKeyWatcher()
     var isShown: Bool { panel.isVisible && Ollie.shared.revealed }
 
+    func applicationWillFinishLaunching(_ n: Notification) {
+        // ollie://widget/talk|stop|show: the desktop widget's buttons (DesktopWidget.swift).
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(openURL(_:reply:)),
+                                                     forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+    }
+
+    @objc func openURL(_ e: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        guard let s = e.paramDescriptor(forKeyword: keyDirectObject)?.stringValue, let url = URL(string: s) else { return }
+        DesktopWidget.shared.handle(url: url)
+    }
+
+    /// Opened again while running (Finder, Spotlight, a tap on the desktop widget): show the panel.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        Ollie.shared.show()
+        return false
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
         signal(SIGPIPE, SIG_IGN) // a dead Claude process must never take Ollie down
         ScreenServer.shared.start() // lets the agent put cards, text and animations on screen
@@ -7041,6 +7061,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         PhoneLink.shared.start()    // the iPhone app (ios/) talks to Ollie here, over Tailscale
         Watchdog.start()            // reopens Ollie after a crash, so the phone link comes back (PhoneLink.swift)
+        DesktopWidget.shared.start() // keeps the desktop widget (Widget/) current
         olog("launch; accessibility trusted=\(FnKeyWatcher.trusted), input monitoring=\(CGPreflightListenEventAccess())")
 
         panel = OlliePanel(contentRect: NSRect(origin: .zero, size: fullSize),
