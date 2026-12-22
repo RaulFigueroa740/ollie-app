@@ -644,6 +644,18 @@ final class ClaudeMode {
             return true
         }
 
+        // "Cancel that message", "clear the box", "stop all the Claude chats" ("stop Claude" itself is just below).
+        if let ask = ClaudeControl.parse(raw.joined(separator: " "), inClaude: true), ask != .stop(nil) {
+            q.async {
+                let r = ClaudeControl.run(ask)
+                DispatchQueue.main.async {
+                    if r.ok, !ClaudeApp.canStop() { self.claudeWorking = false; self.o.state = .idle }
+                    self.say(r.text, listen: false)
+                }
+            }
+            return true
+        }
+
         // "Stop Claude" / "interrupt".
         if ["stop claude", "stop cloud", "interrupt", "interrupt claude", "interrupt it"].contains(s) { interruptClaude(); return true }
 

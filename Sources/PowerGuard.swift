@@ -54,9 +54,11 @@ enum PowerGuard {
 
     /// For Ollie Local, which runs its tools itself: the same check. `tool`/`input` are Claude Code's names
     /// (`LocalBridge.asClaudeTool`). nil = allowed, else why it's blocked.
-    static func check(tool: String, input: [String: Any]) -> String? {
+    /// `strict`: a guard that can't run refuses (power items in menus), instead of letting the call through.
+    static func check(tool: String, input: [String: Any], strict: Bool = false) -> String? {
+        let broken: String? = strict ? "Ollie's power guard couldn't run, so this isn't done." : nil
         guard FileManager.default.fileExists(atPath: script),
-              let body = try? JSONSerialization.data(withJSONObject: ["tool_name": tool, "tool_input": input]) else { return nil }
+              let body = try? JSONSerialization.data(withJSONObject: ["tool_name": tool, "tool_input": input]) else { return broken }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         p.arguments = ["-I", "-S", script, saidPath]
@@ -64,11 +66,12 @@ enum PowerGuard {
         p.standardInput = inp
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return nil }
+        do { try p.run() } catch { return broken }
         inp.fileHandleForWriting.write(body)
         try? inp.fileHandleForWriting.close()
         let data = out.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
+        if p.terminationStatus != 0, let broken { return broken }
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let h = o["hookSpecificOutput"] as? [String: Any], h["permissionDecision"] as? String == "deny" else { return nil }
         return h["permissionDecisionReason"] as? String ?? "Blocked by Ollie's guard."

@@ -500,7 +500,7 @@ enum ClaudeApp {
                 Thread.sleep(forTimeInterval: 0.25)
             }
             guard let box else { return nil }
-            if attempt == 0 { old = box.value.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if attempt == 0 { old = draftText(box) }
             // Focus the box first (no app comes forward): unfocused, the first set never landed (48 of 54 background
             // sends logged "didn't land (try 1)", ~1.5–3 s each, and then Send did nothing and Return had to send it).
             AXUIElementSetAttributeValue(box.el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -539,18 +539,118 @@ enum ClaudeApp {
 
     /// Press the composer's Stop button (Claude is mid-turn). False if there's none.
     static func pressStop() -> Bool {
+        stopButton().map { press($0.el) } ?? false
+    }
+
+    /// The composer's own Stop: between the prompt box and the "Folder: … Model: …" row under it. Not further: a
+    /// background task in the side panel has a "Stop" too. (It was looked for in the first 8 elements only, and Claude
+    /// put "Talk to Claude" and "Dictate" in between: "stop Claude" found nothing, Dec 22.)
+    private static func stopButton() -> AXNode? {
         let pane = Array(region(snapshot(), "Primary pane"))
-        guard let box = pane.lastIndex(where: { $0.role == "AXTextArea" }),
-              let stop = pane[box...].prefix(8).first(where: { $0.role == "AXButton" && $0.name == "Stop" && $0.enabled }) else { return false }
-        return press(stop.el)
+        guard let box = pane.lastIndex(where: { $0.role == "AXTextArea" }) else { return nil }
+        return pane[box...].prefix(40)
+            .prefix { n in !["Folder:", "Environment:", "Branch:", "Model:"].contains { n.name.hasPrefix($0) } }
+            .first { $0.role == "AXButton" && $0.name == "Stop" && $0.enabled }
+    }
+
+    /// What's really typed in the prompt box. An empty box reports its hint ("⌘⏎ to queue") as its value.
+    private static func draftText(_ box: AXNode) -> String {
+        let v = box.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hint = (attr(box.el, "AXPlaceholderValue") as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return v == hint ? "" : v
+    }
+
+    /// The unsent draft in the open chat's prompt box ("" = empty, nil = no prompt box on screen).
+    static func draft() -> String? {
+        region(snapshot(), "Primary pane").last { $0.role == "AXTextArea" }.map(draftText)
+    }
+
+    /// The open chat is mid-turn (its composer has a Stop button).
+    static func canStop() -> Bool {
+        stopButton() != nil
+    }
+
+    /// Press Stop in the open chat and check it stopped. nil = there was no Stop button.
+    static func stopOpenChat() -> Bool? {
+        guard pressStop() else { return nil }
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.15)
+            if !canStop() { return true }
+        }
+        return false
+    }
+
+    /// Empty the open chat's prompt box, in the background. Returns what was in it; nil = it couldn't.
+    static func clearDraft() -> String? {
+        guard let box = region(snapshot(), "Primary pane").last(where: { $0.role == "AXTextArea" }) else { return nil }
+        let old = draftText(box)
+        if old.isEmpty { return "" }
+        func empty() -> Bool {
+            for _ in 0..<6 { Thread.sleep(forTimeInterval: 0.12); if draft() == "" { return true } }
+            return false
+        }
+        AXUIElementSetAttributeValue(box.el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        Thread.sleep(forTimeInterval: 0.05)
+        AXUIElementSetAttributeValue(box.el, kAXValueAttribute as CFString, "" as CFString)
+        if empty() { return old }
+        // The editor ignored that: ⌘A, Delete, to Claude's process only (nothing comes forward).
+        guard let pid = running?.processIdentifier else { return nil }
+        keyToPid(0x00, pid: pid, flags: .maskCommand)
+        keyToPid(0x33, pid: pid)
+        return empty() ? old : nil
+    }
+
+    /// Claude's own labels for taking a waiting message back (read from the app, Dec 22).
+    private static let removeQueued: Set<String> = ["remove queued message", "remove from queue", "discard queued message", "remove message"]
+    private static let recallQueued = "cancel and edit message"   // puts its text back in the prompt box
+
+    private static func queuedButtons() -> [AXNode] {
+        region(snapshot(), "Primary pane").filter {
+            let n = $0.name.lowercased()
+            return $0.role == "AXButton" && $0.enabled && (removeQueued.contains(n) || n.hasPrefix(recallQueued))
+        }
+    }
+
+    /// Take back messages in the open chat that Claude hasn't read yet: the newest, or all. Returns how many went.
+    static func cancelQueued(all: Bool) -> Int {
+        var gone = 0
+        if queuedButtons().isEmpty,   // the list can be folded
+           let show = region(snapshot(), "Primary pane").last(where: { $0.role == "AXButton" && $0.name.lowercased().hasPrefix("show queued") }) {
+            _ = press(show.el)
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        while gone < (all ? 20 : 1) {
+            let before = queuedButtons()
+            guard let b = before.last else { break }
+            let recall = b.name.lowercased().hasPrefix(recallQueued)
+            let hadDraft = !(draft() ?? "").isEmpty
+            guard press(b.el) else { break }
+            var went = false
+            for _ in 0..<16 where !went {
+                Thread.sleep(forTimeInterval: 0.15)
+                let nodes = snapshot()
+                // "Discard queued message?" / "Remove queued message?": yes, that's what was asked.
+                if nodes.contains(where: { ($0.role == "AXStaticText" ? $0.value : $0.name).lowercased().hasSuffix("queued message?") }),
+                   let ok = nodes.last(where: { $0.role == "AXButton" && $0.enabled && ["Discard", "Remove"].contains($0.name) }) {
+                    _ = press(ok.el)
+                    continue
+                }
+                went = queuedButtons().count < before.count
+            }
+            guard went else { break }
+            gone += 1
+            // It came back as a draft; it was to be cancelled, so empty the box (never over a draft you had there).
+            if recall && !hadDraft { Thread.sleep(forTimeInterval: 0.2); _ = clearDraft() }
+        }
+        return gone
     }
 
     /// A key straight to one app's process: it needn't be in front, and nothing else gets it.
-    private static func keyToPid(_ code: CGKeyCode, pid: pid_t) {
+    private static func keyToPid(_ code: CGKeyCode, pid: pid_t, flags: CGEventFlags = []) {
         let src = CGEventSource(stateID: .privateState)
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: src, virtualKey: code, keyDown: down) else { continue }
-            e.flags = []
+            e.flags = flags
             e.postToPid(pid)
             Thread.sleep(forTimeInterval: 0.02)
         }
@@ -852,6 +952,14 @@ final class ClaudeWatcher {
         if blocks.contains(where: { $0["type"] as? String == "tool_result" }) { return nil }
         let t = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined(separator: "\n")
         return t.isEmpty ? nil : t
+    }
+
+    /// When the running turn's prompt was sent (nil: not in the part of the transcript that was read).
+    static func turnStarted(_ url: URL) -> Date? {
+        guard let t = tail(url).last(where: { promptText($0) != nil })?["timestamp"] as? String else { return nil }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.date(from: t) ?? ISO8601DateFormatter().date(from: t)
     }
 
     static func findSession(containing prompt: String, since: Date) -> URL? {

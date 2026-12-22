@@ -47,5 +47,5 @@ pkill -x "$EXE" 2>/dev/null || true
 for _ in $(seq 1 50); do pgrep -x "$EXE" >/dev/null 2>&1 || break; sleep 0.1; done
 rm -rf "$HOME/Applications/$NAME.app"
 cp -R "$APP" "$HOME/Applications/$NAME.app"
-if [ "$WAS_RUNNING" = 1 ]; then open "$HOME/Applications/Ollie Local.app" || { sleep 1; open "$HOME/Applications/Ollie Local.app"; }; echo "reopened Ollie Local"; fi
+if [ "$WAS_RUNNING" = 1 ]; then open -g "$HOME/Applications/Ollie Local.app" || { sleep 1; open -g "$HOME/Applications/Ollie Local.app"; }; echo "reopened Ollie Local"; fi
 echo "done: $HOME/Applications/$NAME.app"

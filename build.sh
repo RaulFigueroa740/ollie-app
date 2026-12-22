@@ -46,5 +46,5 @@ pkill -x Ollie 2>/dev/null || true
 for _ in $(seq 1 50); do pgrep -x Ollie >/dev/null 2>&1 || break; sleep 0.1; done
 rm -rf "$HOME/Applications/Ollie.app"
 cp -R "$APP" "$HOME/Applications/Ollie.app"
-if [ "$WAS_RUNNING" = 1 ]; then open "$HOME/Applications/Ollie.app" || { sleep 1; open "$HOME/Applications/Ollie.app"; }; echo "reopened Ollie"; fi
+if [ "$WAS_RUNNING" = 1 ]; then open -g "$HOME/Applications/Ollie.app" || { sleep 1; open -g "$HOME/Applications/Ollie.app"; }; echo "reopened Ollie"; fi
 echo "done: $HOME/Applications/Ollie.app"

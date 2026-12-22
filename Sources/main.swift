@@ -1605,7 +1605,7 @@ final class AgentBridge {
 
     CLICKING (fast and right the first time; every extra look or retry is a 2-4 s step the user waits through)
     - Pick the fastest way that can't miss, in this order:
-      1. A keyboard shortcut or menu (hotkey, invoke_menu) when there is one.
+      1. A keyboard shortcut or menu (hotkey, invoke_menu) when there is one. A menu item by name: /menu (HANDS, below).
       2. You know the words on it: ONE call, no reading first: curl -s "localhost:8180/click?app=Safari&find=Sign+in" \
     (a space is +; curl refuses a bare space. Words with & ? # ' or accents: \
     curl -s localhost:8180/click -G --data-urlencode app=Safari --data-urlencode "find=Rock & Roll"). It finds the button, link, tab, checkbox, field or row by its label, presses it \
@@ -1631,6 +1631,36 @@ final class AgentBridge {
     - A click that didn't take: don't repeat it. /click already tried Accessibility, the real mouse and the keyboard and \
     looked again after each; read what it said, then look (/shot&around=x,y) and use &at=x,y. Never the same failing \
     click more than twice.
+
+    HANDS (menus, scrolling, typing, windows: anything the user can do with a mouse and keyboard, you can do)
+    - Each is one curl that does it, checks it and says what happened. In the background over Accessibility when the app \
+    allows it, else with the real mouse or keyboard. Same &app=, and + for spaces, as /click.
+      Menus: curl -s "localhost:8180/menu?app=Preview&path=File>Export…" (submenus: Format>Font>Bold; words may be partial). \
+    No path lists the menus, "path=File" lists what's in File, with (off) for greyed-out ones.
+      Scroll: curl -s "localhost:8180/scroll?app=Safari&dir=down" (up, down, left, right; &amount=2 = two screenfuls; \
+    &to=top or &to=bottom; &find=<words> brings those words into view; &at=x,y picks the part under that point, for a \
+    sidebar or a chat inside a window). It says when it's already at the end.
+      Type: curl -s "localhost:8180/type?app=Notes&into=Search&clear=1&enter=1" -d "the text" (into = the field's label or \
+    placeholder, left out = where the cursor is; clear=1 replaces what's there; enter=1 presses Return). It reads the \
+    field back. It never types into password or code fields: that's the user's.
+      Windows: curl -s "localhost:8180/window?app=Notes&do=left" (list, front, min, restore, full, unfull, left, right, top, \
+    bottom, fill, center, move with &x=&y=&w=&h=; &screen=monitor or &screen=mac; &window=<title words>).
+    - Several actions you already know, in one app or across apps: ONE /do call. Every step is checked, and it stops at \
+    the first one that fails and says which steps are done, so you never build on a step that didn't work:
+      curl -s localhost:8180/do --data-binary @- <<'JSON'
+      {"app":"Notes","steps":[{"open":"Notes"},{"menu":"File>New Note"},{"type":"Groceries"},{"see":"Groceries"},\
+    {"go":"https://example.com/form","app":"Safari"},{"type":"Raul","into":"Name"},{"click":"Next"},{"see":"Step 2"}]}
+      JSON
+      Steps: go (a URL, waits for the load), open (an app or a file), click (words, or "x,y"; nth, role, right, double as in \
+    /click), type (+ into, clear, enter), key ("cmd+s", "return"; + times), menu, scroll ("down", "top", or words to bring \
+    into view), window ("left", …), wait (seconds), see (these words must show up; + timeout in seconds, 6 by default), gone \
+    (they must go away). "app" on a step switches to that app for the steps after it. "optional":true = carry on if it fails \
+    (a popup that may not be there).
+    - Put a see or gone after every step that matters (saved, sent, opened, next page): that's the check, with no extra look. \
+    Never sleep. When it stops, fix that step and send only the steps that are left.
+    - /do stops before a button that pays, buys, orders, subscribes or moves money, and before a sign-in. That's SAFETY, \
+    not an error to get around: ask the user first.
+    - Don't tell the user you can't click, scroll, type or use a menu in some app before you've tried these.
 
     BEFORE YOU SAY IT'S NOT THERE (Dec 18: you told the user a notification was gone, twice, while it sat on screen)
     - Never say something isn't on screen, is gone, slid away, doesn't exist or can't be found after one look. One \
@@ -1894,7 +1924,8 @@ final class AgentBridge {
       curl -s localhost:8180/input --data-binary @- <<'JSON'
       {"app":"Safari","actions":[{"click":[640,410]},{"drag":[[500,600],[500,400]],"ms":250},{"key":"space"},{"key":"right","hold":600},{"keys":"cmd+r"},{"type":"hello"},{"wait":300}]}
       JSON
-      Also {"down":"w"} / {"up":"w"} to hold a key across actions, "button":"right", "count":2 (double-click), "after":ms. \
+      {"scroll":[0,600],"at":[640,410]} turns the wheel over that spot (points; positive = down, right). \
+    Also {"down":"w"} / {"up":"w"} to hold a key across actions, "button":"right", "count":2 (double-click), "after":ms. \
     Use it whenever a cua-driver click says "effect not verified" or nothing changes: games, canvases, video players, drag-and-drop.
     - Wait instead of guessing with sleep: curl -s "localhost:8180/wait?app=Safari&timeout=100" returns once the window \
     changes and then holds still (the other player moved), or, in a browser, once a page that's loading has loaded \
@@ -1969,6 +2000,8 @@ final class AgentBridge {
       - [ ] <step>
       - [ ] <step>
       Done when: <how you'll know>
+      Work through it with /do (HANDS): one call per stretch you can plan ahead, across apps too, each ending in a see or \
+    gone that proves that stretch worked. Look again only where the next step depends on what's there.
       Tick each step (- [x]) once you've seen it work; add steps when you find more to do. A new big job gets a fresh file.
     - While that file has open steps (or its Until time hasn't come), the job isn't over when you stop to talk: Ollie \
     sends you "[Keep going …]" and you carry on from the next open step. So don't end a turn to report progress; keep \
@@ -2232,6 +2265,14 @@ final class AgentBridge {
     asks something, or needs permission (and then listens for their answer).
     - "Is Claude done?", "what's Claude doing?", "how are my Claude jobs?": curl -s localhost:8180/claude/status \
     (every job and every busy chat). "What did Claude say?" or anything about its reply: curl -s "localhost:8180/claude/status?full=1".
+    - Stop Claude ("stop Claude", "stop the fern chat", "stop all my Claude chats"): curl -s "localhost:8180/claude/stop" \
+    (the likeliest running one), ?chat=<title or project words>, or ?chat=all. It says what it stopped and what still runs. \
+    Stop only the chats the user means; all of them only when they said all.
+    - Take a message back ("cancel what I sent Claude", "unsend that"): curl -s "localhost:8180/claude/cancel" (&chat= as above, \
+    ?all=1 every waiting message). Not read yet: it's removed. Just started on: that turn is stopped. Already answered: it \
+    can't be unsent, and it says so; pass that on honestly. Empty Claude's prompt box: curl -s "localhost:8180/claude/clear".
+    - Anything else in the Claude app (a button, a menu, a setting, scrolling) that no /claude call covers: use /click, /menu \
+    and /scroll with app=Claude like any other app.
     - Projects and recent chats: curl -s localhost:8180/claude/projects. Model or effort of the open chat: \
     curl -s "localhost:8180/claude/model?model=Sonnet&effort=high". A permission card: curl -s "localhost:8180/claude/permission?allow=1" \
     (allow=0 denies, &always=1 always allows).
@@ -2968,6 +3009,11 @@ final class AgentBridge {
                 if cmd.contains(port + "/wait") { return ("hourglass", "Waiting for the screen") }
                 if cmd.contains(port + "/input") { return ("keyboard", "Using the keyboard and mouse") }
                 if cmd.contains(port + "/click") { return ("cursorarrow.click", "Clicking") }
+                if cmd.contains(port + "/do") && !cmd.contains(port + "/done") { return ("list.bullet.rectangle", "Working through the steps") }
+                if cmd.contains(port + "/menu") { return ("filemenu.and.selection", "Using the menu") }
+                if cmd.contains(port + "/scroll") { return ("arrow.up.and.down", "Scrolling") }
+                if cmd.contains(port + "/type") { return ("keyboard", "Typing") }
+                if cmd.contains(port + "/window") { return ("macwindow", "Arranging the window") }
                 if cmd.contains(port + "/go?") { return ("safari", "Opening the page") }
                 if cmd.contains(port + "/notify") { return ("bell", "Checking notifications") }
                 if cmd.contains(port + "/find") { return ("magnifyingglass", "Looking everywhere") }
@@ -2987,6 +3033,8 @@ final class AgentBridge {
                 if cmd.contains("send_message.py") { return ("paperplane", "Sending your text") }
                 if cmd.contains("messages.py") { return ("message", "Reading your messages") }
                 if cmd.contains(port + "/claude/watch") { return ("bell", "Keeping an ear on Claude") }
+                if cmd.contains(port + "/claude/stop") { return ("stop.circle", "Stopping Claude") }
+                if cmd.contains(port + "/claude/cancel") || cmd.contains(port + "/claude/clear") { return ("eraser", "Taking it back from Claude") }
                 if cmd.contains(port + "/claude") { return ("paperplane", "Talking to Claude") }
                 if cmd.contains(port + "/say") { return ("bell", "Setting a reminder") }
                 if cmd.contains(port + "/question") {
@@ -3789,6 +3837,8 @@ final class Ollie: ObservableObject {
             if agent.isRunning { sayAside(line) } else { announce(line) }
             return
         }
+        // "Stop the Vega chat in Claude", "unsend that Claude message", "clear Claude's box" (Sources/ClaudeControl.swift).
+        if !ClaudeMode.shared.active, let ask = ClaudeControl.parse(text) { claudeControl(ask, text); return }
         // "Stop Claude", "stop playing", "stop, but keep watching": one job, not everything (Sources/Multitask.swift).
         if !ClaudeMode.shared.active, let one = Multitask.stopOne(words), stopOne(one, text) { return }
         // A stop beats everything else (but Claude mode has its own stop words: there "stop" hushes or leaves).
@@ -3989,6 +4039,19 @@ final class Ollie: ObservableObject {
         if busy { sayAside(r.line) } else { announce(r.line) }
     }
 
+    /// Stop a Claude chat, take a message back or clear its prompt box, with no model turn; Ollie's own task goes on.
+    func claudeControl(_ ask: ClaudeControl.Ask, _ text: String) {
+        userSaid(text)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let r = ClaudeControl.run(ask)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.quickDone.append("\(r.ok ? "did" : "tried") this in Claude when I said \"\(text)\": \(r.text)")
+                if self.agent.isRunning { self.sayAside(r.text) } else { self.announce(r.text) }
+            }
+        }
+    }
+
     /// Stop one job and leave the rest (Ollie's task included). False = not handled here (falls through).
     private func stopOne(_ what: Multitask.Stop, _ text: String) -> Bool {
         let aside = { [weak self] (line: String) in
@@ -3997,15 +4060,7 @@ final class Ollie: ObservableObject {
         }
         switch what {
         case .claude:
-            guard let j = ClaudeJobs.shared.jobs.last(where: { !$0.finished }) else { return false }
-            userSaid(text)
-            olog("stop one: Claude's \(j.name)")
-            let title = j.title
-            DispatchQueue.global(qos: .userInitiated).async {
-                if !title.isEmpty { ClaudeApp.show(chat: title) }
-                let ok = ClaudeApp.pressStop()
-                DispatchQueue.main.async { aside(ok ? "Stopped Claude." : "Claude isn't mid-reply.") }
-            }
+            claudeControl(.stop(nil), text)
             return true
         case .play:
             guard Play.shared.isRunning else { return false }
@@ -6816,6 +6871,20 @@ final class ScreenServer {
             } catch {
                 status = "400 Bad Request"; text = "error: \(error.localizedDescription)"
             }
+        case "/menu", "/scroll", "/type", "/window", "/do":
+            // Menus, scrolling, typing into a named field, arranging windows, and many checked steps in one call (Sources/Hands.swift).
+            let q = Self.query(path)
+            do {
+                switch route {
+                case "/menu": text = try Hands.menu(q["app"] ?? "", Hands.splitPath(q["path"] ?? ""))
+                case "/scroll": text = try Hands.scroll(q)
+                case "/type": text = try Hands.type(q["text"] ?? String(decoding: body, as: UTF8.self), q)
+                case "/window": text = try Hands.window(q)
+                default: text = try Hands.batch(body)
+                }
+            } catch {
+                status = "400 Bad Request"; text = "error: \(error.localizedDescription)"
+            }
         case "/play":
             // The reflex loop for real-time games (Sources/Play.swift).
             (status, text) = Play.http(method, path, body)
@@ -6849,7 +6918,7 @@ final class ScreenServer {
             (status, text) = ClaudeJobs.shared.http(method, path, body)
         default:
             status = "404 Not Found"
-            text = "use POST /show, /point, /draw, /game, /track, /input, /play, /video, /clear, GET /look, /shot, /find, /wait, /page, /youtube, /pick, /copy, /record, /journal, /post, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
+            text = "use POST /show, /point, /draw, /game, /track, /input, /do, /type, /play, /video, /clear, GET /menu, /scroll, /window, /look, /shot, /find, /wait, /page, /youtube, /pick, /copy, /record, /journal, /post, /eyes, /become, /sidechat, /reporter, /stock, /welcome, or /claude/send, /claude/status"
         }
         let out = text + "\n"
         let resp = "HTTP/1.1 \(status)\r\nContent-Type: text/plain\r\nContent-Length: \(out.utf8.count)\r\nConnection: close\r\n\r\n\(out)"
@@ -7053,6 +7122,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         Kokoro.shared.warmUp()
         showAnimated()
         Welcome.shared.watch()   // once a day: the 3D head + today's to-do list, until you say "ready"
+        // Being opened gives Ollie the keyboard, though the app you were in still looks like the front one: give it back
+        // (not while the welcome screen is up: it takes keys).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            guard !Welcome.shared.active, let front = NSWorkspace.shared.menuBarOwningApplication?.processIdentifier else { return }
+            DispatchQueue.global().async { RealInput.giveBackKeyboard(to: front) }
+        }
     }
 
     private var shownBeforeFn = false
@@ -7615,6 +7690,8 @@ if CommandLine.arguments.contains("--reply-test") {
 }
 // `Ollie --hearing-test [--history]`: check the speech-slip fixes (`Hearing`); --history replays every past ask.
 if CommandLine.arguments.contains("--hearing-test") { exit(Hearing.selfTest(history: CommandLine.arguments.contains("--history")) ? 0 : 1) }
+if CommandLine.arguments.contains("--claude-control-test") { exit(ClaudeControl.selfTest() ? 0 : 1) }
+if CommandLine.arguments.contains("--hands-test") { exit(Hands.selfTest() ? 0 : 1) }
 if CommandLine.arguments.contains("--multitask-test") { exit(Multitask.selfTest() ? 0 : 1) }
 if CommandLine.arguments.contains("--questions-test") { exit(Questions.selfTest() ? 0 : 1) }
 // `Ollie --youtube-test [--online]` ("play X on YouTube" matching; --online runs one real search), `--page-test` (/page's text helpers).

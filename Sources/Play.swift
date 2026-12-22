@@ -123,6 +123,10 @@ enum RealInput {
                 d.keyboardSetUnicodeString(stringLength: p.count, unicodeString: p.baseAddress)
                 u.keyboardSetUnicodeString(stringLength: p.count, unicodeString: p.baseAddress)
             }
+            // Said outright: right after a posted ⌘ shortcut the system still counts ⌘ as down, and these inherited it, so
+            // the words went in as shortcuts (a lost line at best, ⌘W or ⌘Q at worst; Dec 22).
+            lock.lock(); let held = heldFlags; lock.unlock()
+            d.flags = held; u.flags = held
             d.post(tap: .cghidEventTap)
             u.post(tap: .cghidEventTap)
             usleep(useconds_t(perCharMs * 1000))
@@ -140,6 +144,19 @@ enum RealInput {
         let t: CGEventType = dragging?.drag ?? .mouseMoved
         CGEvent(mouseEventSource: src, mouseType: t, mouseCursorPosition: p, mouseButton: dragging?.cg ?? .left)?
             .post(tap: .cghidEventTap)
+    }
+
+    /// The scroll wheel over `p`, in points (dy < 0 = down the page), in small bites like a trackpad.
+    static func wheel(dx: Double, dy: Double, at p: CGPoint) {
+        let big = max(abs(dx), abs(dy))
+        let n = max(1, min(80, Int((big / 120).rounded(.up))))
+        let sx = max(-3000, min(3000, dx / Double(n))), sy = max(-3000, min(3000, dy / Double(n)))
+        for _ in 0..<n {
+            guard let e = CGEvent(scrollWheelEvent2Source: src, units: .pixel, wheelCount: 2, wheel1: Int32(sy), wheel2: Int32(sx), wheel3: 0) else { return }
+            e.location = p
+            e.post(tap: .cghidEventTap)
+            usleep(8_000)
+        }
     }
 
     static func button(_ b: Button, down: Bool, at p: CGPoint, clickCount: Int = 1) {
@@ -200,6 +217,7 @@ enum RealInput {
     @discardableResult
     static func front(pid: pid_t, title: String? = nil) -> Bool {
         guard pid > 0 else { return true }
+        giveBackKeyboard(to: pid)
         // Already in front: nothing to wait for (it used to sleep 120 ms on every /input anyway).
         if (title ?? "").isEmpty, onMain({ NSWorkspace.shared.frontmostApplication?.processIdentifier }) == pid { return true }
         onMain { _ = NSRunningApplication(processIdentifier: pid)?.activate() }
@@ -213,6 +231,26 @@ enum RealInput {
             usleep(50_000)
         }
         return false
+    }
+
+    /// Ollie's panels can hold the keyboard while another app still counts as the front one (after Ollie is opened or
+    /// restarted, or while its type box has focus). Every posted key then went to Ollie's own panel and the front app got
+    /// none (Dec 22). Hands the keyboard to `pid`; true if Ollie had it.
+    @discardableResult
+    static func giveBackKeyboard(to pid: pid_t) -> Bool {
+        func held() -> Bool { onMain { NSApp?.isActive == true || NSApp?.keyWindow != nil } }
+        guard pid != getpid(), held() else { return false }
+        onMain {
+            NSApp.deactivate()
+            if let t = NSRunningApplication(processIdentifier: pid) { NSApp.yieldActivation(to: t); _ = t.activate(from: .current, options: []) }
+        }
+        usleep(120_000)
+        if held() {   // a non-activating panel stays key through that: only leaving the screen for a moment lets go
+            onMain { if let w = NSApp.keyWindow { w.orderOut(nil); w.orderFrontRegardless() } }
+            usleep(80_000)
+        }
+        olog("keyboard: given back to the front app\(held() ? " (still held)" : "")")
+        return true
     }
 }
 
@@ -579,11 +617,17 @@ enum InputRunner {
                 guard RealInput.key(k, down: false) else { throw fail("unknown key \"\(k)\"") }
                 down.remove(k)
             } else if let s = a["type"] as? String {
+                if let f = Hands.focused(), Hands.passwordField(f) { throw fail(Hands.passwordWhy) }
                 RealInput.type(s)
+            } else if let d = (a["scroll"] as? [Any])?.compactMap({ ($0 as? NSNumber)?.doubleValue }), d.count == 2 {
+                // {"scroll":[dx,dy],"at":[x,y]}: points, dy > 0 = down the page.
+                let p = point(a["at"]) ?? CGEvent(source: nil)?.location ?? .zero
+                if a["at"] != nil { RealInput.move(p); usleep(20_000) }
+                RealInput.wheel(dx: -d[0], dy: -d[1], at: p)
             } else if let ms = (a["wait"] as? NSNumber)?.doubleValue {
                 usleep(useconds_t(max(0, min(30_000, ms)) * 1000))
             } else {
-                throw fail("unknown action \(a.keys.sorted()); use click, drag, move, key, keys, down, up, type or wait")
+                throw fail("unknown action \(a.keys.sorted()); use click, drag, move, scroll, key, keys, down, up, type or wait")
             }
             done += 1
             if let ms = (a["after"] as? NSNumber)?.doubleValue { usleep(useconds_t(max(0, min(30_000, ms)) * 1000)) }

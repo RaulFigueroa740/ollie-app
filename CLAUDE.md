@@ -194,6 +194,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `./build.sh`, which restarts Ollie and kills its own turn): Write/Edit into `~/ollie` or the installed apps, and Bash
   that both names them and writes (build.sh, swiftc, sed -i, >, cp/mv/rm, git commit/push…) are denied with "send it to
   Claude in the ollie project"; reading stays fine. Persona says the same (owner-only line). Now 88 test cases.
+  Dec 22: any `>` counted as writing, so `2>/dev/null` blocked plain searches of `~/ollie` and Ollie's own bundled helpers
+  (find_file.py lives in Ollie.app); a redirect now counts only when its file is Ollie's (`SELF_REDIRECT`, or a relative file
+  after `cd ~/ollie`). "Take every single app off my screen" counts as asking to close. 105 test cases.
   **Sleep settings are not power actions** (Dec 18: the Mac had `disablesleep 1`, and "pmset repeat wakeorpoweron
   MTWRFSU 08:00:00" was blocked as a scheduled shutdown, so Ollie couldn't turn sleep back on or set a wake). The guard
   now blocks only schedules/repeats that name sleep/shutdown/restart; wake/poweron/wakeorpoweron and cancels pass, and
@@ -545,6 +548,22 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   `showCursorAsync` run on their own queue, add no waits, and skip anything not really on screen (the spot's owner
   must be the element's app, `ownerAt`), so Claude on another desktop or a full-screen Safari's hidden toolbar
   don't pull the cursor somewhere wrong. Quick paths (open/close an app) have no element and still show none.
+- **Everyday GUI work and multi-step jobs (`Hands`, `Sources/Hands.swift`; persona HANDS):** Dec 22, Raul: "Ollie is too
+  limited … click little buttons, navigate menus and windows, scroll, click anywhere, type, press keys", "harder multi-step
+  tasks across apps, with checks along the way". Before, only `/click` had a fast checked path. Each is one call:
+  `GET /menu?app=&path=File>Export…` (menu bar over AX, no pointer; no/partial path lists what's there; exact name, then
+  prefix, then contains) · `GET /scroll?app=&dir=|to=top|bottom|find=<words>[&amount=][&at=x,y]` (`AXScrollToVisible` for words;
+  the scroll bar's AXValue; else the app comes forward and real wheel events go to it, pointer put back) ·
+  `POST /type?app=[&into=<label>][&clear=1][&enter=1]` (focus over AX, type, read the field back) ·
+  `GET /window?app=&do=list|front|min|restore|full|unfull|left|right|top|bottom|fill|center|move[&screen=]` ·
+  `POST /do {"app","steps":[…]}`: go/open/click/type/key/menu/scroll/window/wait plus the checks `see`/`gone` (AX, then
+  OCR), a different `app` per step, `optional`. The whole list is checked before step 1; it stops at the first failure
+  with a numbered report and at Ollie's stop (`Shot.waitGen`). `/input` also takes `{"scroll":[dx,dy],"at":[x,y]}`.
+  **Protected in code, not only in the persona:** `/type` and `/input` never type while a password or code field has the
+  keyboard (`Hands.passwordField`: `AXSecureTextField` or its label); `/menu` and `/click` ask the power guard before the Apple
+  menu's Sleep/Restart/Shut Down/Lock/Log Out (`powerRefusal`; `/click` could press them unchecked before) and the close rule for
+  Close/Quit items and ⌘W/⌘Q in /do; `/do` stops before pay/buy/order/subscribe/transfer and sign-in buttons (`batchStop`),
+  so the ask comes first. Test: `Ollie --hands-test` (labels, rules, geometry; presses nothing).
 - **Looking everywhere before "it's not there" (`Seek`, `Sources/Seek.swift`; persona BEFORE YOU SAY IT'S NOT THERE):**
   Dec 18: "hit X on that agent call notification" → `/notify?press=Close&match=agent+call` said "no notification is on
   screen" and the brain told the user (twice) it had slid away. It was a pill drawn by another app's own floating window
@@ -895,6 +914,15 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   "Tell Me When a Claude Chat Asks Something", `/prefs?claudeQuestions=off`. `ClaudeWatcher` now parses a transcript once
   per change (it re-read up to 6 MB every 0.8 s). Verified Dec 18: a made-up chat with a pending AskUserQuestion was said
   ~7 s after it appeared; a real chat's closing question was said.
+- **Stopping Claude and taking a message back (`ClaudeControl`, `Sources/ClaudeControl.swift`):** Dec 22, his ask. Spoken with no
+  model ("stop Claude", "stop the fern Claude chat", "stop all the Claude chats", "cancel the message I sent Claude", "unsend
+  that Claude message", "clear Claude's box"; bigger asks with and/then/… go to the brain; in Claude mode Claude needn't be
+  named) and `GET /claude/stop|cancel|clear[?chat=<words>|all][&all=1]`. *Stop* presses the chat's Stop button over AX; no name =
+  the open chat if it's running, else the newest one Ollie sent, else the first running one. *Cancel*: a message still
+  queued is removed; a turn that began < 3 min ago is stopped; longer work is left alone and says "say stop Claude"; an
+  answered message can't be unsent. *Clear* empties the prompt box (the text is kept in Ollie's chat). Claude stays in the
+  background and the chat that was open is put back. The empty box's AXValue is its placeholder ("⌘⏎ to queue"), so drafts
+  are read with `ClaudeApp.draftText`. Test: `Ollie --claude-control-test` (phrases and picking; presses nothing).
 - **Watching chats you started (`ClaudeJobs.watch`):** "let me know when Claude replies" (handled locally in
   `ClaudeJobs.handle`, no model) or `GET /claude/watch[?chat=current|<title words>]`: with no chat, every sidebar chat whose
   status is Running/Needs…, else the open chat. Each is adopted as a job, so Ollie says "Claude's done. …" when it finishes;
@@ -1268,6 +1296,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/GameOverlay.swift`: games Ollie makes, played on screen (`/game`).
 - `Sources/Play.swift`: precise eyes and real hands (`/shot`, `/wait`, `/input`) and the `/play` reflex loop for games.
 - `Sources/Click.swift`: smart clicks (`/click`: Accessibility → real mouse → keyboard, each verified → screen text → everywhere) and notification/pill buttons (`/notify`).
+- `Sources/Hands.swift`: menus, scrolling, typing into a field, windows (`/menu`, `/scroll`, `/type`, `/window`) and checked multi-step runs (`/do`).
+- `Sources/ClaudeControl.swift`: stop Claude chats, cancel a sent message, clear Claude's prompt box (voice and `/claude/stop|cancel|clear`).
 - `Sources/WebLoad.swift`: page loads over Accessibility (`follow` after a click or open) and `/go` (open a page, return when loaded).
 - `Sources/Seek.swift`: looking everywhere (`/find`), close buttons by looking (✕ glyphs and shapes), the shared click ladder.
 - `Sources/Pointer.swift`: answers on screen (`/point`: note beside the window, highlights/circles/arrows on found text).

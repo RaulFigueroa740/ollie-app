@@ -181,7 +181,7 @@ final class ClaudeJobs {
               "or reopening Claude fixes it), then send again when they say."
     }
 
-    private static func openClaude() -> Bool {
+    static func openClaude() -> Bool {
         let sem = DispatchSemaphore(value: 0)
         var ok = false
         DispatchQueue.main.async { ClaudeApp.open(activate: false) { r in ok = r; sem.signal() } }
@@ -483,6 +483,16 @@ final class ClaudeJobs {
         f()
     }
 
+    /// These chats were stopped because the user said so: nothing left to announce about them. Main thread.
+    func stopped(_ titles: [String]) {
+        for j in jobs where !j.finished && titles.contains(j.title) {
+            j.watcher.stop()
+            j.state = .done("")
+            j.changed = Date()
+            if !j.card.isEmpty { ClaudeCard.shared.update(key: j.card, .done("Stopped.")) }
+        }
+    }
+
     // MARK: status
 
     /// Every job and every busy chat in Claude's sidebar, as text for the agent (and the card).
@@ -569,7 +579,7 @@ final class ClaudeJobs {
 
     // MARK: spoken commands (Claude mode off)
 
-    private static let claudeNames: Set<String> = ["claude", "claudes", "cloud", "clouds", "clawed", "claud", "clod", "clawd", "claw", "claws"]
+    static let claudeNames: Set<String> = ["claude", "claudes", "cloud", "clouds", "clawed", "claud", "clod", "clawd", "claw", "claws"]
 
     /// "Is Claude done?", and "allow"/"deny" while a job waits on a permission card. Returns true if handled.
     func handle(_ text: String) -> Bool {
@@ -676,6 +686,15 @@ final class ClaudeJobs {
             let r = ClaudeApp.setModel(mm, effort: ee)
             let ok = (mm == nil || r.model) && (ee == nil || r.effort)
             return (ok ? "200 OK" : "400 Bad Request", ok ? "set \([mm, ee].compactMap { $0 }.joined(separator: ", ")) on the open chat" : "error: couldn't change it in the model menu (model set: \(r.model), effort set: \(r.effort))")
+        case "/claude/stop", "/claude/cancel", "/claude/clear":
+            // Stop running chats, take back a message, empty the prompt box (Sources/ClaudeControl.swift).
+            let who = qy["chat"]?.trimmed
+            let all = who?.lowercased() == "all" || ["1", "true"].contains(qy["all"] ?? "")
+            let name = who.flatMap { $0.isEmpty || $0.lowercased() == "all" ? nil : $0 }
+            let ask: ClaudeControl.Ask = route == "/claude/stop" ? (all ? .stopAll : .stop(name))
+                : route == "/claude/cancel" ? .cancel(name, all: all) : .clear(name)
+            let r = ClaudeControl.run(ask)
+            return (r.ok ? "200 OK" : "400 Bad Request", (r.ok ? "" : "error: ") + r.text)
         case "/claude/permission":
             let allow = !["0", "false", "no", "deny"].contains((qy["allow"] ?? "1").lowercased())
             if let t = qy["chat"] { ClaudeApp.show(chat: t) }
@@ -683,7 +702,7 @@ final class ClaudeJobs {
             let ok = ClaudeApp.answerPermission(allow: allow, always: qy["always"] != nil)
             return ok ? ("200 OK", "\(allow ? "allowed" : "denied")\(card.map { ": \($0)" } ?? "")") : ("400 Bad Request", "error: no permission card on the open chat")
         default:
-            return ("404 Not Found", "use POST /claude/send, GET /claude/watch, /claude/status, /claude/projects, POST /claude/model, /claude/permission?allow=1")
+            return ("404 Not Found", "use POST /claude/send, GET /claude/watch, /claude/status, /claude/projects, POST /claude/model, /claude/permission?allow=1, /claude/stop?chat=, /claude/cancel?chat=, /claude/clear?chat=")
         }
     }
 }

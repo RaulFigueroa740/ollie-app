@@ -321,6 +321,19 @@ enum SmartClick {
         func ms() -> String { String(format: "%.2f s", Date().timeIntervalSince(t0)) }
         func pt(_ p: CGPoint) -> String { "\(Int(p.x)),\(Int(p.y))" }
 
+        // From /do: a batch never presses a pay or sign-in button (Hands.batchStop).
+        let batch = q["batch"] == "1"
+        if batch, !want.isEmpty, let why = Hands.batchStop(want) { return "error: " + why }
+        if batch, let p = at {
+            var under: AXUIElement?
+            AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(p.x), Float(p.y), &under)
+            if let u = under {
+                let el = pressableAncestor(u) ?? u
+                let label = [AXQ.str(el, kAXTitleAttribute), AXQ.str(el, kAXDescriptionAttribute)].first { !$0.isEmpty } ?? ""
+                if let why = Hands.batchStop(label) { return "error: " + why }
+            }
+        }
+
         // A plain point: real mouse, verified by looking at that spot again. With no app named, the app is whoever
         // owns the spot (a floating pill, a banner, another app's window), not the front app.
         if let p = at, want.isEmpty {
@@ -414,6 +427,8 @@ enum SmartClick {
                 return "would click \(what) in \(name)" + (center.map { " at \(pt($0))" } ?? " (no position)") + others
                     + " · found in \(ms())"
             }
+            if batch, let why = Hands.batchStop(label) { return "error: " + why }
+            if let why = Hands.powerRefusal(el, label, pid: run.processIdentifier) { return "error: " + why }
             if let c = center { showCursor(at: c) }
             var tried: [String] = []
             /// Did it take? The window's pixels and the app's windows/focus, then the spot itself (looked at again).
@@ -552,6 +567,8 @@ enum SmartClick {
             let c = CGPoint(x: h.rect.midX, y: h.rect.midY)
             let where_ = "\"\(h.label.prefix(60))\" in the \(h.source)"
             if dry { return "would click \(where_) at \(pt(c)) · found in \(ms())" }
+            if batch, let why = Hands.batchStop(h.label) { return "error: " + why }
+            if let el = h.el, let why = Hands.powerRefusal(el, h.label, pid: h.pid) { return "error: " + why }
             let (how, tried) = Seek.press(el: h.el, at: c, pid: h.pid, settle: settle)
             olog("click: \"\(want)\" found outside \(name.isEmpty ? "the front app" : name): \(h.source) → \(how.isEmpty ? "no change" : how)")
             let lead = run == nil ? "" : "it wasn't in \(name); "

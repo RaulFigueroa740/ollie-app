@@ -304,7 +304,7 @@ SPLIT = {   # "turn my computer off", "put my Mac to sleep", "shut my laptop dow
 }
 # Words that mean the user is asking to close something (any app, window, tab, game or overlay).
 CLOSE_WORDS = (r"\b(?:clos\w*|cloth\w*|still\s+(?:open|up|there|running)|quit\w*|exit\w*|kill\w*|shut\w*|stop\w*|end|clear\w*|clean\w*|tid\w*|rid|hide|remove|"
-               r"turn\w*\s+(?:\w+\s+)?off|take\s+(?:\w+\s+)?(?:off|down|away)|get\s+\w+\s+off|off\s+(?:my|the)\s+screen|"
+               r"turn\w*\s+(?:\w+\s+)?off|take\s+(?:\w+\s+){0,4}(?:off|down|away)|get\s+\w+\s+off|off\s+(?:my|the)\s+screen|"
                r"go\s+away|restart\w*|relaunch\w*|reopen\w*|reset\w*|reboot\w*|minimi\w*|done\s+with|dismiss\w*|cancel\w*|"
                r"bye|goodbye|enough|start\s+(?:over|fresh)|fresh\s+start|uninstall\w*|delete|trash|finish\w*|wrap\w*|"
                r"x\s*out|log\s*out|sign\s*out|refresh\w*)\b")
@@ -341,9 +341,14 @@ WHAT = {"shutdown": "shut down the Mac", "restart": "restart the Mac", "sleep": 
 SELF_DIRS = [os.path.expanduser("~/ollie"), os.path.expanduser("~/Applications/Ollie.app"),
              os.path.expanduser("~/Applications/Ollie Local.app")]
 SELF_REF = r"(?:~|\$HOME|" + re.escape(os.path.expanduser("~")) + r")/(?:ollie\b|Applications/Ollie(?: Local)?\.app)|\bcd\s+(?:~/)?ollie\b"
-SELF_WRITE = r"\bbuild(?:_local)?\.sh\b|\bswiftc\b|\bsed\s+-i|\btee\b|>>?\s*\S|\b(?:rm|mv|cp|touch|patch|ditto|codesign)\b|" \
+SELF_WRITE = r"\bbuild(?:_local)?\.sh\b|\bswiftc\b|\bsed\s+-i|\btee\b|\b(?:rm|mv|cp|touch|patch|ditto|codesign)\b|" \
              r"\bgit\s+(?:commit|push|reset|checkout|restore|apply|stash|rm|mv|revert|merge|rebase|pull|add)\b|" \
              r"\bperl\s+-[a-z]*i|\bpython3?\b.*\bopen\(.*['\"][wa]['\"]"
+# Output sent into a file counts only when that file is Ollie's own. "2>/dev/null", "2>&1" and "> /tmp/x" don't: they
+# blocked plain searches and Ollie's own bundled helpers (find_file.py lives in Ollie.app), Dec 19-20.
+SELF_REDIRECT = r">>?\s*['\"]?(?:~|\$HOME|" + re.escape(os.path.expanduser("~")) + r")/(?:ollie/|Applications/Ollie(?: Local|\\ Local)?\.app)"
+SELF_CD = r"\bcd\s+['\"]?(?:(?:~|\$HOME|" + re.escape(os.path.expanduser("~")) + r")/)?(?:ollie\b|Applications/Ollie)"
+REL_REDIRECT = r">>?\s*(?![&>\s])['\"]?(?![/~$&'\"])\S"   # after cd into Ollie's folder, a relative file is Ollie's too
 SELF_WHY = ("Ollie's own code (~/ollie and the installed app) is never changed by you: rebuilding it restarts Ollie and ends "
             "this task. Reading it is fine. To change Ollie, send the request to Claude in the ollie project "
             "(/claude/send?project=ollie&chat=new) and reply \"Sent to Claude.\"")
@@ -355,7 +360,10 @@ def touches_self(tool, inp):
         return any(path == d or path.startswith(os.path.realpath(d) + "/") for d in SELF_DIRS)
     if tool == "Bash":
         cmd = str(inp.get("command") or "")
-        return bool(re.search(SELF_REF, cmd)) and bool(re.search(SELF_WRITE, cmd))
+        if not re.search(SELF_REF, cmd):
+            return False
+        return bool(re.search(SELF_WRITE, cmd) or re.search(SELF_REDIRECT, cmd)
+                    or (re.search(SELF_CD, cmd) and re.search(REL_REDIRECT, cmd)))
     return False
 
 
@@ -581,6 +589,14 @@ def selftest():
         (B("cd ~/ollie && ./build.sh 2>&1 | tail -15"), "fix it", True),
         (B("cd ~/ollie/Sources && sed -n 90,200p GameOverlay.swift"), "why is it broken", False),
         (B("grep -rn Whisper ~/ollie/Sources | head"), "how do you hear me", False),
+        (B("grep -ril embed ~/ollie/CLAUDE.md ~/ollie/Sources 2>/dev/null | head"), "what's embed", False),
+        (B("cd ~/ollie 2>/dev/null && grep -ril embed Sources 2>&1 | head"), "what's embed", False),
+        (B("/usr/bin/python3 \"/Users/you/Applications/Ollie.app/Contents/Resources/find_file.py\" taxes 2>&1 | head"), "find my taxes", False),
+        (B("/usr/bin/python3 \"" + os.path.expanduser("~/Applications/Ollie.app") + "/Contents/Resources/find_file.py\" taxes > /tmp/found.txt"), "find my taxes", False),
+        (B("echo hi > ~/ollie/Sources/x.swift"), "change your voice", True),
+        (B("cd ~/ollie && echo hi >> CLAUDE.md"), "remember this", True),
+        (B("cd ~/ollie; cat x 2>/dev/null >Sources/y.swift"), "remember this", True),
+        (B("osascript -e 'tell application \"Safari\" to close every window'"), "take every single app off my screen", False),
         (B("cat ~/ollie/CLAUDE.md | head -50"), "how were you made", False),
         (B("sed -i '' 's/a/b/' ~/ollie/Sources/main.swift"), "change your voice", True),
         (B("cd ~/ollie && git commit -am x && git push"), "save it", True),
