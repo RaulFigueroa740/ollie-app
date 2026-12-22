@@ -309,7 +309,12 @@ enum Hands {
                 }
                 if hit == nil { usleep(150_000) }
             } while hit == nil && Date() < end
-            guard let el = hit?.node.el else { throw fail("no text field called \"\(into)\" in \(name)") }
+            guard let el = hit?.node.el else {
+                // Name what is there, so the next try is right instead of another look.
+                let there = AXQ.windows(app).prefix(4).flatMap { AXQ.walk($0, maxNodes: 9000, seconds: 1.5) }.filter { SmartClick.fields.contains($0.role) }
+                    .map { n in [kAXTitleAttribute, kAXDescriptionAttribute, "AXPlaceholderValue"].map { AXQ.str(n.el, $0) }.first { !$0.isEmpty } ?? "one with no label" }
+                throw fail("no text field called \"\(into)\" in \(name). " + (there.isEmpty ? "It shows no text fields" : "Fields there: \(there.prefix(12).joined(separator: ", "))"))
+            }
             if passwordField(el) { throw fail(passwordWhy) }
             RealInput.front(pid: pid, title: q["window"])
             AXUIElementSetAttributeValue(el, kAXFocusedAttribute as CFString, kCFBooleanTrue)
