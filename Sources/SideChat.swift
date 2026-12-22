@@ -65,7 +65,7 @@ final class SideChat {
         let host = NSHostingView(rootView: SideChatView(close: { [weak self] in self?.hide() })
             .environmentObject(Ollie.shared))
         host.wantsLayer = true
-        host.layer?.cornerRadius = 12
+        host.layer?.cornerRadius = Ink.rCard
         host.layer?.masksToBounds = true
         p.contentView = host
         if !p.setFrameUsingName("OllieSideChat") {
@@ -105,70 +105,61 @@ struct SideChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Ollie").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
-                Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.5))
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
+            HStack(spacing: 8) {
+                OrbView(state: o.display, level: o.level, size: 16)
+                Text("Ollie").font(Ink.font(13, .semibold)).foregroundStyle(Ink.text)
+                if let s = status {
+                    Text(s).font(Ink.font(12)).foregroundStyle(Ink.text3).lineLimit(1).truncationMode(o.holding || o.hearing ? .head : .tail)
+                        .transition(.opacity)
                 }
-                .buttonStyle(.plain)
-                .help("Close (Esc)")
+                Spacer(minLength: 4)
+                InkClose(action: close)
             }
-            .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 8)
-            Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
+            .animation(Ink.quick, value: status)
+            .padding(.leading, 16).padding(.trailing, 10).frame(height: 44)
 
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 10) {
                         if o.items.isEmpty {
                             Text("Type here, or hold \(TalkKey.current.name) to talk.")
-                                .font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.4))
-                                .frame(maxWidth: .infinity).padding(.top, 30)
+                                .font(Ink.font(13)).foregroundStyle(Ink.text3)
+                                .frame(maxWidth: .infinity).padding(.top, 120)
                         }
                         ForEach(o.items) { SideChatRow(item: $0).id($0.id) }
                         Color.clear.frame(height: 1).id("end")
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
                 }
                 .onChange(of: o.items.count) { _ in proxy.scrollTo("end", anchor: .bottom) }
                 .onAppear { proxy.scrollTo("end", anchor: .bottom) }
             }
 
-            if let s = status {
-                Text(s).font(.system(size: 11)).foregroundStyle(.white.opacity(0.45)).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 14).padding(.bottom, 6)
-            }
-            Rectangle().fill(.white.opacity(0.08)).frame(height: 1)
-            HStack(spacing: 8) {
-                TextField("Message Ollie", text: $text)
+            HStack(spacing: 6) {
+                TextField("", text: $text, prompt: Text("Message Ollie").foregroundStyle(Ink.text3))
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white)
+                    .font(Ink.font(13))
+                    .foregroundStyle(Ink.text)
                     .focused($focused)
                     .onSubmit(submit)
                 if o.state.busy {
                     Button { o.stop() } label: {
-                        Image(systemName: "stop.fill").font(.system(size: 10)).foregroundStyle(.white.opacity(0.6))
-                            .frame(width: 22, height: 22).contentShape(Rectangle())
+                        Image(systemName: "stop.fill").font(.system(size: 9.5, weight: .bold)).frame(width: 26, height: 26)
                     }
-                    .buttonStyle(.plain).help("Stop")
+                    .buttonStyle(InkButton(radius: 13)).help("Stop")
                 }
+                SendButton(ready: !text.trimmed.isEmpty, action: submit)
             }
-            .padding(.horizontal, 14).padding(.vertical, 11)
+            .padding(.leading, 14).padding(.trailing, 6).frame(height: 38)
+            .background(Capsule().fill(.white.opacity(Ink.fill)))
+            .padding(10)
         }
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.12))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
-        )
+        .inkCard(shadow: false)
         .environment(\.colorScheme, .dark)
         .onAppear { focused = true }
     }
 
-    /// One plain line under the chat: what you're saying, or what Ollie is doing.
+    /// One plain line beside the name: what you're saying, or what Ollie is doing.
     private var status: String? {
         if o.holding || o.hearing { return o.partial.isEmpty ? "Listening…" : o.partial }
         switch o.state {
@@ -186,34 +177,18 @@ struct SideChatView: View {
     }
 }
 
-/// Plain chat rows: your messages in a gray box on the right, Ollie's as plain text, steps as small gray lines.
+/// Plain chat rows: your messages in a soft bubble on the right, Ollie's as plain text, steps as small gray lines.
 struct SideChatRow: View {
     let item: ChatItem
     var body: some View {
-        switch item.kind {
-        case .user:
-            HStack {
-                Spacer(minLength: 40)
-                Text(item.text)
-                    .font(.system(size: 13)).foregroundStyle(.white)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 10).padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(0.12)))
+        if item.kind == .action {
+            HStack(spacing: 6) {
+                if !item.icon.isEmpty { Image(systemName: item.icon).font(.system(size: 9.5, weight: .medium)).frame(width: 12) }
+                Text(item.text).font(Ink.font(11.5)).lineLimit(1)
             }
-        case .ollie:
-            Text(item.text)
-                .font(.system(size: 13)).foregroundStyle(.white.opacity(0.92))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        case .action:
-            Text(item.text)
-                .font(.system(size: 11)).foregroundStyle(.white.opacity(0.4)).lineLimit(1)
-        case .system:
-            Text(item.text)
-                .font(.system(size: 12)).foregroundStyle(Color(red: 1, green: 0.55, blue: 0.55))
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(Ink.text3)
+        } else {
+            ChatBubble(item: item, size: 13)
         }
     }
 }

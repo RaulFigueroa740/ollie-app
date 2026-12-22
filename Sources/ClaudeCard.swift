@@ -197,20 +197,18 @@ struct ClaudeCardView: View {
     /// For the sheet: draw as shown, no animation state.
     var still = false
 
-    static let accent = Color(red: 0.85, green: 0.47, blue: 0.34)
-    static let green = Color(red: 0.30, green: 0.78, blue: 0.47)
-    static let amber = Color(red: 0.98, green: 0.72, blue: 0.25)
-    static let red = Color(red: 0.95, green: 0.38, blue: 0.36)
+    // White while it works and when it's done; color only when it needs you or didn't go.
+    static let accent = Ink.text
+    static let amber = Ink.amber
+    static let red = Ink.red
 
     var body: some View {
         Group {
             if let e = m.entry {
                 content(e)
                     .frame(width: ClaudeCard.width)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(white: 0.115)))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.09), lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+                    .clipShape(RoundedRectangle(cornerRadius: Ink.rCard, style: .continuous))
+                    .inkCard()
                     .padding(EdgeInsets(top: 6, leading: 12, bottom: 22, trailing: 12))
                     .opacity(still || m.shown ? 1 : 0)
                     .offset(x: still || m.shown ? 0 : 24)
@@ -222,14 +220,13 @@ struct ClaudeCardView: View {
     }
 
     private func content(_ e: ClaudeCardModel.Entry) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 13) {
             header(e)
             prompt(e)
             if !e.files.isEmpty { files(e.files) }
             if case .done(let reply) = e.phase { replyBlock(reply) }
             if case .needs(let q) = e.phase { needsBlock(q, Self.amber) }
             if case .failed(let why) = e.phase { needsBlock(why, Self.red) }
-            Rectangle().fill(.white.opacity(0.07)).frame(height: 1).padding(.horizontal, -16)
             statusRow(e)
         }
         .padding(16)
@@ -239,24 +236,20 @@ struct ClaudeCardView: View {
     private func header(_ e: ClaudeCardModel.Entry) -> some View {
         HStack(alignment: .center, spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(iconColor(e.phase).opacity(0.18))
+                Circle().fill(filled(e.phase) ? iconColor(e.phase) : .white.opacity(0.1))
                 Image(systemName: icon(e.phase))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(iconColor(e.phase))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(filled(e.phase) ? .black : Ink.text)
             }
             .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title(e.phase)).font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white)
-                Text(subtitle(e)).font(.system(size: 11.5)).foregroundStyle(.white.opacity(0.5)).lineLimit(1).truncationMode(.middle)
+                Text(title(e.phase)).font(Ink.font(14, .semibold)).foregroundStyle(Ink.text)
+                Text(subtitle(e)).font(Ink.font(12)).foregroundStyle(Ink.text3).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 6)
             Text(e.sentAt.formatted(date: .omitted, time: .shortened))
-                .font(.system(size: 11)).foregroundStyle(.white.opacity(0.38))
-            Button { card?.hide() } label: {
-                Image(systemName: "xmark").font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white.opacity(0.55))
-                    .frame(width: 20, height: 20).background(Circle().fill(.white.opacity(0.08)))
-            }
-            .buttonStyle(.plain)
+                .font(Ink.font(11)).foregroundStyle(Ink.text3)
+            InkClose(help: "Close") { card?.hide() }.padding(.trailing, -5)
         }
     }
 
@@ -265,8 +258,8 @@ struct ClaudeCardView: View {
         let long = e.prompt.count > 420 || e.prompt.components(separatedBy: "\n").count > 9
         return VStack(alignment: .leading, spacing: 6) {
             Text(e.prompt)
-                .font(.system(size: 13))
-                .foregroundStyle(.white.opacity(0.9))
+                .font(Ink.font(13))
+                .foregroundStyle(Ink.text)
                 .lineSpacing(2.5)
                 .lineLimit(m.expanded ? 40 : 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -274,14 +267,13 @@ struct ClaudeCardView: View {
             if long {
                 Button { card?.toggleExpanded() } label: {
                     Text(m.expanded ? "Show less" : "Show full prompt")
-                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.55))
+                        .font(Ink.font(12, .medium)).foregroundStyle(Ink.text2)
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 13).padding(.vertical, 11)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.065)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.06), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Ink.rGroup, style: .continuous).fill(.white.opacity(Ink.fill)))
     }
 
     private func files(_ names: [String]) -> some View {
@@ -304,20 +296,16 @@ struct ClaudeCardView: View {
     private func replyBlock(_ reply: String) -> some View {
         let plain = ClaudeDigest.plain(reply)
         return VStack(alignment: .leading, spacing: 5) {
-            Text("CLAUDE").font(.system(size: 10, weight: .semibold)).kerning(0.6).foregroundStyle(.white.opacity(0.4))
+            Text("Reply").font(Ink.font(12)).foregroundStyle(Ink.text3)
             Text(plain.isEmpty ? "Done." : plain)
-                .font(.system(size: 13)).foregroundStyle(.white.opacity(0.85)).lineSpacing(2.5)
+                .font(Ink.font(13)).foregroundStyle(Ink.text).lineSpacing(2.5)
                 .lineLimit(6).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func needsBlock(_ q: String, _ color: Color) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            RoundedRectangle(cornerRadius: 1).fill(color).frame(width: 2.5)
-            Text(q).font(.system(size: 13)).foregroundStyle(.white.opacity(0.88)).lineSpacing(2)
-                .lineLimit(5).fixedSize(horizontal: false, vertical: true)
-        }
-        .fixedSize(horizontal: false, vertical: true)
+        Text(q).font(Ink.font(13, .medium)).foregroundStyle(color).lineSpacing(2)
+            .lineLimit(5).fixedSize(horizontal: false, vertical: true)
     }
 
     private func statusRow(_ e: ClaudeCardModel.Entry) -> some View {
@@ -328,10 +316,10 @@ struct ClaudeCardView: View {
             }
             if still {
                 Text(status(e, now: e.phaseAt.addingTimeInterval(14)))
-                    .font(.system(size: 12)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                    .font(Ink.font(12)).monospacedDigit().foregroundStyle(Ink.text2).lineLimit(1)
             } else {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    Text(status(e, now: ctx.date)).font(.system(size: 12)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                    Text(status(e, now: ctx.date)).font(Ink.font(12)).monospacedDigit().foregroundStyle(Ink.text2).lineLimit(1)
                 }
             }
             Spacer(minLength: 6)
@@ -341,18 +329,21 @@ struct ClaudeCardView: View {
                         Text(isFailed(e.phase) ? "Open Claude" : "Open in Claude")
                         Image(systemName: "arrow.up.right").font(.system(size: 9.5, weight: .semibold))
                     }
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Capsule().fill(.white.opacity(0.09)))
+                    .font(Ink.font(12, .medium))
+                    .padding(.horizontal, 12).frame(height: 26)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(InkButton(radius: 13, on: isNeeds(e.phase)))
             }
         }
     }
 
     // MARK: words and colors
 
+    private func isNeeds(_ p: ClaudeCardModel.Phase) -> Bool { if case .needs = p { return true }; return false }
+    /// Settled states get a solid icon; in progress it's quiet.
+    private func filled(_ p: ClaudeCardModel.Phase) -> Bool {
+        switch p { case .sending, .sent, .working: return false; default: return true }
+    }
     private func isFailed(_ p: ClaudeCardModel.Phase) -> Bool { if case .failed = p { return true }; return false }
 
     private func title(_ p: ClaudeCardModel.Phase) -> String {
@@ -398,7 +389,7 @@ struct ClaudeCardView: View {
         switch p {
         case .sending, .sent, .working: return Self.accent
         case .needs: return Self.amber
-        case .done: return Self.green
+        case .done: return Self.accent
         case .failed: return Self.red
         }
     }

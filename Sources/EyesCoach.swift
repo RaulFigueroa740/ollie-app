@@ -72,12 +72,12 @@ struct CoachView: View {
         let v = st.view
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Teach Ollie your hands").font(.system(size: 19, weight: .semibold)).foregroundStyle(.white)
+                Text("Teach Ollie your hands").font(Ink.font(20, .semibold)).tracking(-0.2).foregroundStyle(Ink.text)
                 Spacer()
-                Text(v.phase == .studying ? "Done" : "\(v.index + 1) of \(v.total)").font(.system(size: 13)).foregroundStyle(.white.opacity(0.55))
+                Text(v.phase == .studying ? "Done" : "\(v.index + 1) of \(v.total)").font(Ink.font(13)).monospacedDigit().foregroundStyle(Ink.text3)
             }
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(white: 0.06))
+                RoundedRectangle(cornerRadius: Ink.rGroup, style: .continuous).fill(Color.black)
                 Canvas { ctx, size in
                     let k = size.height
                     let off = (size.width - k * st.aspect) / 2
@@ -94,30 +94,31 @@ struct CoachView: View {
                     }
                 }
                 if st.joints.isEmpty, v.phase != .studying {
-                    Text("Hold your hand up to the camera").font(.system(size: 13)).foregroundStyle(.white.opacity(0.45))
+                    Text("Hold your hand up to the camera").font(Ink.font(13)).foregroundStyle(Ink.text3)
                 }
             }
             .frame(width: Self.width, height: Self.width * 0.62)
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Ink.rGroup, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Ink.rGroup, style: .continuous).strokeBorder(Ink.line, lineWidth: 1))
 
             Text(v.show.isEmpty ? " " : v.show)
-                .font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.95))
+                .font(Ink.font(17, .medium)).foregroundStyle(Ink.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
 
             HStack(spacing: 10) {
                 switch v.phase {
                 case .ready:
-                    Text("Get ready…").font(.system(size: 13)).foregroundStyle(.white.opacity(0.55))
+                    Text("Get ready…").font(Ink.font(13)).monospacedDigit().foregroundStyle(Ink.text3)
                 case .recording:
-                    Circle().fill(Color.red).frame(width: 8, height: 8)
+                    Circle().fill(Ink.red).frame(width: 8, height: 8)
                     if v.want > 0 {
                         HStack(spacing: 7) {
                             ForEach(0..<v.want, id: \.self) { i in
                                 Circle().fill(i < v.reps ? Color.white : Color.white.opacity(0.18)).frame(width: 12, height: 12)
                             }
                         }
-                        Text("\(min(v.reps, v.want)) of \(v.want)").font(.system(size: 13)).foregroundStyle(.white.opacity(0.55))
+                        Text("\(min(v.reps, v.want)) of \(v.want)").font(Ink.font(13)).monospacedDigit().foregroundStyle(Ink.text3)
                     } else {
                         GeometryReader { g in
                             ZStack(alignment: .leading) {
@@ -125,10 +126,10 @@ struct CoachView: View {
                                 Capsule().fill(.white).frame(width: max(6, g.size.width * v.progress))
                             }
                         }
-                        .frame(height: 6)
+                        .frame(height: 5)
                     }
                 case .studying:
-                    Text("Working out what makes each one yours").font(.system(size: 13)).foregroundStyle(.white.opacity(0.55))
+                    Text("Working out what makes each one yours").font(Ink.font(13)).monospacedDigit().foregroundStyle(Ink.text3)
                 }
                 Spacer(minLength: 0)
             }
@@ -136,10 +137,7 @@ struct CoachView: View {
         }
         .padding(20)
         .frame(width: Self.width + 40, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.12))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
-        )
+        .inkCard(shadow: false)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

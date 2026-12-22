@@ -677,14 +677,13 @@ struct ReporterOverlay: View {
                 // Live bug, top left.
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     HStack(spacing: 8 * u) {
+                        Circle().fill(Ink.red).frame(width: 8 * u, height: 8 * u)
                         Text("LIVE").font(.system(size: 13 * u, weight: .bold)).foregroundStyle(.white)
-                            .padding(.horizontal, 8 * u).padding(.vertical, 3 * u)
-                            .background(Color(red: 0.85, green: 0.12, blue: 0.12))
                         Text(Self.clock(ctx.date.timeIntervalSince(m.startedAt)))
                             .font(.system(size: 13 * u, weight: .medium).monospacedDigit()).foregroundStyle(.white)
                     }
-                    .padding(.horizontal, 6 * u).padding(.vertical, 4 * u)
-                    .background(Color.black.opacity(0.6))
+                    .padding(.horizontal, 12 * u).padding(.vertical, 6 * u)
+                    .background(Capsule().fill(.black.opacity(0.75)))
                 }
                 .padding(.leading, 20 * u).padding(.top, 34 * u)
 
@@ -699,14 +698,14 @@ struct ReporterOverlay: View {
                 VStack(alignment: .leading, spacing: 10 * u) {
                     Spacer()
                     if let lt = m.lowerThird {
-                        VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 1 * u) {
                             Text(lt.name).font(.system(size: 26 * u, weight: .bold)).foregroundStyle(.black)
-                                .padding(.horizontal, 14 * u).padding(.vertical, 6 * u).background(Color.white)
                             if !lt.role.isEmpty {
-                                Text(lt.role.uppercased()).font(.system(size: 14 * u, weight: .semibold)).foregroundStyle(.white)
-                                    .padding(.horizontal, 14 * u).padding(.vertical, 5 * u).background(Color(white: 0.1))
+                                Text(lt.role).font(.system(size: 15 * u, weight: .medium)).foregroundStyle(.black.opacity(0.6))
                             }
                         }
+                        .padding(.horizontal, 18 * u).padding(.vertical, 10 * u)
+                        .background(RoundedRectangle(cornerRadius: 14 * u, style: .continuous).fill(.white))
                         .padding(.leading, 40 * u)
                         .transition(.opacity)
                     }
@@ -717,13 +716,13 @@ struct ReporterOverlay: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 16 * u).padding(.vertical, 8 * u)
-                            .background(Color.black.opacity(0.75))
+                            .background(RoundedRectangle(cornerRadius: 14 * u, style: .continuous).fill(.black.opacity(0.75)))
                             .frame(maxWidth: size.width * 0.8)
                             .frame(maxWidth: .infinity)
                     }
                     if !m.status.isEmpty {
                         Text(m.status).font(.system(size: 14 * u)).foregroundStyle(.white.opacity(0.8))
-                            .padding(6 * u).background(Color.black.opacity(0.6)).frame(maxWidth: .infinity)
+                            .padding(.horizontal, 12 * u).padding(.vertical, 6 * u).background(Capsule().fill(.black.opacity(0.75))).frame(maxWidth: .infinity)
                     }
                 }
                 .padding(.bottom, 36 * u)
@@ -746,8 +745,8 @@ struct ReporterOverlay: View {
         Text(text)
             .font(.system(size: (pinned ? 18 : 14) * u, weight: .semibold))
             .foregroundStyle(pinned ? .black : .white)
-            .padding(.horizontal, 8 * u).padding(.vertical, 4 * u)
-            .background(pinned ? Color.white : Color.black.opacity(0.7))
+            .padding(.horizontal, 11 * u).padding(.vertical, 5 * u)
+            .background(Capsule().fill(pinned ? Color.white : Color.black.opacity(0.75)))
     }
 
     @ViewBuilder
@@ -759,7 +758,7 @@ struct ReporterOverlay: View {
                     Color.clear
                         .aspectRatio(4 / 3, contentMode: .fit)
                         .overlay(Image(nsImage: img).resizable().aspectRatio(contentMode: .fill))
-                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 10 * u, style: .continuous))
                 }
                 Text(g.title).font(.system(size: 24 * u, weight: .bold)).foregroundStyle(.white).lineLimit(2)
                 if !g.subtitle.isEmpty {
@@ -782,13 +781,13 @@ struct ReporterOverlay: View {
             case .stock:
                 Text(g.title).font(.system(size: 22 * u, weight: .bold)).foregroundStyle(.white).lineLimit(1)
                 Text(g.subtitle).font(.system(size: 16 * u, weight: .medium).monospacedDigit())
-                    .foregroundStyle(g.up ? Color(red: 0.2, green: 0.78, blue: 0.4) : Color(red: 0.95, green: 0.33, blue: 0.3))
+                    .foregroundStyle(g.up ? Ink.green : Ink.red)
                 ReporterSpark(points: g.points, up: g.up).frame(height: 110 * u)
             }
         }
         .padding(16 * u)
-        .background(Color(white: 0.07))
-        .clipShape(RoundedRectangle(cornerRadius: 6 * u))
+        .background(Ink.card)
+        .clipShape(RoundedRectangle(cornerRadius: 18 * u, style: .continuous))
     }
 
     static func clock(_ t: TimeInterval) -> String {
@@ -811,7 +810,7 @@ struct ReporterSpark: View {
                         i == 0 ? p.move(to: pt) : p.addLine(to: pt)
                     }
                 }
-                .stroke(up ? Color(red: 0.2, green: 0.78, blue: 0.4) : Color(red: 0.95, green: 0.33, blue: 0.3), lineWidth: 2)
+                .stroke(up ? Ink.green : Ink.red, lineWidth: 2)
             }
         }
     }

@@ -113,34 +113,25 @@ struct Orb: View {
     var colors: [Color]
     var size: CGFloat
 
+    /// The app's orb at rest (OrbView in Sources/Ink.swift), standing still.
     var body: some View {
         let pal = colors.count >= 3 ? colors : [Color(white: 0.55), Color(white: 0.35), Color(white: 0.7)]
+        let light = UnitPoint(x: 0.36, y: 0.31)
         ZStack {
-            Circle().fill(AngularGradient(gradient: Gradient(colors: pal + [pal[0]]), center: .center, angle: .degrees(40)))
-            ForEach(0..<3, id: \.self) { i in
-                let a = Double(i) * 2.1 + 0.6
-                Circle()
-                    .fill(pal[(i + 1) % pal.count])
-                    .frame(width: size * 0.72, height: size * 0.72)
-                    .offset(x: CGFloat(cos(a)) * size * 0.3, y: CGFloat(sin(a * 1.3)) * size * 0.3)
-                    .blur(radius: size * 0.17)
-                    .opacity(0.85)
-            }
-            Circle().fill(RadialGradient(colors: [.black.opacity(0), .black.opacity(0.45)], center: .center,
-                                         startRadius: size * 0.28, endRadius: size * 0.55))
-            Circle().fill(RadialGradient(colors: [.white.opacity(0.75), .white.opacity(0)], center: UnitPoint(x: 0.32, y: 0.26),
-                                         startRadius: 0, endRadius: size * 0.24))
-            Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.04)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: max(1, size * 0.018))
+            Circle().fill(RadialGradient(stops: [.init(color: pal[0], location: 0.34), .init(color: pal[1], location: 0.7),
+                                                 .init(color: pal[1], location: 1)], center: light, startRadius: 0, endRadius: size * 0.81))
+            Circle().fill(RadialGradient(stops: [.init(color: .black.opacity(0), location: 0.62), .init(color: .black.opacity(0.58), location: 1)],
+                                         center: light, startRadius: 0, endRadius: size * 0.81))
+            Circle().fill(RadialGradient(colors: [.white.opacity(0.7), .white.opacity(0)], center: light, startRadius: 0, endRadius: size * 0.27))
+            Circle().strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.05)],
+                                                 startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: max(0.5, size * 0.02))
         }
-        .compositingGroup()
         .frame(width: size, height: size)
-        .clipShape(Circle())
     }
 }
 
-let gray = Color(white: 0.62)
-let dim = Color(white: 0.42)
+let gray = Color.white.opacity(0.68)
+let dim = Color.white.opacity(0.5)
 
 func ago(_ t: Double?) -> Date? { t.map { Date(timeIntervalSince1970: $0) } }
 
@@ -199,13 +190,14 @@ struct NowView: View {
 struct Chip: View {
     var label: String
     var url: String
+    var main = false      // white with black words
     var body: some View {
         Link(destination: URL(string: url)!) {
             Text(label)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(Capsule().fill(Color.white.opacity(0.12)))
+                .foregroundStyle(main ? .black : .white)
+                .padding(.horizontal, 13).padding(.vertical, 5)
+                .background(Capsule().fill(Color.white.opacity(main ? 1 : 0.13)))
         }
     }
 }
@@ -214,7 +206,7 @@ struct Buttons: View {
     var s: Snap
     var body: some View {
         HStack(spacing: 6) {
-            Chip(label: s.holding ? "Send" : "Talk", url: "ollie://widget/talk")
+            Chip(label: s.holding ? "Send" : "Talk", url: "ollie://widget/talk", main: true)
             if s.busy || s.state == "speaking" { Chip(label: "Stop", url: "ollie://widget/stop") }
             Spacer(minLength: 0)
         }
@@ -316,10 +308,10 @@ struct LargeView: View {
                 Spacer()
                 StatusLine(s: s)
             }
-            Divider().overlay(Color.white.opacity(0.12))
+            Divider().overlay(Color.white.opacity(0.09))
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(s.busy ? "NOW" : (s.recent.isEmpty ? "LAST" : "RECENT")).font(.system(size: 10, weight: .bold)).foregroundStyle(dim)
+                    Text(s.busy ? "Now" : (s.recent.isEmpty ? "Last" : "Recent")).font(.system(size: 11, weight: .medium)).foregroundStyle(dim)
                     Spacer()
                     if !s.busy {
                         Text(agoText(s.replyAt, now)).font(.system(size: 10)).foregroundStyle(dim)
@@ -339,7 +331,7 @@ struct LargeView: View {
             if !s.questions.isEmpty || !s.running.isEmpty {
                 Divider().overlay(Color.white.opacity(0.12))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("RUNNING").font(.system(size: 10, weight: .bold)).foregroundStyle(dim)
+                    Text("Running").font(.system(size: 11, weight: .medium)).foregroundStyle(dim)
                     ForEach(Array(s.running.prefix(5).enumerated()), id: \.offset) { _, line in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
                             Circle().fill(gray).frame(width: 4, height: 4)
@@ -374,7 +366,7 @@ struct OllieWidgetView: View {
                 OffView(small: family == .systemSmall)
             }
         }
-        .containerBackground(Color(white: 0.07), for: .widget)
+        .containerBackground(Color(white: 0.055), for: .widget)
     }
 }
 

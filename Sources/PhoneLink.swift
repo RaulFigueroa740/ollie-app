@@ -730,6 +730,9 @@ final class PhoneLink {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 560), styleMask: [.titled, .closable],
                              backing: .buffered, defer: false)
             w.title = "Pair Your iPhone"
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.titlebarAppearsTransparent = true
+            w.backgroundColor = NSColor(white: 0.055, alpha: 1)
             w.isReleasedWhenClosed = false
             w.level = .floating
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -813,45 +816,53 @@ final class PhoneLink {
 }
 
 /// The pairing window: one QR code for the iPhone's camera, and the two steps around it. Plain.
-private struct PairView: View {
+struct PairView: View {
     let link: String
     let tailscale: String?
     @State private var copied = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Talk to Ollie from your iPhone").font(.system(size: 16, weight: .semibold))
-            VStack(alignment: .leading, spacing: 6) {
-                Text("1. Install Tailscale on this Mac and on your iPhone, signed in to the same account.")
-                Text("2. Open the Camera on your iPhone and point it at this code. Tap the link to open Ollie.")
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Talk to Ollie from your iPhone").font(Ink.font(20, .semibold)).tracking(-0.2).foregroundStyle(Ink.text)
+            VStack(alignment: .leading, spacing: 10) {
+                step(1, "Install Tailscale on this Mac and on your iPhone, signed in to the same account.")
+                step(2, "Open the Camera on your iPhone and point it at this code. Tap the link to open Ollie.")
             }
-            .font(.system(size: 12)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                if let img = PhoneLink.qr(link) {
-                    Image(nsImage: img).interpolation(.none).resizable().frame(width: 260, height: 260)
-                        .padding(10).background(Color.white)
-                }
-                Spacer()
+            if let img = PhoneLink.qr(link) {
+                Image(nsImage: img).interpolation(.none).resizable().frame(width: 236, height: 236)
+                    .padding(12).background(RoundedRectangle(cornerRadius: Ink.rCard, style: .continuous).fill(.white))
+                    .frame(maxWidth: .infinity)
             }
             if let tailscale {
-                Text("This Mac on Tailscale: \(tailscale)").font(.system(size: 12))
+                Text("This Mac on Tailscale: \(tailscale)").font(Ink.font(12)).monospacedDigit().foregroundStyle(Ink.text2)
             } else {
                 Text("Tailscale isn't running on this Mac yet. This code only works in the Simulator until it is; open this window again after.")
-                    .font(.system(size: 12)).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
+                    .font(Ink.font(12)).foregroundStyle(Ink.amber).fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Button(copied ? "Copied" : "Copy Pairing Link") {
+            HStack(spacing: 12) {
+                Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(link, forType: .string)
                     copied = true
+                } label: {
+                    Text(copied ? "Copied" : "Copy Pairing Link").font(Ink.font(12.5, .medium)).padding(.horizontal, 14).frame(height: 30)
                 }
-                Spacer()
-                Text("The code holds a secret key. Don't share it.").font(.system(size: 11)).foregroundColor(.secondary)
+                .buttonStyle(InkButton(radius: 15, on: !copied))
+                Text("The code holds a secret key. Don't share it.").font(Ink.font(11.5)).foregroundStyle(Ink.text3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(20)
+        .padding(24)
         .frame(width: 380)
+        .background(Ink.card)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private func step(_ n: Int, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(n)").font(Ink.font(13, .semibold)).monospacedDigit().foregroundStyle(Ink.text)
+            Text(text).font(Ink.font(13)).lineSpacing(1.5).foregroundStyle(Ink.text2).fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

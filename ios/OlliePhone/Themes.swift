@@ -40,6 +40,10 @@ struct Theme: Identifiable, Equatable {
     var particleColorList: [Color] { particleColors.map { Color(hex: $0) } }
 
     static let all: [Theme] = [
+        Theme(id: "mono", name: "Mono", symbol: "circle.lefthalf.filled",
+              idle: [0xF2F2F4, 0xA9A9B0, 0xFFFFFF], listening: [0xFFFFFF, 0xC4C4CB, 0xFFFFFF],
+              thinking: [0xE6E6EA, 0x8A8A92, 0xFFFFFF], working: [0xE6E6EA, 0x8A8A92, 0xFFFFFF],
+              speaking: [0xFFFFFF, 0xBDBDC4, 0xFFFFFF], accent: 0xD4D4DA),
         Theme(id: "aurora", name: "Aurora", symbol: "sparkles",
               idle: [0x6366F1, 0xA855F7, 0x22D3EE], listening: [0x22D3EE, 0x3B82F6, 0x2DD4BF],
               thinking: [0xA855F7, 0xEC4899, 0x6366F1], working: [0xFB923C, 0xF472B6, 0x8B5CF6],

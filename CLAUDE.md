@@ -1138,14 +1138,24 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   errors, stopped tasks or Become Ollie box answers; `Ollie.didWork`), a small themed orb pops in just under the notch
   (below the open panel if it's open), a ring sweeps around it, flashes outward, and it pops away after ~2 s. Click-through,
   never takes focus. Test: `curl 127.0.0.1:8180/done`.
+- **The look (`Sources/Ink.swift`, Dec 22 remodel):** Raul's ask: black and white first, simple, no clutter. Every surface
+  uses `Ink`: near-black card (`.inkCard()`, radius 18), white text at three strengths (`text`/`text2`/`text3`), soft white
+  fills instead of outlines, `Ink.font`, `InkButton`/`InkSwitch`/`InkTile`/`InkClose`. "On" and main actions are inverted
+  (white with black words). The theme's color lives only in the orb, the voice bars and a faint wash at the bottom of the
+  notch panel; red/amber/green only where they mean something (error, needs you, stock up/down). Style new UI with `Ink`,
+  never with one-off grays or fonts. `OrbView` is there too: one flat sphere lit from the upper left; the light circles it
+  while Ollie thinks or works and it swells with the voice. The widget and welcome.html can't import it and copy its values.
+  Menu bar: a template orb icon (outline at rest, solid while live), no text (Ollie Local keeps its name); the menu is grouped
+  (talk, Modes, Settings, iPhone, More), each settings row shows its current value, voice phrases are in tooltips.
+  Check changes without touching the running app: a scratch build that hosts the views in off-screen windows and captures them.
 - **Themes (`Theme`, `ThemeStore`, in `Sources/Theme.swift`):** one theme colors every Ollie surface: the notch panel
   (black at the notch fading to the theme's color, plus ambient particles), the orb's state palettes (`OllieState.palette`
   reads `Theme.current`), the orb cursor (trail, glow, particles, label edge), the shockwave and the checklist cards.
-  Themes: Aurora (default, the original colors), Christmas (red/green/gold, snow, a Santa hat on every orb), Liquid Glass
+  Themes: Mono (default, black and white; also "plain", "black and white theme"), Aurora (the original colors; "original"), Christmas (red/green/gold, snow, a Santa hat on every orb), Liquid Glass
   (real `glassEffect` on macOS 26+, blur fallback), Sunset, Ocean, Forest, Neon, Halloween, Midnight, Candy, Gold, Yellow (all yellow, no particles), Jarvis (Dec 20: the Iron Man HUD look: cyan on
   deep navy, a faint grid with a slow scan line and blinking readout dashes, particle kind `.hud`; "Jarvis theme", "Iron Man
   mode", "Stark mode").
-  Pick one with the theme row's → arrow in the open notch panel (tap the row to step, right-click for the list), menu → Theme,
+  Pick one with the Theme tile in the open notch panel (tap to step, right-click for the list), menu → Theme,
   or by voice ("Christmas theme", "next theme", also "switch to Christmas mode", "liquid glass mode": with "mode" only a
   theme's name counts; `Theme.spoken`, no model turn). The brain and the phone set it with `/prefs?theme=<id>` (persona
   SETTINGS lists the ids). Stored as `ollie.theme`. `Ollie --theme-sheet out.png` renders every
@@ -1201,9 +1211,9 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   Instant, no click pause, subtle drift once), motion (Swoop = `comet_swoop`, the default; Arc, Bouncy, Magnetic, Smart, Glide), drift
   (`arc_size` 0–0.85; only Swoop/Arc/Bouncy curve), effects (trail, glow, click ripple, click squish), the "Ollie" label
   under it, pause after a click, Preview the Motion, Reset. The same settings are in the notch dropdown: its **Settings**
-  chip (`Ollie.customizing`) swaps the theme row and type box for `CustomizePage` (tap a chip for the next choice,
-  right-click for the list; the panel grows by `CustomizePage.extraHeight`, and it's back on the usual page at the next
-  open). `Ollie --customize-sheet out.png` renders both pages. Menu → **Look & Feel**: personality (Playful = the persona as
+  button (`Ollie.customizing`) swaps the type box and tiles for `CustomizePage` (tap a tile for the next choice,
+  right-click for the list, switches for on/off; its height is `CustomizePage.height`, and it's back on the usual page at the
+  next open). `Ollie --customize-sheet out.png` renders both pages. Menu → **Look & Feel**: personality (Playful = the persona as
   written; Extra Playful / Calm / All Business add a PERSONALITY DIAL section in `fullPrompt`, and the brain relaunches with
   it, after the task if busy), orb energy (pace of the orb's animation), idle buddy, done ring, notch fold on desktop
   switch, and the sounds ("heard you" tick, pop when the panel opens, gesture pop). Menu → Voice → **Speaking Speed**
@@ -1266,13 +1276,14 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/DoneRing.swift`: the "task done" orb ring pop-up under the notch.
 - `Sources/JarvisFX.swift`: the Jarvis theme's action glow (circle → outline of what Ollie pulled up or pressed) and `/fx`.
 - `Widget/`: the desktop widget (WidgetKit extension: `OllieWidget.swift`, Info.plist, entitlements). `Sources/DesktopWidget.swift`: its `/widget` data, reloads and `ollie://widget/…` links.
+- `Sources/Ink.swift`: the shared look (colors, type, buttons, switches, tiles, card surface, notch shape) and the orb.
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.
 - `Sources/ClaudeCard.swift`: the "Sent to Claude" window (the prompt that went out, then Claude's progress and reply).
 - `Sources/ClaudeJobs.swift`: jobs handed to the Claude app (`/claude/*` endpoints, background follow-up, spoken status).
 - `Sources/ClaudeMode.swift`: the Claude mode conversation (project → chat → prompt → replies) and hands-free listening.
 - `Sources/Addressee.swift`: in Claude mode, is what you said for Claude or for Ollie ("open Spotify", "text mom")?
 - `Resources/Info.plist`: bundle id `local.ollie.agent`, LSUIElement, mic + speech usage strings.
-- `Resources/make_icon.swift`: draws the orb icon.
+- `Resources/make_icon.swift`: draws the icon (white orb on black); `tint_icon.swift` turns it green for Ollie Local.
 - `Resources/kokoro_server.py`, `Resources/install_kokoro.sh`: the Kokoro voice server and its installer.
 - `Resources/cua_cursor_proxy.py`: relay in front of `cua-driver mcp` that keeps Cua's agent cursor on screen.
 - `build.sh`: compiles, builds the icon, signs, installs to `~/Applications/Ollie.app`. If Ollie was running, it reopens it right after
@@ -1318,7 +1329,7 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - Use `onMain { }` (main.swift), never `DispatchQueue.main.sync`: called from the main thread, main.sync crashes the app.
 - `signal(SIGPIPE, SIG_IGN)` is set at launch. Writing to a dead Claude process must not crash Ollie.
 - Notch panel: Ollie has no free-floating window. `AppDelegate.positionAtNotch` hangs a short strip (`NotchView.size`, about
-  notch width + 160 by notch height + 34) from the top edge of the notch screen (`Notch.screen`), above the menu bar
+  notch width + 108 by notch height + 24, with `NotchShape`'s small flares at the top corners) from the top edge of the notch screen (`Notch.screen`), above the menu bar
   (`constrainFrameRect` overridden, level mainMenu+3, not movable or resizable). `NotchView` is pure black: the orb left of the
   notch (tap to talk), a stop button or `NotchBars` right of it, and one line below (partial transcript, action, or Ollie's last reply).
   When Ollie is idle (and the line has nothing else to say: no sound-off chat, eyes hint or Accessibility warning), the
@@ -1332,6 +1343,6 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   the back-and-forth (your messages right, Ollie's left, newest at the bottom, auto-scrolling); the line under it then says
   "Sound off · hold Fn to talk" or the live status. It folds back 10 s after the last message (`chatAwake`; not while
   Ollie works or Fn is held), and hovering the strip shows it again. `AppDelegate.fitNotch` sizes the window for both.
-  Hovering the strip drops it open (`Ollie.notchOpen`, panel grows by `NotchView.extra`): Sound on/off, Model and Effort (tap to cycle),
-  New chat, Hide, and a type box. It closes 0.5 s after the mouse leaves unless a message is half-typed (`AppDelegate.watchMouseLeave` polls the mouse, since SwiftUI's hover-exit stops arriving once the type box has focus).
+  Hovering the strip drops it open, wider and taller (`Ollie.notchOpen`, `NotchView.width/height(open:)`): Sound, New chat, Settings, Hide,
+  a type box, and Model / Effort / Theme tiles (tap to cycle). It closes 0.5 s after the mouse leaves unless a message is half-typed (`AppDelegate.watchMouseLeave` polls the mouse, since SwiftUI's hover-exit stops arriving once the type box has focus).
   `OrbAnchor.full` is the orb's spot in the strip (cursor and shockwave start there).

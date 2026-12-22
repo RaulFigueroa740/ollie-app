@@ -458,7 +458,7 @@ final class StockCard {
                                                      pick: { [weak self] in self?.setRange($0) })
             .environmentObject(model))
         host.wantsLayer = true
-        host.layer?.cornerRadius = 12
+        host.layer?.cornerRadius = Ink.rCard
         host.layer?.masksToBounds = true
         p.contentView = host
         return p
@@ -485,8 +485,7 @@ struct StockView: View {
     var close: () -> Void
     var pick: (String) -> Void
 
-    private static let up = Color(red: 0.2, green: 0.78, blue: 0.4)
-    private static let down = Color(red: 0.95, green: 0.33, blue: 0.3)
+    private static let up = Ink.green, down = Ink.red
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -495,16 +494,14 @@ struct StockView: View {
                 chart(q).frame(maxWidth: .infinity).frame(height: 110).padding(.top, 8)
                 footer(q)
             } else {
-                Text(m.error ?? "Loading…").font(.system(size: 13)).foregroundStyle(.white.opacity(0.5))
+                Text(m.error ?? "Loading…").font(Ink.font(13)).foregroundStyle(Ink.text3)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .topTrailing) { InkClose(action: close).padding(.trailing, -6) }
             }
         }
-        .padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 10)
+        .padding(.horizontal, 16).padding(.top, 11).padding(.bottom, 11)
         .frame(width: 340, height: 250)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.12))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
-        )
+        .inkCard(shadow: false)
         .environment(\.colorScheme, .dark)
     }
 
@@ -515,25 +512,20 @@ struct StockView: View {
         let pct = q.base == 0 ? 0 : change / q.base * 100
         let color = change >= 0 ? Self.up : Self.down
         return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(q.symbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.85))
-                Text(q.shortName).font(.system(size: 12)).foregroundStyle(.white.opacity(0.45)).lineLimit(1)
-                Spacer()
-                Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.5))
-                        .frame(width: 20, height: 20).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).help("Close (Esc)")
+            HStack(alignment: .center, spacing: 6) {
+                Text(q.symbol).font(Ink.font(13, .semibold)).foregroundStyle(Ink.text)
+                Text(q.shortName).font(Ink.font(13)).foregroundStyle(Ink.text3).lineLimit(1)
+                Spacer(minLength: 4)
+                InkClose(action: close).padding(.trailing, -6)
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(Stocks.fmt(price)).font(.system(size: 26, weight: .semibold)).monospacedDigit().foregroundStyle(.white)
-                Text(q.currency).font(.system(size: 11)).foregroundStyle(.white.opacity(0.4))
+                Text(Stocks.fmt(price)).font(Ink.font(27, .semibold)).tracking(-0.5).monospacedDigit().foregroundStyle(Ink.text)
+                Text(q.currency).font(Ink.font(11)).foregroundStyle(Ink.text3)
                 Text("\(change >= 0 ? "+" : "−")\(Stocks.fmt(abs(change))) (\(String(format: "%.2f", abs(pct)))%)")
-                    .font(.system(size: 13, weight: .medium)).monospacedDigit().foregroundStyle(color)
+                    .font(Ink.font(13, .medium)).monospacedDigit().foregroundStyle(color)
             }
             Text(h.map { Self.time($0.t, range: q.range) } ?? status(q))
-                .font(.system(size: 11)).foregroundStyle(.white.opacity(0.4))
+                .font(Ink.font(11)).foregroundStyle(Ink.text3)
         }
     }
 
@@ -579,14 +571,14 @@ struct StockView: View {
                         if i == 0 { p.move(to: c) } else { p.addLine(to: c) }
                     }
                 }
-                .stroke(color, style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                .stroke(color, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
                 if let i = m.hover, q.points.indices.contains(i) {
                     Path { p in p.move(to: CGPoint(x: x[i], y: 0)); p.addLine(to: CGPoint(x: x[i], y: h)) }
                         .stroke(.white.opacity(0.35), lineWidth: 1)
                     Circle().fill(.white).frame(width: 6, height: 6).position(x: x[i], y: y(q.points[i].v))
                 }
                 if q.points.isEmpty {
-                    Text("No chart data").font(.system(size: 11)).foregroundStyle(.white.opacity(0.4))
+                    Text("No chart data").font(Ink.font(12)).foregroundStyle(Ink.text3)
                         .frame(width: w, height: h)
                 }
             }
@@ -609,17 +601,13 @@ struct StockView: View {
             ForEach(Stocks.ranges, id: \.id) { r in
                 let on = (m.loadingRange ?? q.range) == r.id
                 Button { pick(r.id) } label: {
-                    Text(r.label).font(.system(size: 11, weight: on ? .semibold : .regular))
-                        .foregroundStyle(.white.opacity(on ? 0.95 : 0.45))
-                        .frame(width: 34, height: 20)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(.white.opacity(on ? 0.12 : 0)))
-                        .contentShape(Rectangle())
+                    Text(r.label).font(Ink.font(11, .medium)).frame(width: 34, height: 22)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(InkButton(radius: 11, on: on, bare: true))
             }
             Spacer()
             if let e = m.error {
-                Text(e).font(.system(size: 10)).foregroundStyle(Self.down.opacity(0.8)).lineLimit(1)
+                Text(e).font(Ink.font(10.5)).foregroundStyle(Self.down).lineLimit(1)
             }
         }
         .padding(.top, 8)

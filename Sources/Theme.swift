@@ -3,8 +3,8 @@ import AppKit
 
 // MARK: - Themes
 //
-// One theme colors every Ollie surface: the notch panel, the orb (in the notch, on cards and as the cursor),
-// the cursor's trail and label, the shockwave and the checklist cards. Pick it with the arrow in the open
+// Every surface is black and white (Ink.swift); a theme colors the orb (in the notch, on cards and as the cursor), the
+// voice bars and a faint wash and particles at the bottom of the notch panel. Pick it with the arrow in the open
 // notch panel, the menu bar's Theme menu, or by saying "<name> theme". Stored in UserDefaults `ollie.theme`.
 
 enum ThemeParticles { case none, snow, embers, bubbles, stars, fireflies, hearts, hud }
@@ -25,18 +25,17 @@ struct Theme: Identifiable, Equatable {
 
     static func == (a: Theme, b: Theme) -> Bool { a.id == b.id }
 
-    func palette(_ s: OllieState) -> [Color] {
-        let hex: [UInt32]
+    func hex(_ s: OllieState) -> [UInt32] {
         switch s {
-        case .idle: hex = idle
-        case .listening: hex = listening
-        case .thinking: hex = thinking
-        case .working: hex = working
-        case .speaking: hex = speaking
-        case .error: hex = error
+        case .idle: return idle
+        case .listening: return listening
+        case .thinking: return thinking
+        case .working: return working
+        case .speaking: return speaking
+        case .error: return error
         }
-        return hex.map { Color(hex: $0) }
     }
+    func palette(_ s: OllieState) -> [Color] { hex(s).map { Color(hex: $0) } }
     var accentColor: Color { Color(hex: accent) }
     var panelColor: Color { Color(hex: panel) }
     var titleColors: [Color] { (title ?? idle).map { Color(hex: $0) } }
@@ -45,6 +44,10 @@ struct Theme: Identifiable, Equatable {
     static var current: Theme { ThemeStore.shared.theme }
 
     static let all: [Theme] = [
+        Theme(id: "mono", name: "Mono", symbol: "circle.lefthalf.filled",      // the default: black and white
+              idle: [0xF2F2F4, 0xA9A9B0, 0xFFFFFF], listening: [0xFFFFFF, 0xC4C4CB, 0xFFFFFF],
+              thinking: [0xE6E6EA, 0x8A8A92, 0xFFFFFF], working: [0xE6E6EA, 0x8A8A92, 0xFFFFFF],
+              speaking: [0xFFFFFF, 0xBDBDC4, 0xFFFFFF], accent: 0xFFFFFF, title: [0xFFFFFF, 0xFFFFFF]),
         Theme(id: "aurora", name: "Aurora", symbol: "sparkles",
               idle: [0x6366F1, 0xA855F7, 0x22D3EE], listening: [0x22D3EE, 0x3B82F6, 0x2DD4BF],
               thinking: [0xA855F7, 0xEC4899, 0x6366F1], working: [0xFB923C, 0xF472B6, 0x8B5CF6],
@@ -125,8 +128,10 @@ struct Theme: Identifiable, Equatable {
         let said = words.filter { !filler.contains($0) }.joined(separator: " ")
         if themeWord {
             if said == "next" || said == "another" || said == "new" { return ThemeStore.shared.neighbor(1) }
-            if said == "default" || said == "normal" || said == "original" { return all[0] }
+            if said == "default" || said == "normal" { return all[0] }
+            if said == "original" { return all.first { $0.id == "aurora" } }
         }
+        if ["black and white", "black white", "monochrome", "plain", "minimal"].contains(said) { return all.first { $0.id == "mono" } }
         if said == "glass" || said == "liquid" || said == "liquid glass" { return all.first { $0.glass } }
         if ["xmas", "holiday", "santa", "christmas", "christmasy", "festive"].contains(said) { return all.first { $0.id == "christmas" } }
         if ["iron man", "ironman", "stark", "tony stark", "jarvis", "hud", "high tech", "hightech"].contains(said) {
@@ -187,9 +192,11 @@ struct GlassSurface<S: InsettableShape>: View {
     }
 }
 
-/// The notch panel's backdrop for the current theme: black at the notch, fading to the theme's color,
-/// with its particles drifting over it. Liquid Glass shows real glass instead.
+/// The notch panel's backdrop: black, with a faint wash of the theme's color at the very bottom, its particles kept
+/// quiet behind the text, and a hairline edge that fades in below the notch so it reads on dark windows too.
+/// Liquid Glass shows real glass instead.
 struct ThemedPanelBackground: View {
+    var width: CGFloat
     var height: CGFloat
     @ObservedObject private var store = ThemeStore.shared
     var body: some View {
@@ -198,18 +205,22 @@ struct ThemedPanelBackground: View {
             if th.glass {
                 GlassSurface(shape: Notch.shape, tint: 0.3)
             } else {
-                Notch.shape.fill(LinearGradient(stops: [.init(color: .black, location: 0),
-                                                        .init(color: .black, location: 0.3),
-                                                        .init(color: th.panelColor, location: 1)],
+                Notch.shape.fill(.black)
+                Notch.shape.fill(LinearGradient(stops: [.init(color: th.panelColor.opacity(0), location: 0.45),
+                                                        .init(color: th.panelColor.opacity(0.7), location: 1)],
                                                 startPoint: .top, endPoint: .bottom))
+                Notch.shape.strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0), location: 0),
+                                                                .init(color: .white.opacity(0.13), location: 1)],
+                                                        startPoint: .top, endPoint: .bottom), lineWidth: 1)
             }
             if th.particles != .none {
-                ThemeParticlesView(kind: th.particles, colors: th.particleColorList, density: 0.5)
+                ThemeParticlesView(kind: th.particles, colors: th.particleColorList, density: 0.4)
+                    .opacity(0.45)
                     .clipShape(Notch.shape)
                     .allowsHitTesting(false)
             }
         }
-        .frame(height: height)
+        .frame(width: width, height: height)
     }
 }
 
@@ -346,49 +357,31 @@ struct SantaHat: View {
     }
 }
 
-/// The open notch panel's theme row: the current theme's mini orb, symbol and name, and an arrow on the
-/// right that steps through the themes (tapping the row also steps; right-click lists them all).
+/// The open notch panel's theme tile: tap for the next theme, right-click lists them all.
 struct ThemePicker: View {
     @ObservedObject private var store = ThemeStore.shared
     var body: some View {
-        let th = store.theme
-        HStack(spacing: 8) {
-            Image(systemName: th.symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(th.accentColor)
-                .frame(width: 16)
-            Text(th.name)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.9))
-                .contentTransition(.opacity)
-            HStack(spacing: 3) {
-                ForEach(Theme.all) { t in
-                    Circle().fill(t == th ? Color.white.opacity(0.9) : Color.white.opacity(0.22))
-                        .frame(width: 4, height: 4)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            Button { store.next() } label: {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(th.accentColor.opacity(0.35)))
-                    .overlay(Circle().strokeBorder(th.accentColor.opacity(0.6), lineWidth: 0.8))
-            }
-            .buttonStyle(.plain)
-            .help("Next theme")
+        InkTile(caption: "Theme", value: store.theme.name) { store.next() } leading: {
+            OrbDot(theme: store.theme, size: 12)
         }
-        .padding(.leading, 10).padding(.trailing, 4)
-        .frame(height: 28)
-        .background(ThemedFill(shape: Capsule()))
-        .contentShape(Capsule())
-        .onTapGesture { store.next() }
+        .help("Next theme. Right-click for all of them")
         .contextMenu {
             ForEach(Theme.all) { t in
-                Button(t.name) { withAnimation { store.theme = t } }
+                Button((t == store.theme ? "✓ " : "    ") + t.name) { withAnimation { store.theme = t } }
             }
         }
+    }
+}
+
+/// A theme's orb, standing still: a swatch.
+struct OrbDot: View {
+    var theme: Theme
+    var size: CGFloat
+    var body: some View {
+        Canvas { ctx, sz in
+            OrbView.draw(ctx, sz, .init(colors: theme.idle.map(OrbMotion.RGB.init), angle: OrbMotion.rest, turn: 0, scale: 1))
+        }
+        .frame(width: size, height: size)
     }
 }
 
@@ -404,15 +397,15 @@ enum ThemeSheet {
             ThemeStore.shared.theme = th
             let row = HStack(alignment: .top, spacing: 30) {
                 NotchView().environmentObject(o)
-                    .frame(width: NotchView.size.width, height: NotchView.size.height + NotchView.extra)
+                    .frame(width: NotchView.width(open: true), height: NotchView.height(open: true, chat: false))
                 VStack(spacing: 14) {
                     ForEach(0..<3, id: \.self) { k in
                         let s = [OllieState.idle, .listening, .working][k]
-                        OrbView(state: s, level: 0.3, size: 34, mini: true).frame(width: 50, height: 50)
+                        OrbView(state: s, level: 0.3, size: 34).frame(width: 50, height: 50)
                     }
                 }
                 ZStack {
-                    OrbView(state: .working, level: 0, size: 24, mini: true)
+                    OrbView(state: .working, level: 0, size: 24)
                     Text("Ollie").font(.system(size: 10, weight: .semibold, design: .rounded)).foregroundStyle(.white)
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(Capsule().fill(Color.black.opacity(0.55)))

@@ -550,28 +550,28 @@ struct PointNoteView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             if let t = title {
-                Text(t).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+                Text(t).font(Ink.font(14, .semibold)).foregroundStyle(Ink.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let t = text {
-                Text(t).font(.system(size: 13.5)).foregroundStyle(.white.opacity(0.9)).lineSpacing(2)
+                Text(t).font(Ink.font(13.5)).foregroundStyle(Ink.text).lineSpacing(2.5)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ForEach(Array(items.prefix(8).enumerated()), id: \.offset) { _, item in
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Text("•").foregroundStyle(.white.opacity(0.45))
-                    Text(item).foregroundStyle(.white.opacity(0.9)).fixedSize(horizontal: false, vertical: true)
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    Circle().fill(.white.opacity(0.4)).frame(width: 4, height: 4).offset(y: -3)
+                    Text(item).foregroundStyle(Ink.text).fixedSize(horizontal: false, vertical: true)
                 }
-                .font(.system(size: 13.5))
+                .font(Ink.font(13.5))
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .padding(.horizontal, 16).padding(.vertical, 14)
         .frame(width: width, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(white: 0.11))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
-                .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
-        )
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            shape.fill(Ink.card).overlay(shape.strokeBorder(Ink.line, lineWidth: 1))
+                .shadow(color: .black.opacity(0.32), radius: 10, y: 4)     // stays inside `pad`
+        }
         .opacity(on && !st.out ? 1 : 0)
         .offset(y: on ? 0 : 4)
         .animation(.easeOut(duration: 0.18), value: on)
@@ -653,10 +653,10 @@ struct PointMarksView: View {
         return Color.clear.frame(width: 1, height: 1)
             .overlay(alignment: above ? .bottomLeading : .topLeading) {
                 Text(text)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(Ink.font(12.5, .medium))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(white: 0.12)))
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(Capsule().fill(Ink.card).overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1)))
                     .fixedSize()
                     .offset(x: point == nil ? 0 : -20, y: point == nil ? 0 : (above ? -4 : 4))
             }

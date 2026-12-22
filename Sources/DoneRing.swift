@@ -60,44 +60,29 @@ struct DoneRingView: View {
     @State private var flash: CGFloat = 1
     @State private var flashAlpha: Double = 0
     @State private var glow: Double = 0
-    private let ring: CGFloat = 62
+    private let ring: CGFloat = 54
 
     var body: some View {
-        let pal = OllieState.idle.palette
         ZStack {
-            // soft glow behind the orb
-            Circle()
-                .fill(RadialGradient(colors: [pal[0].opacity(0.55), pal[1].opacity(0.18), .clear],
-                                     center: .center, startRadius: 6, endRadius: 52))
-                .frame(width: 110, height: 110)
-                .opacity(0.6 + glow * 0.4)
-            // faint track
-            Circle()
-                .stroke(Color.white.opacity(0.12), lineWidth: 3)
-                .frame(width: ring, height: ring)
+            // a black disc, so it reads on any background
+            Circle().fill(.black).frame(width: ring + 14, height: ring + 14)
+                .overlay(Circle().strokeBorder(Ink.line, lineWidth: 1))
+                .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
+            Circle().stroke(Color.white.opacity(0.14), lineWidth: 2.5).frame(width: ring, height: ring)
             // the ring sweeping round
-            Circle()
-                .trim(from: 0, to: sweep)
-                .stroke(AngularGradient(gradient: Gradient(colors: pal + [pal[0]]), center: .center),
-                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+            Circle().trim(from: 0, to: sweep)
+                .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .frame(width: ring, height: ring)
-                .shadow(color: pal[0], radius: 6)
-                .blendMode(.plusLighter)
-            // flash ring that blasts out once the sweep closes
-            Circle()
-                .stroke(AngularGradient(gradient: Gradient(colors: pal + [pal[0]]), center: .center), lineWidth: 2)
-                .frame(width: ring, height: ring)
+            // one thin ring runs out once the sweep closes
+            Circle().stroke(.white, lineWidth: 1.5)
+                .frame(width: ring + 14, height: ring + 14)
                 .scaleEffect(flash)
                 .opacity(flashAlpha)
-                .shadow(color: pal[0], radius: 8)
-                .blendMode(.plusLighter)
-            OrbView(state: .idle, level: 0, size: 30, mini: true)
-                .scaleEffect(1 + glow * 0.12)
+            OrbView(state: .idle, level: 0, size: 28).scaleEffect(1 + glow * 0.1)
         }
         .frame(width: DoneRing.side, height: DoneRing.side)
-        .scaleEffect(shown ? 1 : 0.2)
-        .blur(radius: shown ? 0 : 8)
+        .scaleEffect(shown ? 1 : 0.6)
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(false)
         .onChange(of: m.fire) { _, n in play(n) }
@@ -109,16 +94,16 @@ struct DoneRingView: View {
         withTransaction(t) { shown = false; sweep = 0; flash = 1; flashAlpha = 0; glow = 0 }
         let still = { m.fire == n }  // a newer pop takes over
         DispatchQueue.main.async {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.62)) { shown = true }
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { shown = true }
             withAnimation(.easeInOut(duration: 0.65).delay(0.12)) { sweep = 1 }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.78) {
             guard still() else { return }
             var t = Transaction()
             t.disablesAnimations = true
-            withTransaction(t) { flash = 1; flashAlpha = 0.95; glow = 1 }
+            withTransaction(t) { flash = 1; flashAlpha = 0.6; glow = 1 }
             DispatchQueue.main.async {
-                withAnimation(.easeOut(duration: 0.7)) { flash = 1.9; flashAlpha = 0 }
+                withAnimation(.easeOut(duration: 0.7)) { flash = 1.6; flashAlpha = 0 }
                 withAnimation(.easeOut(duration: 0.8)) { glow = 0 }
             }
         }

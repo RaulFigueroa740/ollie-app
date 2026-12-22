@@ -229,12 +229,15 @@ final class GameOverlay: NSObject, WKScriptMessageHandler {
         v.autoresizingMask = [.width, .height]
         root.addSubview(v)
         web = v
-        let b = NSButton(title: "✕", target: self, action: #selector(closeTapped))
+        let x = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close the game")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .bold)) ?? NSImage()
+        let b = NSButton(image: x, target: self, action: #selector(closeTapped))
         b.isBordered = false
-        b.font = .systemFont(ofSize: 15, weight: .regular)
         b.contentTintColor = .white
         b.wantsLayer = true
-        b.layer?.backgroundColor = NSColor(white: 0, alpha: 0.45).cgColor
+        b.layer?.backgroundColor = NSColor(white: 0, alpha: 0.7).cgColor
+        b.layer?.borderColor = NSColor(white: 1, alpha: 0.16).cgColor
+        b.layer?.borderWidth = 1
         b.layer?.cornerRadius = 14
         b.toolTip = "Close the game (Esc)"
         root.addSubview(b)

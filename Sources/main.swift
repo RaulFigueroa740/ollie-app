@@ -1579,7 +1579,7 @@ final class AgentBridge {
     mouse (a click Accessibility couldn't do, /input for games, /play), so the real pointer can still move for a moment \
     and is put back; most clicks never touch it. Also in menu → Cursor, the notch's Settings page and the iPhone app.
     Your themes ("modes") are a setting too: "Christmas mode", "liquid glass", "Halloween theme" → \
-    `curl -s 'localhost:8180/prefs?theme=christmas'` (aurora = default, christmas, glass = Liquid Glass, sunset, ocean, forest, \
+    `curl -s 'localhost:8180/prefs?theme=christmas'` (mono = black and white, the default, aurora, christmas, glass = Liquid Glass, sunset, ocean, forest, \
     neon, halloween, midnight, candy, gold, yellow, jarvis = the Iron Man HUD look). They color your notch, orb and cards, and the iPhone app follows.
     - SLEEP AND WAKE (the Mac's sleep settings: "turn sleep back on", "let my Mac sleep", "never sleep", "wake my Mac at 8 \
     tomorrow", "why isn't my computer sleeping?"). Changing these is allowed when asked; sleeping the Mac NOW, or \
@@ -4766,94 +4766,6 @@ final class Ollie: ObservableObject {
     }
 }
 
-// MARK: - The orb
-
-struct OrbView: View {
-    var state: OllieState
-    var level: CGFloat
-    var size: CGFloat
-    var mini = false
-
-    var body: some View {
-        TimelineView(.animation) { tl in
-            let t = tl.date.timeIntervalSinceReferenceDate
-            let pal = state.palette
-            let speed: Double = (state.busy ? 2.4 : (state == .listening ? 1.5 : (state == .speaking ? 1.2 : 0.55))) * Prefs.shared.orbEnergy.pace
-            let lvl: CGFloat = state == .speaking ? 0.3 + 0.35 * CGFloat(abs(sin(t * 7.3)) * abs(sin(t * 3.1))) : level
-            let breathe = 1 + 0.035 * CGFloat(sin(t * 2)) + lvl * 0.2
-
-            ZStack {
-                if !mini {
-                    // ambient glow
-                    Circle()
-                        .fill(RadialGradient(colors: [pal[0].opacity(0.6), pal[1].opacity(0.25), .clear],
-                                             center: .center, startRadius: size * 0.15, endRadius: size * 0.9))
-                        .frame(width: size * 1.8, height: size * 1.8)
-                        .blur(radius: size * 0.1)
-                        .opacity(0.55 + Double(lvl) * 0.45)
-                        .scaleEffect(breathe)
-
-                    if state == .listening {
-                        ForEach(0..<3, id: \.self) { i in
-                            let p = (t * 0.7 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
-                            Circle()
-                                .stroke(pal[0].opacity(0.55 * (1 - p)), lineWidth: 1.5)
-                                .frame(width: size * (1 + CGFloat(p) * 0.75), height: size * (1 + CGFloat(p) * 0.75))
-                        }
-                    }
-                }
-
-                // core sphere
-                ZStack {
-                    Circle().fill(AngularGradient(gradient: Gradient(colors: pal + [pal[0]]),
-                                                  center: .center, angle: .radians(t * speed)))
-                    ForEach(0..<3, id: \.self) { i in
-                        let a = t * speed * (0.8 + Double(i) * 0.4) + Double(i) * 2.1
-                        Circle()
-                            .fill(pal[(i + 1) % pal.count])
-                            .frame(width: size * 0.72, height: size * 0.72)
-                            .offset(x: CGFloat(cos(a)) * size * 0.3, y: CGFloat(sin(a * 1.3)) * size * 0.3)
-                            .blur(radius: size * 0.17)
-                            .opacity(0.85)
-                    }
-                    Circle()
-                        .fill(RadialGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.45)],
-                                             center: .center, startRadius: size * 0.28, endRadius: size * 0.55))
-                    Circle()
-                        .fill(RadialGradient(colors: [.white.opacity(0.75), .white.opacity(0)],
-                                             center: UnitPoint(x: 0.32, y: 0.26), startRadius: 0, endRadius: size * 0.24))
-                    Circle()
-                        .strokeBorder(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.04)],
-                                                     startPoint: .topLeading, endPoint: .bottomTrailing),
-                                      lineWidth: max(1, size * 0.018))
-                }
-                .compositingGroup()
-                .frame(width: size, height: size)
-                .clipShape(Circle())
-                .scaleEffect(breathe)
-                .shadow(color: pal[0].opacity(mini ? 0.5 : 0.7), radius: size * 0.12)
-                .overlay { if Theme.current.hat { SantaHat(size: size * breathe) } }
-
-                if !mini && state.busy {
-                    Circle()
-                        .trim(from: 0, to: 0.3)
-                        .stroke(AngularGradient(gradient: Gradient(colors: [.clear, pal[1], .white]), center: .center),
-                                style: StrokeStyle(lineWidth: max(2, size * 0.035), lineCap: .round))
-                        .frame(width: size * 1.3, height: size * 1.3)
-                        .rotationEffect(.radians(t * 3.2))
-                    Circle()
-                        .trim(from: 0, to: 0.18)
-                        .stroke(pal[2].opacity(0.8), style: StrokeStyle(lineWidth: max(1.5, size * 0.022), lineCap: .round))
-                        .frame(width: size * 1.45, height: size * 1.45)
-                        .rotationEffect(.radians(-t * 2.1))
-                }
-            }
-            .frame(width: mini ? size : size * 1.8, height: mini ? size : size * 1.8)
-            .animation(.easeInOut(duration: 0.5), value: state)
-        }
-    }
-}
-
 // MARK: - Panel chrome
 
 struct VisualEffect: NSViewRepresentable {
@@ -4920,96 +4832,107 @@ struct DragArea: NSViewRepresentable {
 
 // MARK: - Notch view
 
-/// Short panel built around the notch: the orb lives left of it, the waveform or stop button right of it,
-/// and one line of status / reply sits underneath.
+/// The panel built around the notch: the orb left of it, the voice bars or the stop button right of it, one line of
+/// status / reply underneath. Under the mouse it widens and drops open: actions, a type box, model / effort / theme,
+/// or the Settings page.
 struct NotchView: View {
     @EnvironmentObject var o: Ollie
     @ObservedObject private var themes = ThemeStore.shared
     @ObservedObject private var prefs = Prefs.shared
     @ObservedObject private var whisperMode = WhisperMode.shared
-    static let orbX: CGFloat = 23
+    static let orbX: CGFloat = 23                 // from the strip's left edge
     static let sideWidth: CGFloat = 46
-    /// Controls, theme row and type box when open (or the Customize page, which is taller).
-    static var extra: CGFloat { 128 + (Ollie.shared.customizing ? CustomizePage.extraHeight : 0) }
-    static let pageSpring = Animation.spring(response: 0.4, dampingFraction: 0.86)
-    static var size: NSSize { NSSize(width: Notch.width + 2 * sideWidth, height: Notch.height + 22) }
-    static let chatHeight: CGFloat = 118  // the conversation, shown while sound is off
+    static let lineHeight: CGFloat = 24
+    static let pageWidth: CGFloat = 336           // the open panel's content
+    static let gap: CGFloat = 8
+    /// The strip between the outline's two little curves at the top.
+    static var stripWidth: CGFloat { Notch.width + 2 * sideWidth }
+    /// What opening adds: the actions row, then the type box and tiles (or the Settings page, which is taller).
+    static var extra: CGFloat { 4 + 32 + gap + (Ollie.shared.customizing ? CustomizePage.height : 38 + gap + 46) + 14 }
+    static var size: NSSize { NSSize(width: stripWidth + 2 * NotchShape.flare, height: Notch.height + lineHeight) }
+    static let chatHeight: CGFloat = 128          // the conversation, shown while sound is off
+    static let pageSpring = Animation.spring(response: 0.4, dampingFraction: 0.9)
     static let chatSpring = Animation.spring(response: 0.45, dampingFraction: 0.92)
+    static func openSpring(_ open: Bool) -> Animation { .spring(response: open ? 0.4 : 0.34, dampingFraction: open ? 0.86 : 0.95) }
     static func height(open: Bool, chat: Bool) -> CGFloat { size.height + (chat ? chatHeight : 0) + (open ? extra : 0) }
+    static func width(open: Bool) -> CGFloat { open ? max(size.width, pageWidth + 28 + 2 * NotchShape.flare) : size.width }
     @State private var closeWork: DispatchWorkItem?
     @State private var lineHidden = false  // the line steps aside while the chat folds in or out
     @FocusState private var typing: Bool
 
     func hover(_ inside: Bool) {
         closeWork?.cancel()
-        if inside { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { o.notchOpen = true }; return }
+        if inside { withAnimation(Self.openSpring(true)) { o.notchOpen = true }; return }
         // Close once the mouse leaves, unless there's a half-typed message. Focus alone doesn't keep it open:
         // the type box keeps focus after sending, which used to leave the panel stuck open.
         let w = DispatchWorkItem {
             guard o.draft.trimmed.isEmpty else { return }
             typing = false
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { o.notchOpen = false }
+            withAnimation(Self.openSpring(false)) { o.notchOpen = false }
         }
         closeWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
     }
 
-    func chip(_ symbol: String, _ title: String, on: Bool = false, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 13, weight: .semibold))
-                Text(title).font(.system(size: 9, weight: .semibold, design: .rounded))
-                    .lineLimit(1).minimumScaleFactor(0.75)
+    func action(_ symbol: String, _ title: String, on: Bool = false, help: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            HStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 10.5, weight: .medium)).frame(width: 14)
+                    .contentTransition(.symbolEffect(.replace))
+                Text(title).font(Ink.font(11, .medium)).lineLimit(1).fixedSize()
             }
-            .padding(.horizontal, 2)
-            .foregroundStyle(on ? themes.theme.accentColor : .white.opacity(0.85))
-            .frame(maxWidth: .infinity).frame(height: 36)
-            .background(ThemedFill(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
-        }.buttonStyle(.plain)
+            .frame(maxWidth: .infinity).frame(height: 32)
+        }
+        .buttonStyle(InkButton(on: on))
+        .help(help)
     }
 
     var controls: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Self.gap) {
             HStack(spacing: 6) {
-                chip(o.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", o.muted ? "Muted" : "Sound", on: o.muted) { o.muted.toggle() }
-                #if OLLIE_LOCAL
-                chip("cpu", o.localModel.isEmpty ? "No model" : String(o.localModel.prefix(12))) { o.nextLocalModel() }
-                #else
-                chip("cpu", AgentBridge.modelName(o.model)) { o.nextModel() }
-                chip("gauge.with.dots.needle.50percent", AgentBridge.effortName(o.effort)) { o.nextEffort() }
-                #endif
-                chip("square.and.pencil", "New chat") { o.newChat() }
-                chip("slider.horizontal.3", "Settings", on: o.customizing) {
+                action(o.muted ? "speaker.slash.fill" : "speaker.wave.2.fill", o.muted ? "Muted" : "Sound", on: o.muted,
+                       help: o.muted ? "Turn Ollie's voice on" : "Turn Ollie's voice off") { o.muted.toggle() }
+                action("square.and.pencil", "New chat", help: "Start a fresh conversation") { o.newChat() }
+                action("slider.horizontal.3", "Settings", on: o.customizing,
+                       help: "Cursor speed, motion and effects; personality, voice speed, sounds") {
                     typing = false
-                    withAnimation(NotchView.pageSpring) { o.customizing.toggle() }
+                    withAnimation(Self.pageSpring) { o.customizing.toggle() }
                 }
-                .help("Cursor speed, motion and effects; personality, voice speed, sounds")
-                chip("chevron.up", "Hide") { o.hide() }
+                action("chevron.up", "Hide", help: "Hide Ollie") { o.hide() }
             }
             if o.customizing {
                 CustomizePage().transition(.opacity)
             } else {
-                ThemePicker().transition(.opacity)
                 typeBox.transition(.opacity)
+                HStack(spacing: 6) {
+                    #if OLLIE_LOCAL
+                    InkTile(caption: "Model", value: o.localModel.isEmpty ? "No model" : o.localModel) { o.nextLocalModel() }
+                        .help("Next model")
+                    #else
+                    InkTile(caption: "Model", value: AgentBridge.modelName(o.model)) { o.nextModel() }.help("Next model")
+                    InkTile(caption: "Effort", value: AgentBridge.effortName(o.effort)) { o.nextEffort() }.help("Next effort level")
+                    #endif
+                    ThemePicker()
+                }
+                .transition(.opacity)
             }
         }
-        .padding(.horizontal, 14).padding(.bottom, 12)
-        .transition(.opacity)
+        .frame(width: Self.pageWidth)
+        .padding(.top, 4).padding(.bottom, 14)
     }
 
     var typeBox: some View {
-            HStack(spacing: 8) {
-                TextField("Type to Ollie…", text: $o.draft)
-                    .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(.white)
-                    .focused($typing)
-                    .onSubmit { o.submitDraft() }
-                Button { o.submitDraft() } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 18))
-                        .foregroundStyle(o.draft.trimmed.isEmpty ? .white.opacity(0.2) : Theme.current.accentColor)
-                }.buttonStyle(.plain).disabled(o.draft.trimmed.isEmpty)
-            }
-            .padding(.leading, 12).padding(.trailing, 5).frame(height: 30)
-            .background(ThemedFill(shape: Capsule()))
+        let empty = o.draft.trimmed.isEmpty
+        return HStack(spacing: 8) {
+            TextField("", text: $o.draft, prompt: Text("Type to Ollie").foregroundStyle(Ink.text3))
+                .textFieldStyle(.plain).font(Ink.font(13)).foregroundStyle(Ink.text)
+                .focused($typing)
+                .onSubmit { o.submitDraft() }
+            SendButton(ready: !empty) { o.submitDraft() }
+        }
+        .padding(.leading, 14).padding(.trailing, 6).frame(height: 38)
+        .background(ThemedFill(shape: Capsule(), strength: Ink.fill))
+        .overlay(Capsule().strokeBorder(.white.opacity(typing ? 0.22 : 0), lineWidth: 1).animation(Ink.quick, value: typing))
     }
 
     var chatItems: [ChatItem] { Array(o.items.filter { $0.kind != .action && !$0.text.isEmpty }.suffix(40)) }
@@ -5018,47 +4941,39 @@ struct NotchView: View {
     var chat: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 6) {
-                    ForEach(chatItems) { item in
-                        let mine = item.kind == .user
-                        Text(item.text)
-                            .font(.system(size: 11, weight: mine ? .regular : .semibold, design: .rounded))
-                            .foregroundStyle(.white.opacity(mine ? 0.55 : (item.kind == .system ? 0.65 : 0.92)))
-                            .multilineTextAlignment(mine ? .trailing : .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-                            .padding(mine ? .leading : .trailing, 24)
-                            .id(item.id)
-                    }
-                }
-                .padding(.horizontal, 14).padding(.vertical, 4)
+                VStack(spacing: 8) { ForEach(chatItems) { ChatBubble(item: $0, size: 12) } }
+                    .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
+                    .id("chat")
             }
-            .onAppear { if let l = chatItems.last { proxy.scrollTo(l.id, anchor: .bottom) } }
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08),
+                                         .init(color: .black, location: 0.94), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            .onAppear { proxy.scrollTo("chat", anchor: .bottom) }
             .onChange(of: chatItems.last?.id) { _, id in
-                guard let id else { return }
-                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .bottom) }
+                guard id != nil else { return }
+                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("chat", anchor: .bottom) }
             }
         }
         .frame(height: NotchView.chatHeight)
     }
 
-    var line: String {
+    /// The line under the notch, with a small symbol in front for the modes.
+    var line: (symbol: String?, text: String) {
         let k = TalkKey.current.name
         switch o.display {
-        case .listening: return o.partial.isEmpty ? (o.holding ? "Listening…" : "Got it…") : o.partial
-        case .thinking: return "Thinking…"
-        case .working: return o.lastAction ?? "Working…"
+        case .listening: return (nil, o.partial.isEmpty ? (o.holding ? "Listening…" : "Got it…") : o.partial)
+        case .thinking: return (nil, "Thinking…")
+        case .working: return (nil, o.lastAction ?? "Working…")
         case .speaking, .idle, .error:
-            if o.eyesOn, !o.eyesHint.isEmpty, o.display != .speaking { return "👁 " + o.eyesHint }
+            if o.eyesOn, !o.eyesHint.isEmpty, o.display != .speaking { return ("eye", o.eyesHint) }
             if whisperMode.isOn, o.display != .speaking {
-                return o.lastTyped.isEmpty ? "Whisper mode · hold \(k) to type" : "✎ " + o.lastTyped
+                return ("character.cursor.ibeam", o.lastTyped.isEmpty ? "Whisper mode · hold \(k) to type" : o.lastTyped)
             }
-            if o.alwaysOn, o.display != .speaking, !o.overheard.isEmpty { return "Not for me: “\(o.overheard.prefix(60))”" }
-            if o.notchChat { return o.fnReady ? (o.alwaysOn ? "Sound off · always listening" : "Sound off · hold \(k) to talk") : "Turn on Accessibility for Ollie" }
-            if o.alwaysOn, o.display == .idle, o.alwaysPaused { return "Always listening paused · you're on your iPhone" }
-            if o.alwaysOn, o.display == .idle, o.items.last?.kind != .ollie { return "Always listening · \(k)+Ctrl to stop" }
-            if let r = o.items.last(where: { $0.kind == .ollie || $0.kind == .system }), !r.text.isEmpty { return r.text }
-            return o.fnReady ? "Hold \(k) and talk" : "Turn on Accessibility for Ollie"
+            if o.alwaysOn, o.display != .speaking, !o.overheard.isEmpty { return (nil, "Not for me: “\(o.overheard.prefix(60))”") }
+            if o.notchChat { return o.fnReady ? ("speaker.slash", o.alwaysOn ? "Sound off · always listening" : "Sound off · hold \(k) to talk") : ("exclamationmark.triangle", "Turn on Accessibility for Ollie") }
+            if o.alwaysOn, o.display == .idle, o.alwaysPaused { return ("pause", "Always listening paused · you're on your iPhone") }
+            if o.alwaysOn, o.display == .idle, o.items.last?.kind != .ollie { return ("ear", "Always listening · \(k)+Ctrl to stop") }
+            if let r = o.items.last(where: { $0.kind == .ollie || $0.kind == .system }), !r.text.isEmpty { return (nil, r.text) }
+            return o.fnReady ? (nil, "Hold \(k) and talk") : ("exclamationmark.triangle", "Turn on Accessibility for Ollie")
         }
     }
 
@@ -5068,10 +4983,11 @@ struct NotchView: View {
     }
 
     var body: some View {
+        let shapeSize = CGSize(width: Self.width(open: o.notchOpen), height: Self.height(open: o.notchOpen, chat: o.notchChat))
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ZStack {
-                    OrbView(state: o.display, level: o.level, size: 20, mini: true)
+                    OrbView(state: o.display, level: o.level, size: 20)
                         .opacity(buddyOut ? 0 : 1)
                         .animation(.easeOut(duration: buddyOut ? 0.12 : 0.2), value: buddyOut)
                     DragArea(onClick: { o.toggleListening() }).frame(width: 30, height: 30).clipShape(Circle())
@@ -5082,13 +4998,15 @@ struct NotchView: View {
                 ZStack {
                     if o.state.busy || o.state == .speaking {
                         Button { o.stop() } label: {
-                            Image(systemName: "stop.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                                .frame(width: 22, height: 22).background(Circle().fill(Color(hex: 0xF43F5E, 0.85)))
-                        }.buttonStyle(.plain).help("Stop")
+                            Image(systemName: "stop.fill").font(.system(size: 8.5, weight: .bold)).frame(width: 22, height: 22)
+                        }
+                        .buttonStyle(InkButton(radius: 11, on: true)).help("Stop")
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
                     } else {
-                        NotchBars(state: o.display, level: o.level)
+                        NotchBars(state: o.display, level: o.level).transition(.opacity)
                     }
                 }
+                .animation(Ink.settle, value: o.state.busy || o.state == .speaking)
                 .frame(width: NotchView.sideWidth)
             }
             .frame(height: Notch.height)
@@ -5098,64 +5016,98 @@ struct NotchView: View {
                     .opacity(o.notchChat ? 1 : 0)
                     .animation(.easeOut(duration: o.notchChat ? 0.3 : 0.14), value: o.notchChat)
             }
-            Text(line)
-                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.85))
-                .lineLimit(1).truncationMode(.head)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity)
-                .frame(height: 18).padding(.bottom, 2)
-                .animation(.easeOut(duration: 0.15), value: line)
-                .opacity(lineHidden || buddyOut ? 0 : 1)
-                .animation(.easeOut(duration: 0.15), value: buddyOut)
+            HStack(spacing: 5) {
+                if let sym = line.symbol { Image(systemName: sym).font(.system(size: 10, weight: .medium)).foregroundStyle(Ink.text2) }
+                Text(line.text).font(Ink.font(o.notchChat ? 11 : 12, .medium)).foregroundStyle(o.notchChat ? Ink.text2 : Ink.text)
+                    .lineLimit(1).truncationMode(o.display == .listening ? .head : .tail)
+            }
+            .padding(.horizontal, 16)
+            .frame(width: o.notchOpen ? Self.pageWidth : Self.stripWidth)
+            .frame(height: 19).padding(.bottom, Self.lineHeight - 19)
+            .animation(.easeOut(duration: 0.15), value: line.text)
+            .opacity(lineHidden || buddyOut ? 0 : 1)
+            .animation(.easeOut(duration: 0.15), value: buddyOut)
             controls
                 .opacity(o.notchOpen ? 1 : 0)
                 .allowsHitTesting(o.notchOpen)
-                .animation(.easeOut(duration: o.notchOpen ? 0.25 : 0.12), value: o.notchOpen)
-            Spacer(minLength: 0)
+                .animation(o.notchOpen ? .easeOut(duration: 0.22).delay(0.06) : .easeOut(duration: 0.1), value: o.notchOpen)
+                .fixedSize()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .overlay { if buddyOut { IdleBuddy().transition(.opacity.animation(.easeOut(duration: 0.12))) } }
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .top) { if buddyOut { IdleBuddy().frame(width: Self.stripWidth).transition(.opacity.animation(.easeOut(duration: 0.12))) } }
         .onHover { hover($0) }
         // The black shape springs between sizes inside a window that's already big enough (see `onNotchOpen`).
-        .background(alignment: .top) {
-            ThemedPanelBackground(height: NotchView.height(open: o.notchOpen, chat: o.notchChat))
-                .animation(.spring(response: 0.42, dampingFraction: o.notchOpen ? 0.78 : 0.9), value: o.notchOpen)
-                .animation(NotchView.chatSpring, value: o.notchChat)
-                .animation(NotchView.pageSpring, value: o.customizing)
-        }
+        .background(alignment: .top) { sized(ThemedPanelBackground(width: shapeSize.width, height: shapeSize.height)) }
         .animation(NotchView.chatSpring, value: o.notchChat)
         // Nothing draws outside the black shape while it springs.
         .mask(alignment: .top) {
-            Rectangle().frame(height: NotchView.height(open: o.notchOpen, chat: o.notchChat))
-                .animation(NotchView.chatSpring, value: o.notchChat)
-                .animation(.spring(response: 0.42, dampingFraction: o.notchOpen ? 0.78 : 0.9), value: o.notchOpen)
-                .animation(NotchView.pageSpring, value: o.customizing)
-                .frame(maxHeight: .infinity, alignment: .top)
+            sized(Notch.shape.frame(width: shapeSize.width, height: shapeSize.height))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .onChange(of: o.notchChat) { _, _ in
             lineHidden = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { withAnimation(.easeIn(duration: 0.2)) { lineHidden = false } }
         }
     }
+
+    /// The backdrop and its mask move together, on the same springs.
+    private func sized<V: View>(_ v: V) -> some View {
+        v.animation(NotchView.chatSpring, value: o.notchChat)
+            .animation(Self.openSpring(o.notchOpen), value: o.notchOpen)
+            .animation(NotchView.pageSpring, value: o.customizing)
+    }
 }
 
-/// Five small bars that dance with the mic / voice level.
+/// A line of the conversation (notch and Side Chat): yours in a soft bubble on the right, Ollie's as plain text.
+struct ChatBubble: View {
+    var item: ChatItem
+    var size: CGFloat
+    var body: some View {
+        let mine = item.kind == .user
+        Text(item.text)
+            .font(Ink.font(size)).lineSpacing(1.5)
+            .foregroundStyle(item.kind == .system ? Ink.text2 : Ink.text)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, mine ? 10 : 0).padding(.vertical, mine ? 6 : 0)
+            .background { if mine { RoundedRectangle(cornerRadius: 13, style: .continuous).fill(.white.opacity(0.11)) } }
+            .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+            .padding(mine ? .leading : .trailing, 32)
+    }
+}
+
+/// The round send arrow: white once there's something to send.
+struct SendButton: View {
+    var ready: Bool
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)).frame(width: 26, height: 26)
+        }
+        .buttonStyle(InkButton(radius: 13, on: ready)).disabled(!ready)
+        .animation(Ink.quick, value: ready)
+        .help("Send")
+    }
+}
+
+/// Five small bars that move with the mic / voice level, and rest as dots.
 struct NotchBars: View {
     var state: OllieState
     var level: CGFloat
     var body: some View {
-        TimelineView(.animation) { tl in
+        let quiet = state == .idle || state == .error
+        TimelineView(.animation(minimumInterval: nil, paused: quiet)) { tl in
             let t = tl.date.timeIntervalSinceReferenceDate
             HStack(spacing: 3) {
                 ForEach(0..<5, id: \.self) { i in
-                    let wave = (sin(t * 5 + Double(i) * 0.9) + 1) / 2
-                    let amp = state == .idle ? 0.08 : min(1, 0.2 + Double(level) * 1.5)
-                    Capsule().fill(state.palette[0])
-                        .frame(width: 3, height: 4 + 14 * CGFloat(wave * amp))
+                    let wave = (sin(t * 7 + Double(i) * 0.9) + 1) / 2
+                    let amp = quiet ? 0 : min(1, 0.2 + Double(level) * 1.5) * (1 - 0.18 * abs(Double(i) - 2))
+                    Capsule().fill(quiet ? Color.white.opacity(0.32) : state.palette[0])
+                        .frame(width: 3, height: 3 + 15 * CGFloat(wave * amp))
                 }
             }
             .frame(height: 20)
+            .animation(Ink.quick, value: quiet)
         }
     }
 }
@@ -5168,7 +5120,7 @@ enum OrbAnchor {
     /// In the notch panel the orb sits left of the notch, centered on its row.
     static func full(_ s: CGSize) -> UnitPoint {
         guard s.width > 0, s.height > 0 else { return UnitPoint(x: 0.1, y: 0.3) }
-        return UnitPoint(x: NotchView.orbX / s.width, y: (Notch.height / 2) / s.height)
+        return UnitPoint(x: ((s.width - NotchView.stripWidth) / 2 + NotchView.orbX) / s.width, y: (Notch.height / 2) / s.height)
     }
     static let compact = UnitPoint(x: 0.5, y: 70.0 / 182.0)
 }
@@ -5184,9 +5136,7 @@ enum Notch {
         if let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea { return s.frame.width - l.width - r.width }
         return 190
     }
-    static var shape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(bottomLeadingRadius: 22, bottomTrailingRadius: 22, style: .continuous)
-    }
+    static var shape: NotchShape { NotchShape() }
 }
 
 struct NotchReveal: ViewModifier {
@@ -5194,61 +5144,42 @@ struct NotchReveal: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(revealed ? 1 : 0)
-            .animation(revealed ? .easeIn(duration: 0.2).delay(0.12) : .easeOut(duration: 0.1), value: revealed)
+            .animation(revealed ? .easeOut(duration: 0.07) : .easeIn(duration: 0.08).delay(0.15), value: revealed)   // solid while it moves
             .mask(alignment: .top) {
                 GeometryReader { g in
                     Notch.shape
-                        .frame(width: revealed ? g.size.width : Notch.width, height: revealed ? g.size.height : Notch.height)
+                        .frame(width: revealed ? g.size.width : Notch.width + 2 * NotchShape.flare, height: revealed ? g.size.height : Notch.height)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
             }
     }
 }
 
-/// Two light rings that blast out of the orb when Ollie opens.
+/// One thin ring that runs out from the orb when Ollie opens.
 struct Shockwave: View {
     var trigger: Int
     var origin: UnitPoint
     var colors: [Color]
     @State private var scale: CGFloat = 0.2
     @State private var alpha: Double = 0
-    @State private var scale2: CGFloat = 0.2
-    @State private var alpha2: Double = 0
 
     var body: some View {
         GeometryReader { g in
-            let p = CGPoint(x: g.size.width * origin.x, y: g.size.height * origin.y)
-            ZStack {
-                ring(width: 3).scaleEffect(scale).opacity(alpha)
-                ring(width: 1.5).scaleEffect(scale2).opacity(alpha2)
-                Circle()
-                    .fill(RadialGradient(colors: [.white.opacity(0.9), colors[0].opacity(0.6), .clear],
-                                         center: .center, startRadius: 0, endRadius: 40))
-                    .frame(width: 80, height: 80)
-                    .scaleEffect(scale * 0.6)
-                    .opacity(alpha * 0.8)
-                    .blendMode(.plusLighter)
-            }
-            .position(p)
+            Circle().stroke(colors[0], lineWidth: 1.2)
+                .frame(width: 80 * scale, height: 80 * scale)
+                .opacity(alpha)
+                .position(x: g.size.width * origin.x, y: g.size.height * origin.y)
         }
+        .mask(Notch.shape)
         .allowsHitTesting(false)
         .onChange(of: trigger) { _, _ in
             var t = Transaction()
             t.disablesAnimations = true
-            withTransaction(t) { scale = 0.2; alpha = 1; scale2 = 0.2; alpha2 = 0.9 }
+            withTransaction(t) { scale = 0.2; alpha = 0.7 }
             DispatchQueue.main.async {
-                withAnimation(.easeOut(duration: 0.85)) { scale = 8; alpha = 0 }
-                withAnimation(.easeOut(duration: 1.2).delay(0.12)) { scale2 = 10; alpha2 = 0 }
+                withAnimation(.easeOut(duration: 0.8)) { scale = 6; alpha = 0 }
             }
         }
-    }
-
-    func ring(width: CGFloat) -> some View {
-        Circle()
-            .stroke(AngularGradient(gradient: Gradient(colors: colors + [colors[0]]), center: .center), lineWidth: width)
-            .frame(width: 80, height: 80)
-            .shadow(color: colors[0], radius: 8)
-            .blendMode(.plusLighter)
     }
 }
 
@@ -5598,18 +5529,13 @@ struct OrbCursorHead: View {
     @ObservedObject private var themes = ThemeStore.shared
 
     var body: some View {
-        let pal = state.palette
         ZStack {
-            Circle()
-                .fill(RadialGradient(colors: [pal[0].opacity(0.55), pal[1].opacity(0.2), .clear],
-                                     center: .center, startRadius: 4, endRadius: 30))
-                .frame(width: 60, height: 60)
             if themes.theme.particles != .none {
                 ThemeParticlesView(kind: themes.theme.particles, colors: themes.theme.particleColorList, density: 1.2)
                     .frame(width: 70, height: 70)
                     .mask(Circle().fill(RadialGradient(colors: [.white, .clear], center: .center, startRadius: 10, endRadius: 35)))
             }
-            OrbView(state: state, level: 0, size: size, mini: true)
+            OrbView(state: state, level: 0, size: size)
         }
         .frame(width: 70, height: 70)
     }
@@ -5622,14 +5548,13 @@ struct OllieTag: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold, design: .rounded))
+            .font(Ink.font(10.5, .medium))
             .foregroundStyle(.white)
-            .padding(.horizontal, 6).padding(.vertical, 2)
+            .padding(.horizontal, 7).padding(.vertical, 2.5)
             .background {
                 if themes.theme.glass { GlassSurface(shape: Capsule(), tint: 0.25) }
-                else { Capsule().fill(Color.black.opacity(0.55)) }
+                else { Capsule().fill(.black.opacity(0.85)).overlay(Capsule().strokeBorder(.white.opacity(0.16), lineWidth: 0.5)) }
             }
-            .overlay(Capsule().strokeBorder(themes.theme.accentColor.opacity(0.5), lineWidth: 0.6))
             .fixedSize()
     }
 }
@@ -6044,6 +5969,7 @@ private var showGradient: LinearGradient {
     LinearGradient(colors: Theme.current.titleColors, startPoint: .leading, endPoint: .trailing)
 }
 
+/// The themed card's surface: glass, or black with the theme's faint wash and particles.
 private struct ShowGlass: View {
     var radius: CGFloat
     var body: some View {
@@ -6053,22 +5979,19 @@ private struct ShowGlass: View {
             if th.glass {
                 GlassSurface(shape: shape, tint: 0.35)
             } else {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(LinearGradient(colors: [Color.black.opacity(0.6), th.panelColor.opacity(0.75)],
-                                          startPoint: .top, endPoint: .bottom))
+                shape.fill(Ink.card)
+                shape.fill(LinearGradient(colors: [th.panelColor.opacity(0), th.panelColor.opacity(0.8)], startPoint: .top, endPoint: .bottom))
                 if th.particles != .none {
-                    ThemeParticlesView(kind: th.particles, colors: th.particleColorList, density: 0.35).clipShape(shape).opacity(0.7)
+                    ThemeParticlesView(kind: th.particles, colors: th.particleColorList, density: 0.35).clipShape(shape).opacity(0.5)
                 }
+                shape.strokeBorder(Ink.line, lineWidth: 1)
             }
-            shape.strokeBorder(LinearGradient(colors: OllieState.idle.palette.map { $0.opacity(th.glass ? 0.35 : 0.55) },
-                                              startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2)
         }
-        .shadow(color: OllieState.idle.palette[0].opacity(0.35), radius: 28, y: 10)
-        .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+        .shadow(color: .black.opacity(0.38), radius: 18, y: 8)
     }
 }
 
-/// The default card: plain and simple. Solid dark box, white text, gray bullets. No theme colors, orb,
+/// The default card: plain and simple. Black box, white text, gray bullets. No theme colors, orb,
 /// gradients, glow or bouncy entrance (the user finds those sloppy; `style:"themed"` opts in to the fancy one).
 struct PlainCardView: View {
     let spec: ScreenSpec
@@ -6084,39 +6007,29 @@ struct PlainCardView: View {
             if spec.title != nil || spec.subtitle != nil {
                 VStack(alignment: .leading, spacing: 3) {
                     if let t = spec.title {
-                        Text(t).font(.system(size: 19, weight: .semibold)).foregroundStyle(.white).lineLimit(2)
+                        Text(t).font(Ink.font(20, .semibold)).tracking(-0.2).foregroundStyle(Ink.text).lineLimit(2)
                     }
-                    if let s = spec.subtitle {
-                        Text(s).font(.system(size: 13)).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
-                    }
+                    if let s = spec.subtitle { Text(s).font(Ink.font(13)).foregroundStyle(Ink.text3).lineLimit(1) }
                 }
-                .padding(.bottom, 10)
+                .padding(.bottom, rows.isEmpty ? 0 : 12)
             }
             ForEach(Array(rows.enumerated()), id: \.offset) { i, item in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("•").font(.system(size: 15)).foregroundStyle(.white.opacity(0.45))
-                    Text(item)
-                        .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.92))
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Circle().fill(.white.opacity(0.4)).frame(width: 4, height: 4).offset(y: -3.5)
+                    Text(item).font(Ink.font(15)).lineSpacing(2).foregroundStyle(Ink.text)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
-                .padding(.vertical, 7)
-                .overlay(alignment: .top) {
-                    if i > 0 { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
-                }
+                .padding(.vertical, 9)
+                .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Ink.line).frame(height: 1).padding(.leading, 16) } }
             }
             if more > 0 {
-                Text("+\(more) more").font(.system(size: 12)).foregroundStyle(.white.opacity(0.5)).padding(.top, 6)
+                Text("\(more) more").font(Ink.font(12)).foregroundStyle(Ink.text3).padding(.leading, 16).padding(.top, 6)
             }
         }
-        .padding(.horizontal, 20).padding(.vertical, 16)
+        .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, rows.isEmpty ? 20 : 13)
         .frame(width: Self.width, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.12))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.1), lineWidth: 1))
-                .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
-        )
+        .inkCard()
         .opacity(on && !st.out ? 1 : 0)
         .animation(.easeOut(duration: 0.15), value: on)
         .animation(.easeIn(duration: 0.2), value: st.out)
@@ -6128,7 +6041,7 @@ struct PlainCardView: View {
     }
 }
 
-/// Ollie's themed checklist card (orb, gradient title, theme colors). Only with `style:"themed"`.
+/// Ollie's themed checklist card (orb, theme colors). Only with `style:"themed"`.
 struct ShowCardView: View {
     let spec: ScreenSpec
     @ObservedObject var st: ShowState
@@ -6140,61 +6053,40 @@ struct ShowCardView: View {
     var body: some View {
         let rows = Array(spec.items.prefix(Self.maxRows))
         let more = spec.items.count - rows.count
-        let pal = OllieState.idle.palette + OllieState.thinking.palette
+        let pal = OllieState.idle.palette
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
-                OrbView(state: .idle, level: 0, size: 30, mini: true).frame(width: 34, height: 34)
+                OrbView(state: .idle, level: 0, size: 30).frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(spec.title ?? "To do")
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .foregroundStyle(showGradient)
-                        .lineLimit(2)
-                    if let s = spec.subtitle {
-                        Text(s).font(.system(size: 12, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.55)).lineLimit(1)
-                    }
+                    Text(spec.title ?? "To do").font(Ink.font(22, .semibold)).tracking(-0.3)
+                        .foregroundStyle(showGradient).lineLimit(2)
+                    if let s = spec.subtitle { Text(s).font(Ink.font(13)).foregroundStyle(Ink.text2).lineLimit(1) }
                 }
                 Spacer(minLength: 8)
-                Text("\(spec.items.count)")
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(Capsule().fill(.white.opacity(0.1)))
+                Text("\(spec.items.count)").font(Ink.font(13, .medium)).monospacedDigit().foregroundStyle(Ink.text2)
             }
             .padding(.bottom, 12)
 
             ForEach(Array(rows.enumerated()), id: \.offset) { i, item in
                 HStack(alignment: .top, spacing: 12) {
-                    Circle()
-                        .strokeBorder(pal[i % pal.count], lineWidth: 2)
-                        .background(Circle().fill(pal[i % pal.count].opacity(0.12)))
-                        .frame(width: 18, height: 18)
-                        .padding(.top, 1)
-                        .scaleEffect(on ? 1 : 0.2)
-                    Text(item)
-                        .font(.system(size: 15, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.93))
+                    Circle().strokeBorder(pal[i % pal.count], lineWidth: 1.5)
+                        .frame(width: 17, height: 17).padding(.top, 1.5)
+                    Text(item).font(Ink.font(15)).foregroundStyle(Ink.text)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, 9)
                 .overlay(alignment: .bottom) {
-                    if i < rows.count - 1 { Rectangle().fill(.white.opacity(0.07)).frame(height: 1).padding(.leading, 30) }
+                    if i < rows.count - 1 { Rectangle().fill(Ink.line).frame(height: 1).padding(.leading, 29) }
                 }
                 .opacity(on ? 1 : 0)
-                .offset(x: on ? 0 : 28)
-                .animation(.spring(response: 0.5, dampingFraction: 0.78).delay(0.18 + Double(i) * 0.085), value: on)
+                .offset(y: on ? 0 : 6)
+                .animation(Ink.settle.delay(0.08 + Double(i) * 0.04), value: on)
             }
-            if more > 0 {
-                Text("+\(more) more")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .padding(.top, 6)
-            }
+            if more > 0 { Text("\(more) more").font(Ink.font(12)).foregroundStyle(Ink.text3).padding(.top, 6) }
             if spec.seconds > 0 {
                 GeometryReader { g in
-                    Capsule().fill(showGradient.opacity(0.6))
-                        .frame(width: drain ? 0 : g.size.width, height: 2)
+                    Capsule().fill(.white.opacity(0.3)).frame(width: drain ? 0 : g.size.width, height: 2)
                 }
                 .frame(height: 2)
                 .padding(.top, 14)
@@ -6202,11 +6094,10 @@ struct ShowCardView: View {
         }
         .padding(22)
         .frame(width: Self.width)
-        .background(ShowGlass(radius: 26))
-        .scaleEffect(on && !st.out ? 1 : 0.9)
+        .background(ShowGlass(radius: 22))
+        .scaleEffect(on && !st.out ? 1 : 0.97)
         .opacity(on && !st.out ? 1 : 0)
-        .blur(radius: on && !st.out ? 0 : 8)
-        .animation(.spring(response: 0.45, dampingFraction: 0.75), value: on)
+        .animation(Ink.settle, value: on)
         .animation(.easeIn(duration: 0.25), value: st.out)
         .padding(40)
         .contentShape(Rectangle())
@@ -7235,18 +7126,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     /// Grows the window first (then the shape springs open), or lets the shape finish closing before shrinking it.
+    /// It stays centered on the notch and hangs from the top edge.
     func fitNotch(open: Bool, chat: Bool) {
         guard panel != nil else { return }
-        func resize(_ h: CGFloat) {
+        func resize(_ w: CGFloat, _ h: CGFloat) {
             let f = panel.frame
-            guard abs(f.height - h) > 0.5 else { return }
-            panel.setFrame(NSRect(x: f.minX, y: f.maxY - h, width: f.width, height: h), display: true)
+            guard abs(f.height - h) > 0.5 || abs(f.width - w) > 0.5 else { return }
+            panel.setFrame(NSRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h), display: true)
         }
-        let h = NotchView.height(open: open, chat: chat)
-        if h >= panel.frame.height { resize(h); return }
+        let w = NotchView.width(open: open), h = NotchView.height(open: open, chat: chat), f = panel.frame
+        resize(max(w, f.width), max(h, f.height))
+        guard w < f.width || h < f.height else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {  // after the spring has settled
             let o = Ollie.shared
-            resize(NotchView.height(open: o.notchOpen, chat: o.notchChat))
+            resize(NotchView.width(open: o.notchOpen), NotchView.height(open: o.notchOpen, chat: o.notchChat))
         }
     }
 
@@ -7268,7 +7161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         panel.orderFrontRegardless()
         DispatchQueue.main.async {
-            withAnimation(.spring(response: 0.62, dampingFraction: 0.72)) { o.revealed = true }
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.84)) { o.revealed = true }
             o.burst += 1
             if Prefs.shared.openPop { NSSound(named: "Pop")?.play() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { o.panelShown() }
@@ -7335,7 +7228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             guard let since = self.outsideSince else { self.outsideSince = Date(); return }
             guard Date().timeIntervalSince(since) >= 0.5 else { return }
             self.panel.makeFirstResponder(nil)   // drop the type box's focus
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { o.notchOpen = false }
+            withAnimation(NotchView.openSpring(false)) { o.notchOpen = false }
         }
     }
 
@@ -7351,40 +7244,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             i.representedObject = rep
             (m ?? menu).addItem(i)
         }
-        let k = TalkKey.current.name
-        item("Hold \(k) to talk · let go to send", nil)
-        item(isShown ? "Hide Ollie  (tap \(k))" : "Show Ollie  (tap \(k))", #selector(togglePanel), key: "o", mods: [.command, .option])
-        item("New Chat", #selector(newChat))
-        item(ClaudeMode.shared.active ? "Exit Claude Mode" : "Claude Mode  (say “Claude mode”)", #selector(toggleClaudeMode), on: ClaudeMode.shared.active)
-        item(Learner.shared.running ? "Learning…" : "Learn From Recent Tasks", Learner.shared.running ? nil : #selector(learnNow))
-        item("Open Ollie's Memory", #selector(openMemory))
-        item("Eyes: Hand Gestures  (triple-tap \(k))", #selector(toggleEyes), on: Eyes.shared.isOn)
-        item("X Mode: Only the Eye Flick  (say “x mode”)", #selector(toggleXMode), on: Eyes.shared.xMode)
-        item("Teach Ollie My Gestures Again", #selector(teachEyes))
-        item("Practice Gestures  (nothing runs for 30 s)", #selector(practiceEyes))
-        item("Become Ollie  (double-tap \(k))", #selector(toggleBecome), on: BecomeOllie.shared.isOn)
-        item("Side Chat  (say “sidechat”)", #selector(toggleSideChat), on: SideChat.shared.isOn)
-        item("Reporter Mode  (say “reporter mode”)", #selector(toggleReporter), on: Reporter.shared.isOn)
-        item("Stocks  (say “Apple stock”)", #selector(toggleStocks), on: Stocks.shared.isOn)
-        item("Show Welcome Screen", Welcome.hasAvatar ? #selector(showWelcome) : nil)
-        item("Whisper Mode: Just Voice Type  (say “whisper mode”)", #selector(toggleWhisperMode), on: WhisperMode.shared.isOn)
-        item("Always Listening  (\(k) + Control)", #selector(toggleAlwaysListen), on: AlwaysListen.shared.isOn)
-        let tx = Texts.shared
-        item("Text Ollie From Your iPhone" + (tx.isOn && tx.access == .noAccess ? "  (needs Full Disk Access…)" : ""),
-             #selector(toggleTexts), on: tx.isOn)
-        menu.addItem(PhoneLink.shared.menuItem())
-        let w = Whisper.shared
-        item(w.installed ? "Whisper Transcription" + (w.enabled && !w.ready ? " (loading…)" : "") : "Whisper Transcription (not installed)",
-             w.installed ? #selector(toggleWhisper) : nil, on: w.enabled && w.installed)
-        menu.addItem(.separator())
-
         let keyMenu = NSMenu()
         for k in TalkKey.allCases {
             item(k.menuTitle, #selector(pickTalkKey(_:)), on: TalkKey.current == k, in: keyMenu, tag: k.rawValue)
         }
-        let keyItem = NSMenuItem(title: "Talk Key", action: nil, keyEquivalent: "")
-        keyItem.submenu = keyMenu
-        menu.addItem(keyItem)
 
         #if OLLIE_LOCAL
         // Local model picker (installed Ollama models that can call tools). Refreshed each time the menu opens.
@@ -7410,7 +7273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         item("Find More Models (ollama.com)…", #selector(browseModels), in: speedMenu)
         item("Setup Steps…", #selector(showSetup), in: speedMenu)
-        let speedItem = NSMenuItem(title: "Model" + (cur.map { ": \($0)" } ?? ""), action: nil, keyEquivalent: "")
+        let modelNow = cur ?? "None"
         #else
         // Model: presets (model + effort together), then the model and the effort on their own.
         let speedMenu = NSMenu()
@@ -7431,19 +7294,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         for e in AgentBridge.efforts {
             item(AgentBridge.effortName(e), #selector(pickEffort(_:)), on: o.effort == e, in: speedMenu, rep: e)
         }
-        let speedItem = NSMenuItem(title: "Model: \(AgentBridge.modelName(o.model)) · \(AgentBridge.effortName(o.effort))",
-                                   action: nil, keyEquivalent: "")
+        let modelNow = "\(AgentBridge.modelName(o.model)) · \(AgentBridge.effortName(o.effort))"
         #endif
-        speedItem.submenu = speedMenu
-        menu.addItem(speedItem)
 
         let themeMenu = NSMenu()
         for (i, t) in Theme.all.enumerated() {
             item(t.name, #selector(pickTheme(_:)), on: ThemeStore.shared.theme == t, in: themeMenu, tag: i)
         }
-        let themeItem = NSMenuItem(title: "Theme", action: nil, keyEquivalent: "")
-        themeItem.submenu = themeMenu
-        menu.addItem(themeItem)
 
         // Cursor: Cua's agent cursor (speed, motion, drift, effects, label). Applied live through cua_cursor_proxy.py.
         let pf = Prefs.shared
@@ -7490,9 +7347,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         cursorMenu.addItem(.separator())
         item("Preview the Motion", o.state.busy ? nil : #selector(previewCursor), in: cursorMenu)
         item("Reset Cursor to Defaults", #selector(resetCursor), in: cursorMenu)
-        let cursorItem = NSMenuItem(title: pf.showCursor ? "Cursor: \(pf.cursorSpeed.name) · \(pf.cursorStyle.name)" : "Cursor: Hidden", action: nil, keyEquivalent: "")
-        cursorItem.submenu = cursorMenu
-        menu.addItem(cursorItem)
 
         // Look & Feel: personality, the orb's pace, sounds and animations.
         let lookMenu = NSMenu()
@@ -7520,9 +7374,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         pref("Pop When a Gesture Lands", "gesturePop", "toggle", on: pf.gesturePop, in: lookMenu)
         lookMenu.addItem(.separator())
         item("Reset Look & Feel", #selector(resetLook), in: lookMenu)
-        let lookItem = NSMenuItem(title: "Look & Feel", action: nil, keyEquivalent: "")
-        lookItem.submenu = lookMenu
-        menu.addItem(lookItem)
 
         let voiceMenu = NSMenu()
         voiceMenu.addItem(.sectionHeader(title: "Speaking Speed"))
@@ -7550,28 +7401,108 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         }
         voiceMenu.addItem(.separator())
         item(VoiceIO.hasGoodVoice ? "Get more voices…" : "Get a natural voice (free)…", #selector(getVoices), in: voiceMenu)
-        let voiceItem = NSMenuItem(title: "Voice", action: nil, keyEquivalent: "")
-        voiceItem.submenu = voiceMenu
-        menu.addItem(voiceItem)
-        item(o.muted ? "Unmute Ollie's Voice" : "Mute Ollie's Voice", #selector(toggleMute))
-        menu.addItem(.separator())
-
-        if o.fnReady {
-            item("Fn key: ready", nil)
-        } else {
-            item("Fn key: turn on Accessibility for Ollie…", #selector(fixFn))
+        // The menu itself: talk, modes, how Ollie is set up, the rest. Voice phrases are in the tooltips.
+        let k = TalkKey.current.name
+        func add(_ title: String, _ symbol: String, _ sel: Selector?, key: String = "", mods: NSEvent.ModifierFlags = [], on: Bool = false,
+                 badge: String? = nil, tip: String? = nil, in m: NSMenu? = nil) {
+            item(title, sel, key: key, mods: mods, on: on, in: m)
+            dress((m ?? menu).items.last, symbol, badge, tip)
         }
+        func dress(_ i: NSMenuItem?, _ symbol: String, _ badge: String?, _ tip: String?) {
+            i?.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            if let badge { i?.badge = NSMenuItemBadge(string: badge) }
+            i?.toolTip = tip
+        }
+        func sub(_ title: String, _ symbol: String, _ m: NSMenu, _ badge: String? = nil, tip: String? = nil) {
+            let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            i.submenu = m
+            dress(i, symbol, badge, tip)
+            menu.addItem(i)
+        }
+
+        if o.fnReady { add("Hold \(k) to talk, let go to send", "mic", nil) }
+        else { add("Turn on Accessibility for Ollie…", "exclamationmark.triangle", #selector(fixFn), tip: "So the \(k) key works") }
+        add(isShown ? "Hide Ollie" : "Show Ollie", "macbook", #selector(togglePanel), key: "o", mods: [.command, .option], tip: "Or tap \(k)")
+        add("New Chat", "square.and.pencil", #selector(newChat))
+        add(o.muted ? "Unmute Ollie's Voice" : "Mute Ollie's Voice", o.muted ? "speaker.slash" : "speaker.wave.2", #selector(toggleMute))
+
+        menu.addItem(.separator())
+        menu.addItem(.sectionHeader(title: "Modes"))
+        add("Always Listening", "ear", #selector(toggleAlwaysListen), on: AlwaysListen.shared.isOn, badge: "\(k) + Control", tip: "Say “always listen”")
+        add("Whisper Mode", "character.cursor.ibeam", #selector(toggleWhisperMode), on: WhisperMode.shared.isOn, tip: "Just voice typing. Say “whisper mode”")
+        add(ClaudeMode.shared.active ? "Exit Claude Mode" : "Claude Mode", "bubble.left.and.text.bubble.right", #selector(toggleClaudeMode),
+            on: ClaudeMode.shared.active, tip: "Say “Claude mode”")
+        add("Side Chat", "sidebar.right", #selector(toggleSideChat), on: SideChat.shared.isOn, tip: "Say “sidechat”")
+        add("Become Ollie", "cursorarrow.rays", #selector(toggleBecome), on: BecomeOllie.shared.isOn, badge: "\(k) twice", tip: "Your cursor is the orb: drag a box to ask about it")
+        add("Reporter Mode", "video", #selector(toggleReporter), on: Reporter.shared.isOn, tip: "Say “reporter mode”")
+        add("Stocks", "chart.line.uptrend.xyaxis", #selector(toggleStocks), on: Stocks.shared.isOn, tip: "Say “Apple stock”")
+        let handMenu = NSMenu()
+        add("Eyes: Hand Gestures", "eye", #selector(toggleEyes), on: Eyes.shared.isOn, badge: "\(k) three times", tip: "Say “eyes on”", in: handMenu)
+        add("X Mode: Only the Eye Flick", "xmark", #selector(toggleXMode), on: Eyes.shared.xMode, tip: "Say “x mode”", in: handMenu)
+        handMenu.addItem(.separator())
+        add("Practice Gestures", "hand.raised", #selector(practiceEyes), tip: "Nothing runs for 30 seconds", in: handMenu)
+        add("Teach Ollie My Gestures Again", "hand.draw", #selector(teachEyes), in: handMenu)
+        sub("Hand Gestures", "hand.raised", handMenu, Eyes.shared.isOn ? (Eyes.shared.xMode ? "X mode" : "On") : nil)
+
+        menu.addItem(.separator())
+        menu.addItem(.sectionHeader(title: "Settings"))
+        sub("Model", "cpu", speedMenu, modelNow)
+        var voiceNow = current.flatMap { id in VoiceIO.choices.first { $0.identifier == id }?.name }
+        if case .kokoro(let id) = sel { voiceNow = Kokoro.voices.first { $0.0 == id }?.1 }
+        sub("Voice", "waveform", voiceMenu, voiceNow?.components(separatedBy: " (").first)
+        sub("Theme", "circle.lefthalf.filled", themeMenu, ThemeStore.shared.theme.name)
+        sub("Cursor", "cursorarrow", cursorMenu, pf.showCursor ? "\(pf.cursorSpeed.name) · \(pf.cursorStyle.name)" : "Hidden")
+        sub("Look & Feel", "slider.horizontal.3", lookMenu, pf.personality.name)
+        sub("Talk Key", "keyboard", keyMenu, k)
+
+        menu.addItem(.separator())
+        let phone = PhoneLink.shared.menuItem()
+        dress(phone, "iphone", nil, nil)
+        menu.addItem(phone)
+        let tx = Texts.shared
+        add("Text Ollie From Your iPhone", "message", #selector(toggleTexts), on: tx.isOn,
+            badge: tx.isOn && tx.access == .noAccess ? "Needs Full Disk Access" : nil)
+        let moreMenu = NSMenu()
+        let w = Whisper.shared
+        add(Learner.shared.running ? "Learning…" : "Learn From Recent Tasks", "brain", Learner.shared.running ? nil : #selector(learnNow), in: moreMenu)
+        add("Open Ollie's Memory", "doc.text", #selector(openMemory), in: moreMenu)
+        moreMenu.addItem(.separator())
+        add(w.installed ? "Whisper Transcription" : "Whisper Transcription (not installed)", "text.bubble", w.installed ? #selector(toggleWhisper) : nil,
+            on: w.enabled && w.installed, badge: w.installed && w.enabled && !w.ready ? "Loading" : nil, in: moreMenu)
+        add("Show Welcome Screen", "sun.max", Welcome.hasAvatar ? #selector(showWelcome) : nil, in: moreMenu)
+        sub("More", "ellipsis.circle", moreMenu)
+
         menu.addItem(.separator())
         item("Quit \(Variant.name)", #selector(quit), key: "q", mods: [.command])
     }
 
+    /// The menu bar icon: the orb as a black-and-white template (it follows the menu bar's own color). An outlined
+    /// orb at rest, solid while Ollie listens, works or talks. Ollie Local keeps its name beside it, to tell them apart.
     func updateStatus(_ s: OllieState) {
         guard let button = statusItem?.button else { return }
-        let dotColor: NSColor = s.live ? NSColor(red: 0.2, green: 0.85, blue: 0.55, alpha: 1) : NSColor(red: 0.66, green: 0.55, blue: 0.98, alpha: 1)
-        let title = NSMutableAttributedString(string: "● ", attributes: [.foregroundColor: dotColor, .font: NSFont.systemFont(ofSize: 10)])
-        title.append(NSAttributedString(string: s.live ? "\(Variant.name) · active" : Variant.name,
-                                        attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold)]))
-        button.attributedTitle = title
+        button.image = Self.statusIcon(live: s.live)
+        button.title = Variant.name == "Ollie" ? "" : " " + Variant.name
+        button.imagePosition = button.title.isEmpty ? .imageOnly : .imageLeading
+        button.toolTip = s.live ? "\(Variant.name) · \(s.title)" : Variant.name
+        button.setAccessibilityLabel(s.live ? "\(Variant.name), active" : Variant.name)
+    }
+
+    static func statusIcon(live: Bool) -> NSImage {
+        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+            NSColor.black.set()
+            let ball = NSRect(x: 2.5, y: 2.5, width: 13, height: 13)
+            if live { NSBezierPath(ovalIn: ball.insetBy(dx: -0.75, dy: -0.75)).fill() }
+            else { let p = NSBezierPath(ovalIn: ball); p.lineWidth = 1.5; p.stroke() }
+            // the light on it, up and to the left
+            NSGraphicsContext.current?.compositingOperation = live ? .destinationOut : .sourceOver
+            let glint = NSBezierPath()
+            glint.appendArc(withCenter: NSPoint(x: 9, y: 9), radius: 3.6, startAngle: 105, endAngle: 175)
+            glint.lineWidth = 1.5; glint.lineCapStyle = .round
+            glint.stroke()
+            return true
+        }
+        img.isTemplate = true
+        return img
     }
 
     @objc func togglePanel() { if isShown { hideAnimated() } else { showAnimated() } }

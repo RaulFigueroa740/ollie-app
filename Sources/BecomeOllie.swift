@@ -325,8 +325,6 @@ struct BoxOverlayView: View {
             let p = CGPoint(x: mouse.x - screen.minX, y: mouse.y - screen.minY)
             let box = m.box.offsetBy(dx: -screen.minX, dy: -screen.minY)
             let showBox = m.phase != .none && box.width > 0.5 && box.height > 0.5
-            let accent = themes.theme.accentColor
-            let pal = OllieState.thinking.palette
             ZStack(alignment: .topLeading) {
                 Canvas { ctx, size in
                     // Dim the screen a touch (more while boxing), with the box cut out.
@@ -340,15 +338,12 @@ struct BoxOverlayView: View {
                         ctx.stroke(edge, with: .color(.black.opacity(0.35)), lineWidth: 1.5)
                         ctx.stroke(edge, with: .color(.white), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4], dashPhase: CGFloat(-t * 30)))
                     case .thinking:
-                        let pulse = 0.55 + 0.45 * sin(t * 5)
-                        let g = Gradient(colors: pal + [pal[0]])
-                        let shade = GraphicsContext.Shading.conicGradient(g, center: CGPoint(x: box.midX, y: box.midY), angle: .radians(t * 2.5))
-                        var glow = ctx
-                        glow.addFilter(.blur(radius: 6))
-                        glow.stroke(edge, with: shade, lineWidth: 6 * pulse)
-                        ctx.stroke(edge, with: shade, lineWidth: 2.5)
+                        let pulse = 0.7 + 0.3 * sin(t * 5)
+                        ctx.stroke(edge, with: .color(.black.opacity(0.35)), lineWidth: 3.5)
+                        ctx.stroke(edge, with: .color(.white.opacity(pulse)), lineWidth: 2)
                     case .answered:
-                        ctx.stroke(edge, with: .color(accent.opacity(0.9)), lineWidth: 2)
+                        ctx.stroke(edge, with: .color(.black.opacity(0.35)), lineWidth: 3.5)
+                        ctx.stroke(edge, with: .color(.white), lineWidth: 2)
                     case .none:
                         break
                     }
@@ -356,31 +351,30 @@ struct BoxOverlayView: View {
 
                 if showBox, m.phase == .dragging {
                     Text("\(Int(m.box.width)) × \(Int(m.box.height))")
-                        .font(.system(size: 10, weight: .medium, design: .rounded).monospacedDigit())
+                        .font(Ink.font(11, .medium).monospacedDigit())
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 5).padding(.vertical, 2)
-                        .background(Capsule().fill(.black.opacity(0.6)))
+                        .padding(.horizontal, 7).padding(.vertical, 2.5)
+                        .background(Capsule().fill(.black.opacity(0.85)))
                         .fixedSize()
                         .position(x: p.x + 36, y: p.y + 38)
                 }
 
                 if showBox, m.phase == .thinking, !m.hint.isEmpty {
                     HStack(spacing: 6) {
-                        OrbView(state: .thinking, level: 0, size: 16, mini: true)
+                        OrbView(state: .thinking, level: 0, size: 16)
                         Text(m.hint)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .font(Ink.font(12, .medium))
                             .foregroundStyle(.white)
                     }
-                    .padding(.leading, 4).padding(.trailing, 9).padding(.vertical, 4)
-                    .background(Capsule().fill(.black.opacity(0.7)))
-                    .overlay(Capsule().strokeBorder(accent.opacity(0.5), lineWidth: 0.6))
+                    .padding(.leading, 5).padding(.trailing, 11).padding(.vertical, 5)
+                    .background(Capsule().fill(Ink.card)).overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
                     .fixedSize()
                     .position(x: max(70, box.minX + 60), y: box.minY > 30 ? box.minY - 16 : box.maxY + 16)
                 }
 
-                if showBox, m.phase == .answered { bubble(box: box, size: screen.size, accent: accent) }
+                if showBox, m.phase == .answered { bubble(box: box, size: screen.size) }
 
-                hintPill(accent: accent)
+                hintPill
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, 28)
 
@@ -399,22 +393,22 @@ struct BoxOverlayView: View {
         .allowsHitTesting(false)
     }
 
-    @ViewBuilder private func bubble(box: CGRect, size: CGSize, accent: Color) -> some View {
+    @ViewBuilder private func bubble(box: CGRect, size: CGSize) -> some View {
         let below = box.maxY + 150 < size.height || box.minY < 150
         let x = min(max(10, box.minX), size.width - 370)
         HStack(alignment: .top, spacing: 8) {
-            OrbView(state: .idle, level: 0, size: 16, mini: true).padding(.top, 1)
+            OrbView(state: .idle, level: 0, size: 16).padding(.top, 1)
             Text(m.answer)
-                .font(.system(size: 14, weight: .medium, design: .rounded))
-                .foregroundStyle(.white)
+                .font(Ink.font(14)).lineSpacing(2)
+                .foregroundStyle(Ink.text)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, 14).padding(.vertical, 12)
         .background {
             if themes.theme.glass { GlassSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous), tint: 0.35) }
-            else { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.black.opacity(0.8)) }
+            else { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Ink.card) }
         }
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(accent.opacity(0.55), lineWidth: 0.8))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Ink.line, lineWidth: 1))
         .shadow(color: .black.opacity(0.3), radius: 10, y: 4)
         .frame(maxWidth: 360, alignment: .leading)
         .frame(width: size.width, height: below ? max(0, size.height - box.maxY - 10) : max(0, box.minY - 10),
@@ -423,16 +417,15 @@ struct BoxOverlayView: View {
         .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: below ? .top : .bottom)))
     }
 
-    private func hintPill(accent: Color) -> some View {
+    private var hintPill: some View {
         HStack(spacing: 8) {
-            Image(systemName: "viewfinder").foregroundStyle(accent)
+            Image(systemName: "viewfinder").foregroundStyle(Ink.text2)
             Text("You're Ollie · drag a box to ask · hold \(TalkKey.current.name) to say what · double-tap \(TalkKey.current.name) or esc to leave")
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(Ink.text)
         }
-        .font(.system(size: 12, weight: .medium, design: .rounded))
-        .padding(.horizontal, 14).padding(.vertical, 7)
-        .background(Capsule().fill(.black.opacity(0.65)))
-        .overlay(Capsule().strokeBorder(accent.opacity(0.4), lineWidth: 0.6))
+        .font(Ink.font(12.5))
+        .padding(.horizontal, 16).padding(.vertical, 9)
+        .background(Capsule().fill(Ink.card)).overlay(Capsule().strokeBorder(Ink.line, lineWidth: 1))
         .fixedSize()
         .opacity(m.phase == .dragging ? 0 : 1)
     }

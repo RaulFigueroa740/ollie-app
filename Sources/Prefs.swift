@@ -434,108 +434,105 @@ extension Prefs.Drift {
     var short: String { self == .none ? "None" : name }
 }
 
-/// Shown in the open notch panel in place of the theme row and type box after tapping Customize.
-/// Tap a chip to step to the next choice (right-click lists them all); toggles light up in the theme's color.
+/// Shown in the open notch panel in place of the type box and tiles after tapping Settings.
+/// Tap a tile to step to the next choice (right-click lists them all); tap a row to switch it on or off.
 struct CustomizePage: View {
     @ObservedObject private var p = Prefs.shared
-    @ObservedObject private var themes = ThemeStore.shared
-    /// What the page adds to the panel's open height (rows below the top chip row, minus the theme row and type box).
-    static let extraHeight: CGFloat = 140
+    private static let tile: CGFloat = 46, row: CGFloat = 28, head: CGFloat = 24, gap: CGFloat = 6
+    private static let list = row * 3 + 8
+    static let height = (head + gap + tile + gap + tile + gap + list) + gap + 12 + (head + gap + tile + gap + list)
 
     private func header(_ title: String, _ button: String, _ symbol: String, enabled: Bool = true, _ action: @escaping () -> Void) -> some View {
         HStack {
-            Text(title.uppercased())
-                .font(.system(size: 8.5, weight: .bold, design: .rounded)).tracking(0.8)
-                .foregroundStyle(.white.opacity(0.45))
+            Text(title).font(Ink.font(13, .semibold)).foregroundStyle(Ink.text)
             Spacer()
             Button(action: action) {
-                HStack(spacing: 3) {
-                    Image(systemName: symbol).font(.system(size: 7.5, weight: .bold))
-                    Text(button).font(.system(size: 9, weight: .semibold, design: .rounded))
+                HStack(spacing: 4) {
+                    Image(systemName: symbol).font(.system(size: 9, weight: .semibold))
+                    Text(button).font(Ink.font(11, .medium))
                 }
-                .foregroundStyle(.white.opacity(enabled ? 0.85 : 0.3))
-                .padding(.horizontal, 7).frame(height: 16)
-                .background(ThemedFill(shape: Capsule()))
-            }.buttonStyle(.plain).disabled(!enabled)
+                .padding(.horizontal, 9).frame(height: 22)
+            }.buttonStyle(InkButton(radius: 11)).disabled(!enabled)
         }
-        .padding(.horizontal, 2).frame(height: 16)
+        .padding(.leading, 4).frame(height: Self.head)
     }
 
-    /// A setting with several choices: caption over the current value.
+    /// A setting with several choices.
     private func pick<T: CaseIterable & Equatable>(_ caption: String, _ value: T, _ name: @escaping (T) -> String,
                                                   _ set: @escaping (T) -> Void) -> some View {
-        Button { withAnimation(.easeOut(duration: 0.15)) { set(Prefs.next(value)) } } label: {
-            VStack(spacing: 2) {
-                Text(caption).font(.system(size: 8, weight: .semibold, design: .rounded)).foregroundStyle(.white.opacity(0.5))
-                Text(name(value)).font(.system(size: 10.5, weight: .semibold, design: .rounded)).foregroundStyle(.white.opacity(0.92))
-                    .lineLimit(1).minimumScaleFactor(0.7).contentTransition(.opacity)
+        InkTile(caption: caption, value: name(value)) { withAnimation(Ink.quick) { set(Prefs.next(value)) } }
+            .contextMenu {
+                ForEach(Array(Array(T.allCases).enumerated()), id: \.offset) { _, c in
+                    Button((c == value ? "✓ " : "    ") + name(c)) { set(c) }
+                }
             }
-            .padding(.horizontal, 3)
-            .frame(maxWidth: .infinity).frame(height: 34)
-            .background(ThemedFill(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
-            .contentShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            ForEach(Array(Array(T.allCases).enumerated()), id: \.offset) { _, c in
-                Button((c == value ? "✓ " : "    ") + name(c)) { set(c) }
-            }
-        }
     }
 
-    /// An on/off setting: icon over a short name, in the theme's color when on.
-    private func toggle(_ symbol: String, _ title: String, _ on: Bool, _ flip: @escaping () -> Void) -> some View {
-        Button { withAnimation(.easeOut(duration: 0.15)) { flip() } } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .semibold))
-                Text(title).font(.system(size: 8.5, weight: .semibold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7)
+    /// An on/off setting.
+    private func toggle(_ title: String, _ on: Bool, _ help: String, _ flip: @escaping () -> Void) -> some View {
+        Button { withAnimation(Ink.quick) { flip() } } label: {
+            HStack(spacing: 6) {
+                Text(title).font(Ink.font(12)).lineLimit(1)
+                Spacer(minLength: 0)
+                InkSwitch(on: on)
             }
-            .foregroundStyle(on ? themes.theme.accentColor : .white.opacity(0.35))
-            .frame(maxWidth: .infinity).frame(height: 34)
-            .background(ThemedFill(shape: RoundedRectangle(cornerRadius: 10, style: .continuous)))
-            .contentShape(RoundedRectangle(cornerRadius: 10))
-        }.buttonStyle(.plain)
+            .padding(.horizontal, 8).frame(maxWidth: .infinity).frame(height: Self.row)
+        }
+        .buttonStyle(InkButton(radius: 8, bare: true))
+        .help(help)
+        .accessibilityValue(on ? "On" : "Off")
+    }
+
+    /// Six switches in two columns.
+    private func switches<A: View, B: View>(@ViewBuilder _ left: () -> A, @ViewBuilder _ right: () -> B) -> some View {
+        HStack(spacing: 4) { VStack(spacing: 0, content: left); VStack(spacing: 0, content: right) }
+            .padding(4)
+            .background(ThemedFill(shape: RoundedRectangle(cornerRadius: Ink.rGroup, style: .continuous), strength: 0.045))
     }
 
     var body: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: Self.gap) {
             header("Cursor", "Preview", "play.fill", enabled: !Ollie.shared.state.busy) { p.previewCursor() }
-            HStack(spacing: 5) {
+            HStack(spacing: Self.gap) {
                 pick("Speed", p.cursorSpeed, \.name) { p.cursorSpeed = $0 }
                 pick("Motion", p.cursorStyle, \.name) { p.cursorStyle = $0 }
                 pick(p.cursorStyle.drifts ? "Drift" : "Drift (off)", p.drift, \.short) { p.drift = $0 }
+            }
+            HStack(spacing: Self.gap) {
                 pick("Click pause", p.clickPause, \.name) { p.clickPause = $0 }
                 pick("Color", p.cursorColor, \.name) { p.cursorColor = $0 }
             }
-            HStack(spacing: 5) {
-                toggle("wind", "Trail", p.trail) { p.trail.toggle() }
-                toggle("sun.max", "Glow", p.glow) { p.glow.toggle() }
-                toggle("dot.radiowaves.left.and.right", "Ripple", p.ripple) { p.ripple.toggle() }
-                toggle("arrow.down.right.and.arrow.up.left", "Squish", p.squish) { p.squish.toggle() }
-                toggle("tag", "Label", p.cursorLabel) { p.cursorLabel.toggle() }
-                toggle(p.showCursor ? "cursorarrow" : "cursorarrow.slash", "Show", p.showCursor) { p.showCursor.toggle() }
+            switches {
+                toggle("Show cursor", p.showCursor, "Show the cursor while Ollie works") { p.showCursor.toggle() }
+                toggle("Trail", p.trail, "A trail behind the cursor") { p.trail.toggle() }
+                toggle("Glow", p.glow, "Glow, stronger as it moves faster") { p.glow.toggle() }
+            } _: {
+                toggle("Name label", p.cursorLabel, "The name under the cursor") { p.cursorLabel.toggle() }
+                toggle("Click ripple", p.ripple, "A ripple on each click") { p.ripple.toggle() }
+                toggle("Click squish", p.squish, "The cursor squishes on each click") { p.squish.toggle() }
             }
             header("Feel", "Reset all", "arrow.counterclockwise") { p.resetCursor(); p.resetLook() }
-                .padding(.top, 2)
-            HStack(spacing: 5) {
+                .padding(.top, 12)
+            HStack(spacing: Self.gap) {
                 pick("Personality", p.personality, \.name) { p.personality = $0 }
                 pick("Voice speed", p.voiceSpeed, \.name) { p.voiceSpeed = $0; p.sayVoiceSample() }
                 pick("Orb energy", p.orbEnergy, \.name) { p.orbEnergy = $0 }
             }
-            HStack(spacing: 5) {
-                toggle("eyes", "Buddy", p.idleBuddy) { p.idleBuddy.toggle() }
-                toggle("checkmark.circle", "Done ring", p.doneRing) { p.doneRing.toggle() }
-                toggle("rectangle.compress.vertical", "Fold", p.notchFold) { p.notchFold.toggle() }
-                toggle("bell", "Tick", p.heardTick) { p.heardTick.toggle() }
-                toggle("speaker.wave.1", "Pop", p.openPop) { p.openPop.toggle() }
-                toggle("hand.raised", "Gesture", p.gesturePop) { p.gesturePop.toggle() }
+            switches {
+                toggle("Idle buddy", p.idleBuddy, "The orb plays under the notch while idle") { p.idleBuddy.toggle() }
+                toggle("Done ring", p.doneRing, "A ring when a task finishes") { p.doneRing.toggle() }
+                toggle("Fold away", p.notchFold, "Fold into the notch when you switch desktops") { p.notchFold.toggle() }
+            } _: {
+                toggle("Heard-you tick", p.heardTick, "A tick when Ollie has heard you") { p.heardTick.toggle() }
+                toggle("Open pop", p.openPop, "A pop when the panel opens") { p.openPop.toggle() }
+                toggle("Gesture pop", p.gesturePop, "A pop when a hand gesture lands") { p.gesturePop.toggle() }
             }
         }
     }
 }
 
 /// `Ollie --customize-sheet out.png`: the open notch panel on its usual page and on the Customize page, in the
-/// current theme and Aurora, side by side, for checking the layout. Nothing is changed.
+/// current theme and Mono, side by side, for checking the layout. Nothing is changed.
 enum CustomizeSheet {
     @MainActor static func render(to path: String) {
         let o = Ollie.shared
@@ -548,7 +545,7 @@ enum CustomizeSheet {
                 o.notchOpen = true
                 o.customizing = page
                 let v = NotchView().environmentObject(o)
-                    .frame(width: NotchView.size.width, height: NotchView.size.height + NotchView.extra)
+                    .frame(width: NotchView.width(open: true), height: NotchView.height(open: true, chat: false))
                     .padding(12).background(Color(white: 0.93))
                 let r = ImageRenderer(content: v)
                 r.scale = 2

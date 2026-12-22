@@ -14,7 +14,7 @@ struct IdleBuddy: View {
                 let s = IdleBuddy.size
                 ZStack {
                     ZStack {
-                        OrbView(state: .idle, level: 0, size: s, mini: true)
+                        OrbView(state: .idle, level: 0, size: s)
                         BuddyFace(pose: p).frame(width: s, height: s)
                     }
                     .rotationEffect(.radians(p.angle))
@@ -24,7 +24,7 @@ struct IdleBuddy: View {
                         ForEach(0..<2, id: \.self) { i in
                             let ph = (z / 1.6 + Double(i) * 0.5).truncatingRemainder(dividingBy: 1)
                             Text("z")
-                                .font(.system(size: 6 + 3 * ph, weight: .heavy, design: .rounded))
+                                .font(.system(size: 6 + 3 * ph, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.75 * (1 - ph)))
                                 .offset(x: s * 0.55 + 5 * ph, y: -s * 0.4 - 10 * ph)
                         }
@@ -124,7 +124,7 @@ final class BuddyBrain {
     private var nextBlink = 0.0, blinkAt = -1.0
     private var lookNow = CGSize.zero
 
-    private var ground: CGFloat { Notch.height + 10 }
+    private var ground: CGFloat { Notch.height + 11 }
     private var r: CGFloat { IdleBuddy.size / 2 }
 
     private func begin(_ a: Act, _ t: Double, _ d: Double) { act = a; start = t; end = t + d }
@@ -159,7 +159,7 @@ final class BuddyBrain {
         last = t
         if t >= end { pickNext(t) }
         let e = t - start, u = min(1, e / max(0.01, end - start))
-        let minX = r + 5, maxX = width - r - 5
+        let minX = r + 13, maxX = width - r - 13   // clear of the rounded corners
 
         var p = BuddyPose()
         var upright = true, tilt = 0.0
