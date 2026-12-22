@@ -84,7 +84,7 @@ final class BecomeOllie {
                 olog("become ollie: another app came forward, leaving")
                 self.stop(reactivate: false)
             },
-            nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            nc.onDisplaysChanged { [weak self] in
                 guard let self, self.isOn else { return }
                 self.buildWindows()
                 self.focusWindowUnderMouse()

@@ -19,7 +19,7 @@ import ScreenCaptureKit
 ///
 /// This file says what plays when. WowEngine.swift draws it (Metal; HDR where the display has it). Rules:
 /// - It never holds anything up. Every call returns at once, and pictures of the screen are taken on `q`. Only closing
-///   waits, at most 90 ms, for the window's last picture.
+///   waits (about 40 ms, 130 ms at most) for the window's last picture.
 /// - It never takes a click, a key or focus, and Ollie's own captures leave Ollie's windows out, so /click's checks
 ///   can't see it.
 /// - Off costs nothing. On, its windows are away unless something is playing or Ollie is busy (`tend`).
@@ -441,7 +441,7 @@ enum Wow {
         ThemeStore.shared.$theme.map(\.id).removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { _ in themed() }.store(in: &bag)
         let nc = NotificationCenter.default, wc = NSWorkspace.shared.notificationCenter
         wc.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in locked { switched = now } }
-        nc.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+        _ = nc.onDisplaysChanged {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { place(); q.async { see() } }
         }
         wc.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { _ in place() }
@@ -675,11 +675,12 @@ enum Wow {
                          : WowTrace(r, radius: radius, light: l, t0: t, from: from, run: run, gain: gain)
     }
 
-    /// A window just went full screen (nil = the front app's): light runs round the whole display once it's there.
-    static func fullScreen(_ pid: pid_t?) {
+    /// macOS is moving this app's window (nil = the front app's) with an animation of its own: into full screen or back,
+    /// out of the Dock. Light runs round it once it's there.
+    static func settles(_ pid: pid_t?, after wait: Double = 0.85) {
         guard on else { return }
         if let pid { locked { growing[pid] = now } }
-        q.asyncAfter(deadline: .now() + 0.85) {
+        q.asyncAfter(deadline: .now() + wait) {
             guard let p = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier, let w = windows().first(where: { $0.pid == p && $0.normal }) else { return }
             let (r, radius) = shape(w.rect)
             play([outlined(r, radius, light(), at: now, from: home, run: 0.55)])
@@ -926,8 +927,8 @@ enum Wow {
 
     // MARK: closing
 
-    /// Closes something of these apps. With Wow Factor on, their windows' last picture is taken first (90 ms at most), then
-    /// `close` runs on the main thread, and once a window is really gone, that picture comes apart and streams into the
+    /// Closes something of these apps. With Wow Factor on, their windows' last picture is taken first (about 40 ms, 130 ms at
+    /// most), then `close` runs on the main thread, and once a window is really gone, that picture comes apart and streams into the
     /// orb. A window that stays (it asks to save) just stays. `sure`: false when it's a guess which window will go, so
     /// none is covered meanwhile.
     static func closing(_ pids: [pid_t], sure: Bool = true, patience: Double = 0.09, then close: @escaping () -> Void) {

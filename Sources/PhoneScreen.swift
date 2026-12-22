@@ -111,8 +111,7 @@ final class PhoneScreen: NSObject, SCStreamOutput, SCStreamDelegate {
         guard !watchingDisplays else { return }
         watchingDisplays = true
         var pending: DispatchWorkItem?
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
-                                               object: nil, queue: .main) { [weak self] _ in
+        _ = NotificationCenter.default.onDisplaysChanged { [weak self] in
             // A plug-in sends several of these within a second; act once it settles.
             pending?.cancel()
             let w = DispatchWorkItem {
@@ -337,6 +336,23 @@ final class PhoneScreen: NSObject, SCStreamOutput, SCStreamDelegate {
                     if Self.isActive(f.display) { self.restart(f) } else { self.displaysChanged() }
                 }
             }
+        }
+    }
+}
+
+extension NotificationCenter {
+    /// Runs `act` on the main thread when a display came, went, moved or changed size. macOS posts the same notice when only a
+    /// display's brightness headroom changed, which HDR content causes all the time (a video, Wow Factor's light): not then.
+    func onDisplaysChanged(_ act: @escaping () -> Void) -> NSObjectProtocol {
+        func layout() -> [String] {
+            NSScreen.screens.map { "\($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? "") \($0.frame) \($0.backingScaleFactor)" }
+        }
+        var was = layout()
+        return addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            let new = layout()
+            guard new != was else { return }
+            was = new
+            act()
         }
     }
 }

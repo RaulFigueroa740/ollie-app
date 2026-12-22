@@ -243,7 +243,7 @@ enum Quick {
                     AXUIElementCopyAttributeValue(el, "AXFullScreen" as CFString, &cur)
                     if (cur as? Bool) == on { return true }
                     if AXUIElementSetAttributeValue(el, "AXFullScreen" as CFString, (on ? kCFBooleanTrue : kCFBooleanFalse)!) == .success {
-                        if on { Wow.fullScreen(p) }
+                        Wow.settles(p)
                         return true
                     }
                 }

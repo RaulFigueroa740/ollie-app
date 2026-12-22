@@ -1224,6 +1224,64 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   (`kind=target&x=&y=[&w=&h=]`, `kind=input`; `force=1` = any theme). Verified Dec 20: "pull up calculator" via `/ask`
   outlined its window, a Calculator /click outlined the key, the proxy route with a fake cua-driver. Not yet seen during
   a real brain task.
+- **Wow Factor (`Wow`, `Sources/Wow.swift`; drawn by `Sources/WowEngine.swift`):** Dec 22, Raul's ask: "add a mode to ollie
+  settings called "wow factor" and it just makes everything that ollie does look super cool". One switch, `Prefs.wowFactor`
+  (default off): the big row on top of the notch's Settings page, menu → Wow Factor, "wow factor" / "wow factor off" by voice
+  (`Wow.spoken`, no model; Whisper's "while factor", "wow vector" too), the iPhone's settings, `/prefs?wowFactor=on`. Looks
+  only: no sounds, no other words, nothing slower. Turning it on plays a 3 s glimpse (`Wow.demo`).
+  *The show* (`WowShow`, `Sources/WowShow.swift`, 24 s): minutes after it was built Raul asked four times from his iPhone to
+  be shown everything it can do and got a list, a card and confetti ("I wanna see. I don't wanna list."). "Show me what the
+  wow factor does", "show me everything the wow factor can do", "wow factor demo" (`Wow.spoken` → `.show`, no model; turned on
+  first if it's off) or `/wow?demo=1` (the brain) plays every effect once, each named under the notch and in the iPhone app
+  (`Ollie.showing`: it counts as busy there, so the app's caption and stop button work). They're the real effects, called as
+  real work calls them, on a window of its own (`Wow.stand(in:)` makes one of Ollie's windows count as another app's), so
+  nothing of his is opened, typed in or closed. Stop, Fn or the next ask ends it.
+  *One idea everywhere:* the orb is a light, in the theme's colors (Mono = white), and what Ollie does is done with it. Open →
+  it flies to the window and runs round its edge (`open`); press → it hops from press to press, the thing lights up, and a
+  wave in its shape bends the screen around it (`press`); typing → the field stays lit and the letters come out of a glow at
+  the caret (`typing`, the caret from AX); looking (/shot, /look, /find, /page, the brain's get_window_state) → a line reads
+  down the window and what's written there lights up (`look`, at most every 3 s per window); scroll, window moves, full
+  screen; close → the window's last picture comes apart and streams into the orb (`closing`, `closingTab`); Ollie's own
+  cards (/show, /point, stocks, side chat, Claude card) are put together out of the orb and go back into it (`arrive` /
+  `leave`); holding Fn → your voice runs round the screen's rim and rushes into the orb when you let go (`listen`); thinking /
+  working / talking → the line under the notch (`WowString`: a pulse per step, the voice's own shape while it talks: Raul's
+  "wiggling dynamic island"); done →
+  one wave down the whole screen (`done`, instead of the done ring, and only with that setting on); stop → everything goes
+  dark; sent text/post → the light leaves the screen; error → red. Jarvis Action Effects stand aside while it's on (their
+  calls go to `Wow`).
+  *How it's drawn:* one click-through non-activating panel per display (`WowCanvas`, CAMetalLayer, `CAMetalDisplayLink` on its
+  own thread, HDR where the display has it) plus a small one for the line; shaders are compiled at launch from the string in
+  WowEngine.swift. The bending, reading and dust need a picture of the screen without Ollie's windows, always taken off the main
+  thread (`picture`): the window server's old call, `CGWindowListCreateImageFromArray` through dlsym (~25 ms for a press, ~50 ms
+  for a whole screen; no permission prompt on macOS 26.7), since ScreenCaptureKit, the fallback if it's ever gone, took 126 ms
+  a picture here and up to 1 s while recording. A ripple's picture is taken again ~30×/s while it runs (`follow`): taken once, a page
+  that scrolled, moved or closed after the press showed through as it was before. A press's outline goes when its window does.
+  Ollie's own panel and cards aren't in those pictures, so ripples and scans leave them out (`float`, `below` in the shaders)
+  and nothing bends on a display a game or drawing of Ollie's fills (`under`). On a white page light shows by the page dimming
+  around it (`dim`). A window that vanishes because you switched desktops doesn't turn to dust (`switched`). HDR light makes macOS
+  post `didChangeScreenParameters` each time it comes up, so everything that listens for displays uses
+  `NotificationCenter.onDisplaysChanged` (PhoneScreen.swift: only when one really came, went, moved or changed size).
+  *On the iPhone:* the live picture goes from 8 to 16 frames a second while an effect plays (`PhoneScreen.lively`, ~1.6× the
+  data, back right after), since half a second of motion was four pictures.
+  *Rules:* never hold anything up (every call returns at once; only closing waits, ~40 ms, 130 at most, for the last picture); never take a
+  click, key or focus; off = no windows, no timers, today's look exactly; no Screen Recording = no bending/reading/dust;
+  Reduce Motion = outlines that only fade; nothing during a /play run.
+  *Where it hooks in:* the shared places actions already pass through (`JarvisFX.target/element/input/launch/handle`,
+  `SmartClick.showCursor*`, Quick, Hands, Seek, PageReader, YouTube, Post, Eyes, WhisperMode, ScreenShow, Pointer…), the brain's
+  tool calls (`Wow.tool`: `open -a`, quits), and `cua_cursor_proxy.py`, which now also reports a call as it *starts*
+  (`fx_begin`: typing, look, front, menu) and names the `tool` after it worked.
+  *The brain* gets a WOW FACTOR section while it's on (`Wow.prompt`; the brain relaunches with it): change nothing about how it
+  works, but draw /draw pieces, games and video scenes to match (lists stay plain cards), what each effect looks like (it had
+  told him there was no wiggling island), and "show me" = the one curl, never a list.
+  *Test:* `Ollie --wow-test` (phrases, shaders), `GET /wow` (state, frame and picture times), `?on=1|0`, `?demo=1|0` (the show), `?play=open|press|type|scan|
+  scroll|move|close|done|stop|fail|sent|think|work|speak|listen|gauge|appear|theme|entrance&app=&x=&y=&w=&h=` (nothing is pressed,
+  typed or closed). Film it with `/record` (recordings show no HDR, so real light looks brighter than in them). After changing
+  WowShow.swift watch the whole show once: a ripple that is still running when its window scrolls or moves looks torn.
+  Verified Dec 22 on film, one display, Mono (Jarvis colors briefly): the show by his own words and stopped halfway; Calculator
+  and a Wikipedia tab opened and closed by `/ask`; press, type, scroll, menu, window moves, full screen and back, out of the
+  Dock on a test window; stock card, side chat, answer note. /click takes the same time on and off (267 / 270 ms), no CPU at rest.
+  Not run live: a real hold of Fn (the rim ran on a made-up voice), an external display, a desktop switch right after a close, a
+  sent text or post, the Claude card.
 - **Hearing (`Hearing`, `Sources/Hearing.swift`):** known speech-to-text slips are fixed once in `Ollie.command`, right
   after whisper mode (which types exactly what was said), before stop words, Claude mode, Quick and the brain: claw/clawed/
   claws, "cloud" before mode/chat/window/app/code/usage or after open/exit/tell = Claude; "clothes" opening a clause and
@@ -1318,6 +1376,8 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
 - `Sources/IdleBuddy.swift`: the idle orb with a face that plays in the line under the notch.
 - `Sources/DoneRing.swift`: the "task done" orb ring pop-up under the notch.
 - `Sources/JarvisFX.swift`: the Jarvis theme's action glow (circle → outline of what Ollie pulled up or pressed) and `/fx`.
+- `Sources/Wow.swift`: the Wow Factor setting: what plays when (hooks, pictures of the screen, voice phrases, `/wow`).
+  `Sources/WowEngine.swift`: its Metal shaders and effects. `Sources/WowShow.swift`: "show me what the wow factor does".
 - `Widget/`: the desktop widget (WidgetKit extension: `OllieWidget.swift`, Info.plist, entitlements). `Sources/DesktopWidget.swift`: its `/widget` data, reloads and `ollie://widget/…` links.
 - `Sources/Ink.swift`: the shared look (colors, type, buttons, switches, tiles, card surface, notch shape) and the orb.
 - `Sources/Theme.swift`: themes, the theme picker row, themed panel/glass surfaces, particles, Santa hat, `--theme-sheet`.

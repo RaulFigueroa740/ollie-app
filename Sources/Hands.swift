@@ -400,10 +400,11 @@ enum Hands {
             return "minimized \(name)'s window"
         case "restore", "unmin":
             guard set(kAXMinimizedAttribute, false) else { throw fail("couldn't bring \(name)'s window back") }
+            Wow.settles(pid, after: 0.6)
             return "\(name)'s window is back"
         case "full", "unfull":
             guard set("AXFullScreen", what == "full") else { throw fail("\(name)'s window can't do that") }
-            if what == "full" { Wow.fullScreen(pid) }
+            Wow.settles(pid)
             return what == "full" ? "\(name) is full screen" : "\(name) is out of full screen"
         case "close": throw fail("close it with /do {\"key\":\"cmd+w\"}, or its own menu (File > Close…), when the user asked to")
         default: break
@@ -518,8 +519,15 @@ enum Hands {
             let path = (main as NSString).expandingTildeInPath
             if isPath, !FileManager.default.fileExists(atPath: path) { throw fail("no file at \(main)") }
             _ = Quick.shell("/usr/bin/open", isPath ? (app.isEmpty ? [path] : ["-a", app, path]) : ["-a", main])
-            if isPath && app.isEmpty { usleep(600_000); app = onMain { NSWorkspace.shared.frontmostApplication?.localizedName } ?? ""; return "opened \(main) in \(app)" }
-            if !isPath { app = main; Wow.open(main) }
+            if isPath && app.isEmpty {
+                usleep(600_000)
+                let front = onMain { NSWorkspace.shared.frontmostApplication }
+                app = front?.localizedName ?? ""
+                Wow.open(app, pid: front?.processIdentifier)
+                return "opened \(main) in \(app)"
+            }
+            if !isPath { app = main }
+            Wow.open(app)
             let end = Date().addingTimeInterval(8)
             while Date() < end, Shot.waitGen == gen {
                 if let run = try? AXQ.running(app), !AXQ.windows(AXQ.app(run)).isEmpty { return "\(run.localizedName ?? app) is open" }
