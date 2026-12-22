@@ -313,6 +313,7 @@ final class ClaudeJobs {
                     if case .finished(let r)? = snap?.update, ClaudeDigest.question(r) != nil { asking = true }
                     let fresh = asking && snap?.key != handled[f]
                     let prompt = ClaudeWatcher.tail(f, bytes: 400_000).reversed().lazy.compactMap { ClaudeWatcher.promptText($0) }.first ?? title
+                    if prompt.hasPrefix("[Request interrupted") { continue }   // just stopped: nothing to follow until its next turn
                     let j = track(project: project, title: title, prompt: prompt, file: f, auto: true,
                                   announceNow: fresh, skipKey: handled[f])
                     olog("claude jobs: following the user's chat “\(title)” (\(project)) as #\(j.id)\(fresh ? ", it asks now" : "")")

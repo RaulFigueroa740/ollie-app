@@ -564,6 +564,13 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   menu's Sleep/Restart/Shut Down/Lock/Log Out (`powerRefusal`; `/click` could press them unchecked before) and the close rule for
   Close/Quit items and ⌘W/⌘Q in /do; `/do` stops before pay/buy/order/subscribe/transfer and sign-in buttons (`batchStop`),
   so the ask comes first. Test: `Ollie --hands-test` (labels, rules, geometry; presses nothing).
+  Verified live Dec 22: a 12-step TextEdit job (open, type, menu, save, scroll to words, window, checks) in 1.6 s; a fixture
+  window (password box and code field refused by /type and /input, "Pay now" and "Sign in" stopped in /do, a mini checkbox
+  and buttons pressed over AX). Not run live: the wheel fallback and `click` on "x,y" (tests post no real mouse events).
+  **Who has the keyboard:** after Ollie was opened or restarted its panel kept the keyboard while the app in front still
+  counted as frontmost, so every posted key (/input, /type) went to Ollie and none to the app. `RealInput.giveBackKeyboard`
+  hands it over 0.6 s after launch and before every key action (`RealInput.front`); build.sh reopens with `open -g`.
+  `RealInput.type` sets its events' modifier flags itself, so a ⌘ shortcut just before can't leak into the typed text.
 - **Looking everywhere before "it's not there" (`Seek`, `Sources/Seek.swift`; persona BEFORE YOU SAY IT'S NOT THERE):**
   Dec 18: "hit X on that agent call notification" → `/notify?press=Close&match=agent+call` said "no notification is on
   screen" and the brain told the user (twice) it had slid away. It was a pill drawn by another app's own floating window
@@ -922,7 +929,13 @@ while Ollie talks or works cuts it off; talking while it works doesn't: the word
   queued is removed; a turn that began < 3 min ago is stopped; longer work is left alone and says "say stop Claude"; an
   answered message can't be unsent. *Clear* empties the prompt box (the text is kept in Ollie's chat). Claude stays in the
   background and the chat that was open is put back. The empty box's AXValue is its placeholder ("⌘⏎ to queue"), so drafts
-  are read with `ClaudeApp.draftText`. Test: `Ollie --claude-control-test` (phrases and picking; presses nothing).
+  are read with `ClaudeApp.draftText`. The composer's Stop is searched from the prompt box to the "Folder: … Model: …" row
+  (`stopButton`; it was the first 8 elements only, and Claude's new "Talk to Claude" and "Dictate" pushed it to 13, so "stop
+  Claude" found nothing). A chat that was just stopped isn't followed again until its next turn. Test: `Ollie
+  --claude-control-test` (phrases and picking; presses nothing). Verified live Dec 22 on a throwaway chat: a queued message
+  removed (1 s), a running chat stopped by name (1.3 s), a just-started message cancelled by stopping it (1.6 s), the empty
+  box cleared. Not run live: "stop all" and clearing a real draft. A session testing this must name the chat: no name or
+  "all" can stop the session itself.
 - **Watching chats you started (`ClaudeJobs.watch`):** "let me know when Claude replies" (handled locally in
   `ClaudeJobs.handle`, no model) or `GET /claude/watch[?chat=current|<title words>]`: with no chat, every sidebar chat whose
   status is Running/Needs…, else the open chat. Each is adopted as a job, so Ollie says "Claude's done. …" when it finishes;

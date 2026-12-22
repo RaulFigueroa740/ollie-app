@@ -127,7 +127,7 @@ enum ClaudeControl {
                 if who == nil || who == "current", ClaudeApp.stopOpenChat() == true { r = (true, "Stopped Claude."); break }
                 r = (false, who == nil ? "No Claude chat is running." : "No running Claude chat like “\(who!)”.\(others(chats, but: ""))"); break
             }
-            if !running(c.status), c.title != before { r = (false, "“\(c.title)” isn't running.\(others(chats, but: c.title))"); break }
+            if !running(c.status), c.title != before || !ClaudeApp.canStop() { r = (false, "“\(c.title)” isn't running.\(others(chats, but: c.title))"); break }
             guard stop(c) else { r = (false, "Couldn't stop “\(c.title)”: it isn't mid-reply, or its Stop button didn't take."); break }
             onMain { ClaudeJobs.shared.stopped([c.title]) }
             r = (true, "Stopped “\(c.title)”.\(others(list(), but: c.title))")
