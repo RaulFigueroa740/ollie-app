@@ -412,6 +412,7 @@ enum Shot {
                 found = "; \"\(words)\" wasn't read on screen here (this is the whole view: look for it yourself)"
             }
         }
+        if crop != nil { Wow.look(rect: crop) } else if t.windowID == 0 { Wow.look() } else { Wow.look(pid: t.pid) }
         let maxPx = CGFloat(Double(q["max"] ?? "") ?? 1400)
         // ScreenCaptureKit won't go past the display's own pixels, so a small crop is enlarged here instead.
         let (img, r) = try capture(t, rect: crop, maxPixels: max(200, min(2400, maxPx)), maxScale: 2)
@@ -585,7 +586,7 @@ enum InputRunner {
             let btn: RealInput.Button = (a["button"] as? String) == "right" ? .right : .left
             // Ollie's cursor goes along (visual only: its own queue, no waits).
             if let p = point(a["click"]) ?? point(a["move"]) ?? (a["drag"] as? [Any])?.compactMap(point).last {
-                SmartClick.showCursorAsync(at: p)
+                SmartClick.showCursorAsync(at: p, press: a["move"] == nil)
             } else if a["key"] != nil || a["keys"] != nil || a["type"] != nil {
                 let what = (a["type"] as? String).map { "“\($0.prefix(26))”" }
                     ?? ((a["keys"] ?? a["key"]).map { k in "KEY " + ((k as? [String])?.joined(separator: " ") ?? "\(k)") } ?? "")

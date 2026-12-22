@@ -38,7 +38,7 @@ enum PhoneSettings {
             return d
         }
         let groups: [(String, [String])] = [
-            ("Look & Feel", ["personality", "voiceSpeed", "orbEnergy", "idleBuddy", "doneRing", "actionFX", "notchFold",
+            ("Look & Feel", ["wowFactor", "personality", "voiceSpeed", "orbEnergy", "idleBuddy", "doneRing", "actionFX", "notchFold",
                              "heardTick", "openPop", "gesturePop"]),
             ("Cursor", ["showCursor", "cursorSpeed", "cursorStyle", "drift", "clickPause", "cursorColor", "trail", "glow", "ripple", "squish", "cursorLabel"]),
         ]

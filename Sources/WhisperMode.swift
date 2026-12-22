@@ -98,6 +98,7 @@ final class WhisperMode: ObservableObject {
             pb.setString(text, forType: .string)
             return items
         }
+        Wow.typing(seconds: 0.5)   // your words come out of the light at the cursor
         usleep(60_000)
         _ = RealInput.combo("cmd+v")
         usleep(400_000)

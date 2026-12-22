@@ -393,14 +393,14 @@ final class StockCard {
             p.animator().setFrameOrigin(origin)
         } else {
             p.setFrameOrigin(origin)
-            p.orderFrontRegardless()
+            Wow.arrive(p) { p.orderFrontRegardless() }
         }
         schedule()
     }
 
     func close() {
         timer?.invalidate(); timer = nil
-        panel?.orderOut(nil)
+        if let p = panel, !Wow.leave(p, then: { p.orderOut(nil) }) { p.orderOut(nil) }
         panel = nil
     }
 

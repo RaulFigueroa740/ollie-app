@@ -14,6 +14,7 @@ final class DoneRing {
     func pop() {
         guard Thread.isMainThread else { DispatchQueue.main.async { self.pop() }; return }
         guard Prefs.shared.doneRing else { return }
+        if Wow.on { Wow.done(); return }   // the light comes home and one wave goes down the screen
         let p = panel ?? make()
         panel = p
         // Just below the notch strip (or below the open panel).

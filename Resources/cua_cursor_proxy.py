@@ -372,6 +372,41 @@ FX_KINDS = {"click": "target", "double_click": "target", "right_click": "target"
             "scroll": "target", "set_value": "target", "invoke_menu": "target",
             "type_text": "input", "press_key": "input", "hotkey": "input", "launch_app": "launch"}
 QUOTED = re.compile(r'"([^"]{1,60})"')
+# What Ollie's Wow Factor wants to hear as the call starts, not after: it follows the letters while they land, and reads
+# along with a look (Wow.handle; ignored when Wow Factor is off).
+FX_BEGIN = {"type_text": "typing", "set_value": "typing", "get_window_state": "look", "zoom": "look",
+            "bring_to_front": "front", "invoke_menu": "menu"}
+
+
+def fx_begin(tool, args):
+    """The message for a call that is about to start, or None."""
+    if not isinstance(args, dict):
+        return None
+    if tool == "run_steps":
+        for st in args.get("steps") or []:
+            if isinstance(st, dict) and (st.get("tool") or st.get("name")) in ("type_text", "set_value"):
+                a = st.get("args") or st.get("arguments") or {}
+                return fx_begin("type_text", {"pid": a.get("pid", args.get("pid"))} if isinstance(a, dict) else None)
+        return None
+    kind, pid = FX_BEGIN.get(tool), args.get("pid")
+    if not kind or not isinstance(pid, int):
+        return None
+    path = args.get("path") or args.get("menu_path") or []
+    if isinstance(path, str):
+        path = re.split(r"\s*(?:>|/|\u2192)\s*", path)
+    return {"kind": kind, "pid": pid, "label": str(path[0]) if kind == "menu" and path else ""}
+
+
+def fx_send(msg):
+    port = fx_port()
+    if not port:
+        return
+    import socket
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.sendto(json.dumps(msg).encode(), ("127.0.0.1", port))
+    except OSError:
+        pass
 
 
 def fx_of(tool, args):
@@ -816,21 +851,14 @@ def main():
         if not fx:
             return
         kind, label, pid = fx
-        port = fx_port()
-        if not port:
+        if not fx_port():
             return
         x = y = None
         if kind != "launch":
             x, y = cursor_pos(NAME[0]) or (None, None)
             if x is None and kind == "target":
                 return
-        import socket
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.sendto(json.dumps({"kind": kind, "x": x, "y": y, "label": label, "pid": pid}).encode(), ("127.0.0.1", port))
-            s.close()
-        except OSError:
-            pass
+        fx_send({"kind": kind, "x": x, "y": y, "label": label, "pid": pid, "tool": tool})
 
     begun = [False]
     try:
@@ -841,6 +869,9 @@ def main():
                 try:
                     m = json.loads(line)
                     p = m.get("params") or {}
+                    soon = fx_begin(p.get("name"), p.get("arguments"))
+                    if soon:
+                        fx_send(soon)
                     if m.get("id") is not None and (p.get("name") in FX_KINDS or p.get("name") == "run_steps"):
                         acting[m["id"]] = (p.get("name"), p.get("arguments"))
                         if len(acting) > 100:

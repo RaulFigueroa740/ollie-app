@@ -254,6 +254,7 @@ enum Seek {
     static func search(_ want: String, app: String? = nil, skipApp: Bool = false, images: Bool = true, budget: Double = 7) -> Report {
         var rep = Report()
         let deadline = Date().addingTimeInterval(budget)
+        Wow.look()   // it looks everywhere, and it shows
         let w = want.trimmingCharacters(in: .whitespaces)
         var donePids = Set<pid_t>()
 

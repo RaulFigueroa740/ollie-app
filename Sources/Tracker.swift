@@ -300,6 +300,7 @@ final class Tracker: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Call off the main thread.
     func look(_ app: String) throws -> String {
         let t = try Self.resolve(app, wait: 4)
+        if t.windowID == 0 { Wow.look() } else { Wow.look(pid: t.pid) }
         let ph = Self.primaryHeight()
         let sf = onMain { t.screen.frame }
         let o = CGPoint(x: sf.minX, y: ph - sf.maxY)

@@ -314,6 +314,7 @@ enum PageReader {
             if Date() >= deadline { break }
             Thread.sleep(forTimeInterval: 0.35)
         } while true
+        if let p = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName == browser }) { Wow.look(pid: p.processIdentifier) }
         var text = tidy(tab.text)
         let total = text.count
         var out = ["app: \(browser)", "title: \(tab.title)", "url: \(tab.url)"]

@@ -675,6 +675,7 @@ final class LocalBridge {
         usedTool = true
         let (claudeName, claudeInput) = Self.asClaudeTool(name, args)
         noteTool(claudeName, claudeInput)
+        Wow.tool(claudeName, claudeInput)
         let (icon, label) = AgentBridge.describe(claudeName, claudeInput)
         if !label.isEmpty {
             onEvent?(.action(icon, label))

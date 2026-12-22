@@ -124,6 +124,7 @@ final class Pointer {
         // Find the words.
         var lines: [OCRLine] = []
         if needOCR, let win {
+            Wow.look(pid: win.pid)
             lines = try ocr(win)
             olog("point ocr: \(lines.count) lines in \(win.owner) \(Int(win.frame.width))x\(Int(win.frame.height)): \(lines.prefix(6).map(\.text).joined(separator: " | ").prefix(200))")
         }
@@ -351,6 +352,8 @@ final class Pointer {
         let sf = screen.frame
         let top = CGPoint(x: sf.minX, y: ph - sf.maxY)   // this screen's top-left, global top-left coordinates
 
+        if let r = placed.first?.rects.first { Wow.fly(to: CGPoint(x: r.midX, y: r.midY)) }   // the light goes to what it's about
+
         // Marks: full-screen, click-through.
         if placed.isEmpty {
             marksWin?.orderOut(nil)
@@ -395,7 +398,7 @@ final class Pointer {
             o.x -= pad; o.y -= pad
             // global top-left → AppKit bottom-left
             p.setFrame(NSRect(x: o.x, y: ph - o.y - size.height, width: size.width, height: size.height), display: true)
-            p.orderFrontRegardless()
+            Wow.arrive(p, room: .all(pad), radius: 14) { p.orderFrontRegardless() }
         } else {
             notePanel?.orderOut(nil)
             notePanel?.contentView = nil
@@ -498,6 +501,7 @@ final class Pointer {
         gen += 1
         let g = gen
         removeMonitors()
+        if let p = notePanel { Wow.leave(p, room: .all(PointNoteView.pad)) { [weak self] in if self?.gen == g { p.orderOut(nil) } } }
         st.out = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self, self.gen == g else { return }
@@ -543,7 +547,7 @@ struct PointNoteView: View {
     let items: [String]
     var width: CGFloat = PointNoteView.width
     @ObservedObject var st: PointState
-    @State private var on = false
+    @State private var on = Wow.on   // Wow Factor brings the note in itself (`Wow.arrive`)
     static let width: CGFloat = 300
     static let pad: CGFloat = 16      // room around the box for its shadow
 

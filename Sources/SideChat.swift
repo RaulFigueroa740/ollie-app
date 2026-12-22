@@ -10,7 +10,8 @@ final class SideChat {
     static let shared = SideChat()
 
     private var panel: SideChatPanel?
-    var isOn: Bool { panel?.isVisible == true }
+    var isOn: Bool { panel?.isVisible == true && !leaving }
+    private var leaving = false   // on its way out (Wow Factor)
     private static let size = NSSize(width: 340, height: 460)
 
     static let onPhrases: Set<String> = ["sidechat", "side chat", "side chats", "sidechats", "side check", "sight chat", "site chat",
@@ -39,14 +40,15 @@ final class SideChat {
     func show() {
         let p = panel ?? make()
         panel = p
-        p.makeKeyAndOrderFront(nil)
+        if isOn { p.makeKeyAndOrderFront(nil) } else { leaving = false; Wow.arrive(p) { p.makeKeyAndOrderFront(nil) } }
         p.focusField()
         olog("side chat: shown")
     }
 
     func hide() {
-        guard let p = panel, p.isVisible else { return }
-        p.orderOut(nil)
+        guard let p = panel, isOn else { return }
+        leaving = true
+        if !Wow.leave(p, then: { [weak self] in if self?.leaving == true { p.orderOut(nil); self?.leaving = false } }) { p.orderOut(nil); leaving = false }
         olog("side chat: hidden")
     }
 

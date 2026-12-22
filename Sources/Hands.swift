@@ -112,7 +112,7 @@ enum Hands {
         }
         var items = AXQ.children(b as! AXUIElement)
         guard !path.isEmpty else { return "\(name)'s menus: \(list(items))" }
-        var opened: AXUIElement?
+        var opened: AXUIElement?, top: AXUIElement?
         var walked: [String] = []
         defer { if let o = opened { AXUIElementPerformAction(o, kAXCancelAction as CFString) } }
         for (i, seg) in path.enumerated() {
@@ -121,6 +121,7 @@ enum Hands {
             }
             let el = items[k]
             walked.append(title(el))
+            if i == 0 { top = el }
             let subs = AXQ.children(el).filter { AXQ.str($0, kAXRoleAttribute) == "AXMenu" }
             if i < path.count - 1 || !subs.isEmpty {
                 var inside = subs.first.map(AXQ.children) ?? []
@@ -139,6 +140,7 @@ enum Hands {
             if ["close", "quit"].contains(first), let why = closeRefusal(first == "quit" ? "q" : "w", pid: run.processIdentifier) { throw fail(why) }
             guard enabled(el) else { throw fail("\(full) is greyed out right now") }
             SmartClick.showCursor(on: el)
+            if let top { Wow.menu(top, pid: run.processIdentifier) }
             var r = AXUIElementPerformAction(el, kAXPressAction as CFString)
             if r != .success && r != .cannotComplete {   // some items only work with the app in front
                 RealInput.front(pid: run.processIdentifier)
@@ -176,6 +178,7 @@ enum Hands {
             if hits.isEmpty { nodes = AXQ.walk(win, maxNodes: 9000, seconds: 2.5); hits = SmartClick.matches(nodes, want, roles: nil, area: nil) }
             guard let h = hits.first else { throw fail("no \"\(want)\" in \(name)'s window to scroll to (a long list may load more as it scrolls: /scroll&dir=down, then look again)") }
             var el: AXUIElement? = h.node.el
+            if let f = h.frame { Wow.scroll(wf, f.midY < wf.midY ? "up" : "down") }
             for _ in 0..<4 {
                 guard let e = el else { break }
                 if SmartClick.actions(e).contains("AXScrollToVisible"), AXUIElementPerformAction(e, "AXScrollToVisible" as CFString) == .success {
@@ -225,6 +228,7 @@ enum Hands {
             usleep(60_000)
             let now = (AXQ.attr(bar, kAXValueAttribute) as? NSNumber)?.doubleValue ?? v
             if abs(now - v) > 0.0005 {
+                Wow.scroll(f, dir)
                 return "scrolled \(name) \(dir) in \(secs(t0)), now \(Int((now * 100).rounded()))% of the way" + (now >= 0.999 || now <= 0.001 ? " (the \(edge(dir)))" : "")
             }
         }
@@ -237,7 +241,8 @@ enum Hands {
         let target = try? Tracker.resolve(name, wait: 0.3, title: q["window"])
         let look = SmartClick.look(app, name, title: q["window"], target: target)
         let back = CGEvent(source: nil)?.location
-        SmartClick.showCursorAsync(at: p)
+        SmartClick.showCursorAsync(at: p, press: false)
+        Wow.scroll(wf, dir)
         RealInput.move(p)
         usleep(20_000)
         RealInput.wheel(dx: sideways ? -sign * amount * Double(wf.width) : 0, dy: sideways ? 0 : -sign * amount * Double(wf.height), at: p)
@@ -388,6 +393,7 @@ enum Hands {
             if (AXQ.attr(w, kAXMinimizedAttribute) as? Bool) == true { _ = set(kAXMinimizedAttribute, false) }
             AXUIElementPerformAction(w, kAXRaiseAction as CFString)
             guard RealInput.front(pid: pid) else { throw fail("\(name) didn't come to the front") }
+            Wow.open(pid: pid)
             return "\(name) is in front"
         case "min", "minimize":
             guard set(kAXMinimizedAttribute, true) else { throw fail("\(name)'s window can't be minimized") }
@@ -397,6 +403,7 @@ enum Hands {
             return "\(name)'s window is back"
         case "full", "unfull":
             guard set("AXFullScreen", what == "full") else { throw fail("\(name)'s window can't do that") }
+            if what == "full" { Wow.fullScreen(pid) }
             return what == "full" ? "\(name) is full screen" : "\(name) is out of full screen"
         case "close": throw fail("close it with /do {\"key\":\"cmd+w\"}, or its own menu (File > Close…), when the user asked to")
         default: break
@@ -426,6 +433,7 @@ enum Hands {
         usleep(80_000)
         let f = SmartClick.frame(w) ?? .zero
         guard abs(f.minX - to.minX) < 40, abs(f.minY - to.minY) < 40 else { throw fail("\(name)'s window didn't go there; it's at \(Int(f.minX)),\(Int(f.minY)) size \(Int(f.width))x\(Int(f.height))") }
+        Wow.move(old, f)
         return "\(name)'s window is at \(Int(f.minX)),\(Int(f.minY)) size \(Int(f.width))x\(Int(f.height))"
     }
 
@@ -511,7 +519,7 @@ enum Hands {
             if isPath, !FileManager.default.fileExists(atPath: path) { throw fail("no file at \(main)") }
             _ = Quick.shell("/usr/bin/open", isPath ? (app.isEmpty ? [path] : ["-a", app, path]) : ["-a", main])
             if isPath && app.isEmpty { usleep(600_000); app = onMain { NSWorkspace.shared.frontmostApplication?.localizedName } ?? ""; return "opened \(main) in \(app)" }
-            if !isPath { app = main }
+            if !isPath { app = main; Wow.open(main) }
             let end = Date().addingTimeInterval(8)
             while Date() < end, Shot.waitGen == gen {
                 if let run = try? AXQ.running(app), !AXQ.windows(AXQ.app(run)).isEmpty { return "\(run.localizedName ?? app) is open" }

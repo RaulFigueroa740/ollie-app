@@ -529,6 +529,7 @@ final class PhoneLink {
         NotificationCenter.default.publisher(for: Questions.changed).receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.bump() }.store(in: &subs)
         o.$lastAction.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.bump() }.store(in: &subs)
+        o.$showing.map { $0?.text }.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.bump() }.store(in: &subs)
         displays = PhoneScreen.displays()
         // A monitor plugged in or out: the phones get the new list at once (their screen picker follows it).
         PhoneScreen.shared.watchDisplays { [weak self] in
@@ -608,9 +609,10 @@ final class PhoneLink {
         return [
             "seq": seq,
             "reset": after > seq,
-            "state": Self.stateName(o.state),
-            "busy": o.agent.isRunning,
-            "step": o.agent.isRunning ? (o.lastAction ?? "") : "",
+            // The Wow Factor show counts as busy: the phone names what's playing and has its stop button.
+            "state": Self.stateName(o.showing?.state ?? o.state),
+            "busy": o.agent.isRunning || o.showing != nil,
+            "step": o.showing?.text ?? (o.agent.isRunning ? (o.lastAction ?? "") : ""),
             "theme": Self.themeColors(),
             "themeId": Theme.current.id,
             "displays": displays,

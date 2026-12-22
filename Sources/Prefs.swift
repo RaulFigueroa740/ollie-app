@@ -173,6 +173,11 @@ final class Prefs: ObservableObject {
     @Published var personality: Personality {
         didSet { save("personality", personality.rawValue); if personality != oldValue { Ollie.shared.agent.reloadPersona() } }
     }
+    /// Everything Ollie does on screen gets light and motion (Wow.swift). It changes the prompt too: what the brain draws
+    /// should match.
+    @Published var wowFactor: Bool {
+        didSet { save("wowFactor", wowFactor); if wowFactor != oldValue { Wow.set(wowFactor); Ollie.shared.agent.reloadPersona() } }
+    }
     @Published var voiceSpeed: VoiceSpeed { didSet { save("voiceSpeed", voiceSpeed.rawValue) } }
     @Published var orbEnergy: OrbEnergy { didSet { save("orbEnergy", orbEnergy.rawValue) } }
     @Published var heardTick: Bool { didSet { save("heardTick", heardTick) } }
@@ -210,6 +215,7 @@ final class Prefs: ObservableObject {
         showCursor = b("showCursor", true)
         cursorColor = e("cursorColor", CursorColor.jarvis)
         personality = e("personality", Personality.playful)
+        wowFactor = b("wowFactor", false)
         voiceSpeed = e("voiceSpeed", VoiceSpeed.normal)
         orbEnergy = e("orbEnergy", OrbEnergy.normal)
         heardTick = b("heardTick", true)
@@ -290,7 +296,7 @@ final class Prefs: ObservableObject {
     func resetLook() {
         personality = .playful; voiceSpeed = .normal; orbEnergy = .normal
         heardTick = true; gesturePop = true; openPop = true; idleBuddy = true; doneRing = true; notchFold = true; actionFX = true
-        claudeQuestions = true
+        claudeQuestions = true; wowFactor = false
     }
 
     // MARK: one way in (menu and /prefs)
@@ -306,7 +312,7 @@ final class Prefs: ObservableObject {
     static let titles: [String: String] = [
         "cursorSpeed": "Cursor speed", "cursorStyle": "Cursor motion", "drift": "Drift", "clickPause": "Pause after a click",
         "trail": "Trail", "glow": "Glow", "ripple": "Click ripple", "squish": "Click squish", "cursorLabel": "\"Ollie\" label", "showCursor": "Show Ollie's cursor", "cursorColor": "Cursor color",
-        "personality": "Personality", "voiceSpeed": "Speaking speed", "orbEnergy": "Orb energy", "theme": "Theme",
+        "wowFactor": "Wow Factor", "personality": "Personality", "voiceSpeed": "Speaking speed", "orbEnergy": "Orb energy", "theme": "Theme",
         "heardTick": "\"Heard you\" tick", "gesturePop": "Gesture pop", "openPop": "Panel pop", "idleBuddy": "Idle buddy",
         "doneRing": "Done ring", "notchFold": "Fold on desktop switch", "actionFX": "Jarvis action effects", "claudeQuestions": "Tell me when Claude asks",
         "keepAwake": "Keep the Mac awake for the iPhone",
@@ -326,10 +332,10 @@ final class Prefs: ObservableObject {
         default: return raw
         }
     }
-    static let boolKeys = ["showCursor", "trail", "glow", "ripple", "squish", "cursorLabel", "heardTick", "gesturePop", "openPop", "idleBuddy", "doneRing", "notchFold", "actionFX", "claudeQuestions", "keepAwake"]
+    static let boolKeys = ["wowFactor", "showCursor", "trail", "glow", "ripple", "squish", "cursorLabel", "heardTick", "gesturePop", "openPop", "idleBuddy", "doneRing", "notchFold", "actionFX", "claudeQuestions", "keepAwake"]
 
     private var boolPaths: [String: ReferenceWritableKeyPath<Prefs, Bool>] {
-        ["showCursor": \.showCursor, "trail": \.trail, "glow": \.glow, "ripple": \.ripple, "squish": \.squish, "cursorLabel": \.cursorLabel,
+        ["wowFactor": \.wowFactor, "showCursor": \.showCursor, "trail": \.trail, "glow": \.glow, "ripple": \.ripple, "squish": \.squish, "cursorLabel": \.cursorLabel,
          "heardTick": \.heardTick, "gesturePop": \.gesturePop, "openPop": \.openPop, "idleBuddy": \.idleBuddy, "doneRing": \.doneRing,
          "notchFold": \.notchFold, "actionFX": \.actionFX, "claudeQuestions": \.claudeQuestions, "keepAwake": \.keepAwake]
     }
@@ -439,8 +445,8 @@ extension Prefs.Drift {
 struct CustomizePage: View {
     @ObservedObject private var p = Prefs.shared
     private static let tile: CGFloat = 46, row: CGFloat = 28, head: CGFloat = 24, gap: CGFloat = 6
-    private static let list = row * 3 + 8
-    static let height = (head + gap + tile + gap + tile + gap + list) + gap + 12 + (head + gap + tile + gap + list)
+    private static let list = row * 3 + 8, big: CGFloat = 54
+    static let height = big + gap + 12 + (head + gap + tile + gap + tile + gap + list) + gap + 12 + (head + gap + tile + gap + list)
 
     private func header(_ title: String, _ button: String, _ symbol: String, enabled: Bool = true, _ action: @escaping () -> Void) -> some View {
         HStack {
@@ -483,6 +489,24 @@ struct CustomizePage: View {
         .accessibilityValue(on ? "On" : "Off")
     }
 
+    /// The one switch for how everything looks (Wow.swift), above the details.
+    private var wow: some View {
+        Button { withAnimation(Ink.quick) { p.wowFactor.toggle() } } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Wow Factor").font(Ink.font(13, .semibold)).foregroundStyle(Ink.text)
+                    Text("Light and motion on everything Ollie does").font(Ink.font(11)).foregroundStyle(Ink.text3).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                InkSwitch(on: p.wowFactor)
+            }
+            .padding(.leading, 13).padding(.trailing, 14).frame(maxWidth: .infinity).frame(height: Self.big)
+        }
+        .buttonStyle(InkButton(radius: Ink.rGroup))
+        .help("Opening, clicking, typing, closing, listening and finishing all look the part")
+        .accessibilityValue(p.wowFactor ? "On" : "Off")
+    }
+
     /// Six switches in two columns.
     private func switches<A: View, B: View>(@ViewBuilder _ left: () -> A, @ViewBuilder _ right: () -> B) -> some View {
         HStack(spacing: 4) { VStack(spacing: 0, content: left); VStack(spacing: 0, content: right) }
@@ -492,7 +516,9 @@ struct CustomizePage: View {
 
     var body: some View {
         VStack(spacing: Self.gap) {
+            wow
             header("Cursor", "Preview", "play.fill", enabled: !Ollie.shared.state.busy) { p.previewCursor() }
+                .padding(.top, 12)
             HStack(spacing: Self.gap) {
                 pick("Speed", p.cursorSpeed, \.name) { p.cursorSpeed = $0 }
                 pick("Motion", p.cursorStyle, \.name) { p.cursorStyle = $0 }

@@ -113,6 +113,7 @@ enum YouTube {
     static func play(_ v: Video, chrome: Bool = false, background: Bool = false, full: Bool = false) -> (ok: Bool, note: String) {
         let browser = chrome ? "Google Chrome" : "Safari"
         let running = NSWorkspace.shared.runningApplications.contains { $0.localizedName == browser }
+        if !background { Wow.open(browser) }
         var how = "new tab"
         if running, let r = osa(reuseScript(browser: browser, url: v.url)), r.contains("reused") {
             how = "reused a YouTube tab"

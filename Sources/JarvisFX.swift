@@ -35,11 +35,13 @@ enum JarvisFX {
 
     /// A press on a known rectangle.
     static func target(_ rect: CGRect, label: String = "", force: Bool = false) {
+        if Wow.on, !force { Wow.press(rect); return }   // Wow Factor (Wow.swift) has its own version of each of these
         show(rect, radius: elementRadius(rect), force: force)
     }
 
     /// A click at a point: the element there is looked up over Accessibility for its outline (off the main thread).
     static func target(at p: CGPoint, label: String = "", force: Bool = false) {
+        if Wow.on, !force { Wow.press(at: p); return }
         axQ.async {
             if let r = elementAt(p) { show(r, radius: elementRadius(r), force: force) }
             else { show(CGRect(x: p.x - 20, y: p.y - 20, width: 40, height: 40), radius: 20, force: force) }
@@ -48,6 +50,11 @@ enum JarvisFX {
 
     /// An element Ollie is about to act on (press, focus, type).
     static func element(_ el: AXUIElement, kind: Kind = .target, label: String? = nil) {
+        if Wow.on {
+            if kind != .input { Wow.press(el) }
+            else if label != "NAVIGATE" { Wow.typing(el, keys: label?.hasPrefix("KEY ") ?? false) }   // a page opening lights its window
+            return
+        }
         axQ.async {
             guard let f = SmartClick.frame(el), f.width < 1600, f.height < 900 else { return }
             show(f, radius: elementRadius(f))
@@ -56,6 +63,7 @@ enum JarvisFX {
 
     /// Typing or keys into whatever has the keyboard (in `pid`'s app, else the front app).
     static func input(pid: pid_t? = nil, label: String = "", fallback: CGPoint? = nil, force: Bool = false) {
+        if Wow.on, !force { Wow.typing(pid: pid, keys: label.hasPrefix("KEY ")); return }
         axQ.async {
             let owner = pid ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
             if let owner {
@@ -74,6 +82,7 @@ enum JarvisFX {
     /// Something was pulled up: once its window is on screen and has stopped moving, outline the whole window.
     /// `name` = the app's name as running ("Safari", "Google Chrome", "Notes"), or give `pid`.
     static func launch(_ name: String = "", pid: pid_t? = nil, detail: String = "", force: Bool = false) {
+        if Wow.on, !force { Wow.open(name, pid: pid); return }
         axQ.async {
             let key = pid.map { "pid \($0)" } ?? name.lowercased()
             guard !key.isEmpty else { return }
@@ -131,6 +140,7 @@ enum JarvisFX {
     }
 
     static func handle(_ o: [String: Any]) {
+        if Wow.handle(o) { return }
         let kind = Kind(rawValue: o["kind"] as? String ?? "") ?? .target
         let label = (o["label"] as? String) ?? ""
         let pid = (o["pid"] as? NSNumber).map { pid_t($0.int32Value) }
@@ -141,7 +151,7 @@ enum JarvisFX {
         let force = (o["force"] as? Bool) == true
         switch kind {
         case .launch: launch(label, force: force)
-        case .input: input(pid: pid, fallback: p, force: force)
+        case .input: input(pid: pid, label: label, fallback: p, force: force)
         case .target: if let p { target(at: p, force: force) }
         }
     }
@@ -191,7 +201,7 @@ enum JarvisFX {
     }
 
     /// The element at a screen point that isn't Ollie's, when it's a sensible size.
-    private static func elementAt(_ p: CGPoint) -> CGRect? {
+    static func elementAt(_ p: CGPoint) -> CGRect? {
         let sys = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sys, 0.2)
         var el: AXUIElement?

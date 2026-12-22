@@ -12,7 +12,8 @@ import ScreenCaptureKit
 /// ScreenCaptureKit only hands over a frame when something changed, so a still screen sends nothing. Each frame is
 /// JPEG-encoded and written to that display's viewers as a 4-byte big-endian length + the JPEG bytes, on one long HTTP
 /// response (a 0 length = an error message). A viewer whose last frame hasn't gone out yet skips frames (a slow phone
-/// connection gets fewer frames, never a growing backlog). A new viewer gets the last frame at once. A display's stream
+/// connection gets fewer frames, never a growing backlog). While a Wow Factor effect plays there are twice as many
+/// (`lively`): at 8 a second, half a second of motion is four pictures. A new viewer gets the last frame at once. A display's stream
 /// stops when its last viewer leaves, and each viewing ends after 30 minutes (the phone reconnects).
 /// Monitors plugged in or out: the display list changes (PhoneLink tells the phones), viewers of a display that's gone
 /// are hung up (their reconnect lands on the main display), and a display whose size changed restarts at the new size.
@@ -34,6 +35,7 @@ final class PhoneScreen: NSObject, SCStreamOutput, SCStreamDelegate {
         var stream: SCStream?
         var starting = false
         var width = 1200, fps = 8
+        var config: SCStreamConfiguration?, pace = 0    // the frame rate it's at right now
         var size = CGSize.zero          // the display's size in points when the stream started
         var last: Data?
         init(_ d: CGDirectDisplayID) { display = d }
@@ -221,11 +223,36 @@ final class PhoneScreen: NSObject, SCStreamOutput, SCStreamDelegate {
         feeds[f.display] = nil
     }
 
+    // MARK: livelier while there's something to see
+
+    static let livelyFPS = 16
+    private var livelyUntil = Date.distantPast
+
+    /// More frames for the next `seconds`, each squeezed a bit more. Any thread; nothing happens when nobody watches.
+    func lively(_ seconds: Double = 1.8) {
+        q.async {
+            let until = Date() + seconds
+            guard until > self.livelyUntil else { return }
+            self.livelyUntil = until
+            for f in self.feeds.values { self.pace(f) }
+            self.q.asyncAfter(deadline: .now() + seconds + 0.05) { if Date() >= self.livelyUntil { for f in self.feeds.values { self.pace(f) } } }
+        }
+    }
+
+    private func pace(_ f: Feed) {
+        let want = Date() < livelyUntil ? max(f.fps, Self.livelyFPS) : f.fps
+        guard let s = f.stream, let cfg = f.config, f.pace != want else { return }
+        f.pace = want
+        cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(want))
+        s.updateConfiguration(cfg) { [weak self] e in if e != nil { self?.q.async { if f.pace == want { f.pace = 0 } } } }      // tried again the next time
+    }
+
     // MARK: capture (on q)
 
     private func stopStream(_ f: Feed) {
         guard let s = f.stream else { return }
         f.stream = nil
+        f.config = nil
         f.last = nil
         s.stopCapture { _ in }
         olog("phone screen: capture of display \(f.display) stopped")
@@ -274,7 +301,10 @@ final class PhoneScreen: NSObject, SCStreamOutput, SCStreamDelegate {
                 f.size = CGDisplayBounds(f.display).size
                 s.startCapture { e in
                     if let e { olog("phone screen: capture failed: \(e.localizedDescription)") }
-                    else { olog("phone screen: capturing display \(d.displayID) at \(cfg.width)x\(cfg.height), \(f.fps) fps") }
+                    else {
+                        olog("phone screen: capturing display \(d.displayID) at \(cfg.width)x\(cfg.height), \(f.fps) fps")
+                        self.q.async { if f.stream === s { f.config = cfg; f.pace = f.fps; self.pace(f) } }
+                    }
                 }
             }
         }
@@ -289,7 +319,7 @@ final class PhoneScreen: NSObject, SCStreamOutput, SCStreamDelegate {
         guard f.viewers.contains(where: { !$0.busy }) else { return }
         let img = CIImage(cvPixelBuffer: px)
         guard let jpeg = ci.jpegRepresentation(of: img, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                                 options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.55])
+                                                 options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: f.pace > f.fps ? 0.45 : 0.55])
         else { return }
         f.last = jpeg
         for v in f.viewers { send(jpeg, to: v, in: f) }

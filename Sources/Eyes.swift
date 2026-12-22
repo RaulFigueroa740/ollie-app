@@ -419,6 +419,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             olog("eyes: Chrome isn't installed")
             return
         }
+        Wow.open("Google Chrome")
         // `open -a` also brings up a window if Chrome is running with none.
         let pr = Process()
         pr.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -434,12 +435,14 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         for w in infos where (w[kCGWindowLayer as String] as? Int) == 0 {
             if let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me { pids.insert(pid) }
         }
-        var quit: [String] = []
-        for app in NSWorkspace.shared.runningApplications where pids.contains(app.processIdentifier) && app.activationPolicy == .regular {
-            if app.bundleIdentifier == "com.apple.finder" { app.hide(); continue }
-            if app.terminate() { quit.append(app.localizedName ?? "?") }
+        Wow.closing(Array(pids)) {
+            var quit: [String] = []
+            for app in NSWorkspace.shared.runningApplications where pids.contains(app.processIdentifier) && app.activationPolicy == .regular {
+                if app.bundleIdentifier == "com.apple.finder" { app.hide(); continue }
+                if app.terminate() { quit.append(app.localizedName ?? "?") }
+            }
+            olog("eyes: closed \(quit.joined(separator: ", "))")
         }
-        olog("eyes: closed \(quit.joined(separator: ", "))")
     }
 
     static func key(_ code: CGKeyCode, flags: CGEventFlags? = nil) {
@@ -524,6 +527,7 @@ final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         AXUIElementSetAttributeValue(t.app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
         DispatchQueue.main.async { NSRunningApplication(processIdentifier: t.pid)?.activate() }
         NotchDash.shared.go(dir)   // the notch panel tucks away and reappears with the switch
+        Wow.open(pid: t.pid)
         olog("eyes: window → \(t.name) \"\(t.title.prefix(40))\"")
     }
 

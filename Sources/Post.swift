@@ -272,6 +272,7 @@ enum Poster {
             nodes = snapshot()
             if texts(nodes, containing: site.sent) != nil || AXQ.find(nodes, site.media) == nil {
                 let secs = Int(Date().timeIntervalSince(started).rounded())
+                Wow.sent()
                 olog("post: \(site.name) posted (\(what)) in \(secs) s")
                 return "posted to \(site.name)" + (files.isEmpty ? "" : " with \(what)") + " in \(secs) s"
             }

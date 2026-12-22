@@ -63,6 +63,7 @@ final class BecomeOllie {
         NSApp.activate(ignoringOtherApps: true)
         focusWindowUnderMouse()
         hideCursor()
+        Wow.fly(to: Self.mouse())   // the orb goes to your hand
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self, self.isOn else { return }
             self.focusWindowUnderMouse()
@@ -105,6 +106,7 @@ final class BecomeOllie {
         model.hint = ""
         windows.forEach { $0.orderOut(nil) }
         windows = []
+        Wow.fly(from: Self.mouse())
         if reactivate, let prevApp, !prevApp.isTerminated { prevApp.activate() }
         prevApp = nil
         olog("become ollie: off")
@@ -225,6 +227,7 @@ final class BecomeOllie {
             onError?("I need Screen Recording permission to see that.")
             return
         }
+        Wow.look(rect: r)
         let c = CGPoint(x: r.midX, y: r.midY)
         guard let screen = NSScreen.screens.first(where: { Self.frameTL($0).contains(c) }) ?? NSScreen.main,
               let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else {

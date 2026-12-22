@@ -90,6 +90,7 @@ final class GameOverlay: NSObject, WKScriptMessageHandler {
             web?.loadHTMLString(ScreenShow.page(html), baseURL: Self.folder)
         }
         loaded = true
+        Wow.entrance()
         reveal()
         timerGen += 1
         let g = timerGen

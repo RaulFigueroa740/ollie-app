@@ -96,6 +96,7 @@ final class Welcome: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         w.setFrame(screen.frame, display: false)
         NSApp.activate(ignoringOtherApps: true)
         w.makeKeyAndOrderFront(nil)
+        Wow.entrance()
 
         // Ollie's mouth on the head moves while Ollie talks; once the question is asked, listen when it's done.
         var was = o.state

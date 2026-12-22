@@ -27,8 +27,10 @@ enum SmartClick {
 
     /// Move the brain's agent cursor (Cua's overlay, owned by cua_cursor_proxy.py) to a screen point (top-left
     /// global points). Fire and forget: the proxy reads one UDP datagram per move.
-    static func showCursor(at p: CGPoint) {
+    /// `rect`: the thing being clicked there, when it's known.
+    static func showCursor(at p: CGPoint, rect: CGRect? = nil) {
         moveOverlay(p)
+        if let rect, Wow.on { Wow.press(rect); return }
         JarvisFX.target(at: p)   // Jarvis theme: a target lock where Ollie clicks (visual only, returns at once)
     }
 
@@ -79,7 +81,8 @@ enum SmartClick {
     }
 
     /// The same for a screen point (a real-mouse click or drag): the overlay goes along with the pointer.
-    static func showCursorAsync(at p: CGPoint) { cursorQ.async { showCursor(at: p) } }
+    /// `press`: false = the pointer only passes there.
+    static func showCursorAsync(at p: CGPoint, press: Bool = true) { cursorQ.async { if press || !Wow.on { showCursor(at: p) } else { moveOverlay(p) } } }
 
     // MARK: Accessibility bits
 
@@ -429,7 +432,7 @@ enum SmartClick {
             }
             if batch, let why = Hands.batchStop(label) { return "error: " + why }
             if let why = Hands.powerRefusal(el, label, pid: run.processIdentifier) { return "error: " + why }
-            if let c = center { showCursor(at: c) }
+            if let c = center { showCursor(at: c, rect: frame(el)) }
             var tried: [String] = []
             /// Did it take? The window's pixels and the app's windows/focus, then the spot itself (looked at again).
             func took(_ b: Look, _ spot: Seek.Before?) -> String {
@@ -544,7 +547,7 @@ enum SmartClick {
                 if dry { return "would click the words \"\(want)\" seen on screen in \(name) at \(pt(c)) · found in \(ms())" }
                 let before = look(app, name, title: q["window"], target: target())
                 let spot = Seek.before(c, el: nil)
-                showCursor(at: c)
+                showCursor(at: c, rect: r.insetBy(dx: -8, dy: -5))
                 if let why = mouse(c, run: run, right: right, count: count, stay: stay) {
                     return "error: saw \"\(want)\" at \(pt(c)) but couldn't click it: \(why)"
                 }

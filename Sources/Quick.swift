@@ -144,6 +144,7 @@ enum Quick {
             remember(app: app)
             let cfg = NSWorkspace.OpenConfiguration()
             cfg.activates = true
+            Wow.open(name)   // the light leaves the orb now and meets the window when it's there
             NSWorkspace.shared.openApplication(at: app.url, configuration: cfg) { opened, err in
                 if err == nil { JarvisFX.launch(name, pid: opened?.processIdentifier) }   // Jarvis: outline its window
                 if err == nil, let display {
@@ -242,6 +243,7 @@ enum Quick {
                     AXUIElementCopyAttributeValue(el, "AXFullScreen" as CFString, &cur)
                     if (cur as? Bool) == on { return true }
                     if AXUIElementSetAttributeValue(el, "AXFullScreen" as CFString, (on ? kCFBooleanTrue : kCFBooleanFalse)!) == .success {
+                        if on { Wow.fullScreen(p) }
                         return true
                     }
                 }
@@ -457,11 +459,13 @@ enum Quick {
                     if AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeRef) == .success, let sr = sizeRef {
                         AXValueGetValue(sr as! AXValue, .cgSize, &size)
                     }
+                    let old = SmartClick.frame(el)
                     var fit = CGSize(width: min(size.width, r.width), height: min(size.height, r.height))
                     var origin = CGPoint(x: r.minX + (r.width - fit.width) / 2, y: r.minY + (r.height - fit.height) / 2)
                     if let pos = AXValueCreate(.cgPoint, &origin), AXUIElementSetAttributeValue(el, kAXPositionAttribute as CFString, pos) == .success {
                         if fit != size, let sz = AXValueCreate(.cgSize, &fit) { AXUIElementSetAttributeValue(el, kAXSizeAttribute as CFString, sz) }
                         NSRunningApplication(processIdentifier: p)?.activate()
+                        if let old { Wow.move(old, CGRect(origin: origin, size: fit)) }
                         return nil
                     }
                 }
@@ -487,7 +491,7 @@ enum Quick {
                           log: "quit \(name)") { done in
                 let apps = NSWorkspace.shared.runningApplications.filter { $0.bundleURL == app.url }
                 if apps.isEmpty { done("\(name) wasn't open."); return }
-                apps.forEach { $0.terminate() }
+                Wow.closing(apps.map(\.processIdentifier)) { apps.forEach { $0.terminate() } }
                 done(nil)
             }
         }
@@ -495,7 +499,8 @@ enum Quick {
             return Action(reply: pick(["Closed \(site.name).", "\(site.name)'s closed."]),
                           log: "closed the \(site.name) tabs") { done in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let n = closeTabs(prefixes: site.prefixes)
+                    var n = 0
+                    Wow.closingTab { n = closeTabs(prefixes: site.prefixes) }
                     DispatchQueue.main.async { done(n == 0 ? "\(site.name) wasn't open." : nil) }
                 }
             }
@@ -515,7 +520,8 @@ enum Quick {
             return Action(reply: pick(["Closed \(site.name).", "\(site.name)'s closed."]),
                           log: "closed the \(site.name) tabs") { done in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    let n = closeFrontTab(prefixes: site.prefixes) ? 1 : closeTabs(prefixes: site.prefixes)
+                    var n = 0
+                    Wow.closingTab { n = closeFrontTab(prefixes: site.prefixes) ? 1 : closeTabs(prefixes: site.prefixes) }
                     DispatchQueue.main.async { done(n == 0 ? "\(site.name) wasn't open." : nil) }
                 }
             }
@@ -595,6 +601,7 @@ enum Quick {
     private static func media(_ reply: String, _ log: String, key: Int, times: Int = 1, silent: Bool) -> Action {
         Action(reply: reply, log: log, silent: silent) { done in
             for _ in 0..<times { Eyes.mediaKey(key) }
+            if key <= 1 { Wow.volume() }
             done(nil)
         }
     }

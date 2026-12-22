@@ -583,6 +583,7 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// Play a rendered WAV: through the voice-processing engine when it's on (so the mic cancels it),
     /// otherwise with a plain AVAudioPlayer.
     private func playClip(_ wav: Data, gen: Int) -> Bool {
+        Wow.says(wav)   // the line under the notch swings with this clip
         if startEngine(), playThroughEngine, player.engine != nil,
            let pcm = Kokoro.pcm(fromWav: wav), let out = convertWhole(pcm) {
             usingFallback = false
@@ -611,6 +612,7 @@ final class VoiceIO: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         u.voice = voice
         u.rate = rate
         u.pitchMultiplier = 1.04
+        Wow.says(nil)
 
         // Start (or fall back) first, THEN check which output path we ended up with.
         let engineOK = startEngine()
@@ -1581,6 +1583,11 @@ final class AgentBridge {
     Your themes ("modes") are a setting too: "Christmas mode", "liquid glass", "Halloween theme" → \
     `curl -s 'localhost:8180/prefs?theme=christmas'` (mono = black and white, the default, aurora, christmas, glass = Liquid Glass, sunset, ocean, forest, \
     neon, halloween, midnight, candy, gold, yellow, jarvis = the Iron Man HUD look). They color your notch, orb and cards, and the iPhone app follows.
+    Wow Factor: one switch that makes everything you do on screen look stunning (light and motion on opening, clicking, \
+    typing, closing, cards, listening, finishing): "make everything look cooler", "turn on the wow factor" → `prefs?wowFactor=on`, \
+    "that's too much" → `prefs?wowFactor=off`. "Show me the wow factor", "show me everything it can do" → turn it on if it's \
+    off, then `curl -s 'localhost:8180/wow?demo=1'` plays every effect on their screen; say "Watch this.", never a list. \
+    Also in menu → Wow Factor, the notch's Settings page and the iPhone app.
     - SLEEP AND WAKE (the Mac's sleep settings: "turn sleep back on", "let my Mac sleep", "never sleep", "wake my Mac at 8 \
     tomorrow", "why isn't my computer sleeping?"). Changing these is allowed when asked; sleeping the Mac NOW, or \
     scheduling a sleep/shutdown/restart, still follows THE MAC ITSELF. Do it, don't send the user to Settings:
@@ -2480,6 +2487,7 @@ final class AgentBridge {
         Toolbox.prepare()
         var out = persona + "\n\n" + Toolbox.prompt()
         if let dial = Prefs.shared.personality.prompt { out += "\n\n" + dial }
+        if Prefs.shared.wowFactor { out += "\n\n" + Wow.prompt }
         let mem = Memory.read()
         if !mem.isEmpty {
             out += """
@@ -2943,6 +2951,7 @@ final class AgentBridge {
         let full = c["name"] as? String ?? ""
         let input = c["input"] as? [String: Any] ?? [:]
         if let id = c["id"] as? String { toolNames[id] = full }
+        Wow.tool(full, input)
         var name = full.replacingOccurrences(of: "mcp__cua-driver__", with: "")
         if full == "Bash", let cmd = input["command"] as? String {
             name = "Bash: " + cmd.replacingOccurrences(of: "\n", with: "; ").prefix(160)
@@ -2974,6 +2983,8 @@ final class AgentBridge {
             let nums = text[r].components(separatedBy: CharacterSet(charactersIn: "-0123456789.").inverted).compactMap(Double.init)
             if nums.count >= 2 { onCursor?(CGPoint(x: nums[0], y: nums[1])) }
         }
+        // send_message.py: "sent iMessage to Mom (+1…): 1 message"
+        if text.count < 400, text.range(of: #"^sent.* to .+: \d+ messages?$"#, options: .regularExpression) != nil { Wow.sent() }
         guard (c["is_error"] as? Bool) == true || text.hasPrefix("run_steps: step") || text.contains("rejected before running") else { return }
         let tool = (toolNames[c["tool_use_id"] as? String ?? ""] ?? "").replacingOccurrences(of: "mcp__cua-driver__", with: "")
         let line = tool + ": " + text.replacingOccurrences(of: "\n", with: " ").prefix(220)
@@ -3475,6 +3486,7 @@ final class Ollie: ObservableObject {
     @Published var fnReady = true     // Fn key watcher has permission
     @Published var holding = false    // Fn is held (or the orb was tapped): capturing your voice
     @Published var alwaysOn = false   // always listening (Fn + Control): no need to hold Fn (`AlwaysListen`)
+    @Published var showing: (state: OllieState, text: String)?   // the Wow Factor show is on: what it shows right now (WowShow)
     @Published var overheard = ""     // always listening: the last words judged not for Ollie (shown a few seconds)
     @Published var alwaysPaused = false   // always listening, but paused: you're using Ollie from your iPhone
     @Published var eyesOn = false     // Eyes: watching the camera for hand gestures
@@ -3588,7 +3600,7 @@ final class Ollie: ObservableObject {
     var display: OllieState {
         if state == .error { return .error }
         if holding || hearing { return .listening }
-        return state
+        return showing?.state ?? state
     }
 
     var onCompactChange: ((Bool) -> Void)?
@@ -3735,7 +3747,7 @@ final class Ollie: ObservableObject {
         if AlwaysListen.shared.isOn { AlwaysListen.shared.set(false, quietly: true); note("Stopped listening", icon: "mic.slash") }
         panelOpen = false
         io.cool()
-        if holding { holding = false; io.cancelCapture() }
+        if holding { holding = false; io.cancelCapture(); Wow.listened(heard: false, cancel: true) }
         hearing = false
         partial = ""
     }
@@ -3755,6 +3767,7 @@ final class Ollie: ObservableObject {
         if state == .error { state = .idle }
         partial = ""
         io.beginCapture()
+        Wow.listen()
         continuedOnDown = io.continuedHold
         if pendingBox != nil {
             boxVoice = true
@@ -3768,6 +3781,7 @@ final class Ollie: ObservableObject {
         guard holding else { return }
         holding = false
         Reporter.shared.pttActive = false
+        Wow.listened(heard: !partial.trimmed.isEmpty, cancel: cancel)
         if cancel {
             io.cancelCapture()
             hearing = false
@@ -3812,6 +3826,7 @@ final class Ollie: ObservableObject {
             if pendingBox != nil, boxVoice { send("") }
             return
         }
+        WowShow.shared.end()   // whatever you say next, the show is over
         if !textedNow, WhisperMode.shared.handle(text, norm: norm) { return }   // whisper mode: just type what was said (not a text)
         // Known speech-to-text slips ("Clothes, curl" = close Chrome, "claw mode", "PullupX"): fixed once, here.
         let fixed = Hearing.fix(text, answering: lastAnswer.hasSuffix("?"))
@@ -3862,6 +3877,23 @@ final class Ollie: ObservableObject {
         if Self.eyesOffPhrases.contains(norm) { setEyes(false); return }
         if Self.eyesCalibratePhrases.contains(norm) { Eyes.shared.calibrate(); return }
         if Self.eyesPracticePhrases.contains(norm) { Eyes.shared.practice(); return }
+        if let said = Wow.spoken(norm) {   // "wow factor", "wow factor off", "show me what the wow factor does"
+            let was = Prefs.shared.wowFactor, on = said == .on
+            if said == .show {
+                if !was { Wow.set(true, show: false); Prefs.shared.wowFactor = true }   // without its short demo: all of it comes now
+                quick(text, Quick.Action(reply: was ? "Watch this." : "Wow Factor's on. Watch this.",
+                                         log: "played every Wow Factor effect on screen, one after the other (\(Int(WowShow.length)) s)") { done in
+                    WowShow.shared.start(after: was ? 1 : 1.6)
+                    done(nil)
+                }, beside: agent.isRunning)
+                return
+            }
+            Prefs.shared.wowFactor = on
+            if on, was { Wow.demo() }   // said again: a glimpse of it
+            let line = on ? (was ? "It's already on. Watch." : "Wow Factor on.") : (was ? "Wow Factor off." : "Wow Factor's already off.")
+            if agent.isRunning { sayAside(line) } else { announce(line) }
+            return
+        }
         if let th = Theme.spoken(norm) {
             withAnimation(.easeInOut(duration: 0.35)) { ThemeStore.shared.theme = th }
             add(ChatItem(kind: .ollie, text: "\(th.name) theme on."))
@@ -4455,6 +4487,7 @@ final class Ollie: ObservableObject {
     }()
 
     func stop() {
+        Wow.stop()   // everything on screen goes dark at once
         clearBox()
         steerWatch?.invalidate()
         DispatchQueue.global().async { Play.shared.stop("the user said stop") }   // lets go of any game keys
@@ -4621,6 +4654,7 @@ final class Ollie: ObservableObject {
             lastAction = label
             didWork = true
             state = .working
+            Wow.step()
         case .steered(let words, let newTurn):
             // What you said mid-task reached the model. Said just as the last reply ended, it's a turn of its own.
             olog("steer taken\(newTurn ? " (as the next turn)" : ""): \(words.prefix(80))")
@@ -4786,6 +4820,7 @@ final class Ollie: ObservableObject {
     private func fail(_ msg: String) {
         add(ChatItem(kind: .system, text: msg, icon: "exclamationmark.triangle.fill"))
         state = .error
+        Wow.fail()
         errorReset?.cancel()
         let w = DispatchWorkItem { [weak self] in
             if self?.state == .error { self?.state = .idle }
@@ -5014,6 +5049,7 @@ struct NotchView: View {
     /// The line under the notch, with a small symbol in front for the modes.
     var line: (symbol: String?, text: String) {
         let k = TalkKey.current.name
+        if let s = o.showing { return (nil, s.text) }
         switch o.display {
         case .listening: return (nil, o.partial.isEmpty ? (o.holding ? "Listening…" : "Got it…") : o.partial)
         case .thinking: return (nil, "Thinking…")
@@ -5034,7 +5070,7 @@ struct NotchView: View {
 
     /// Idle with nothing else to say: the orb slides down into the line and plays there (`IdleBuddy`).
     var buddyOut: Bool {
-        prefs.idleBuddy && !whisperMode.isOn && !o.alwaysOn && o.display == .idle && o.fnReady && !o.notchChat && !(o.eyesOn && !o.eyesHint.isEmpty)
+        prefs.idleBuddy && !whisperMode.isOn && !o.alwaysOn && o.display == .idle && o.showing == nil && o.fnReady && !o.notchChat && !(o.eyesOn && !o.eyesHint.isEmpty)
     }
 
     var body: some View {
@@ -5051,7 +5087,7 @@ struct NotchView: View {
                 .help("Tap to talk, tap again to send")
                 Spacer(minLength: 0).frame(width: Notch.width)
                 ZStack {
-                    if o.state.busy || o.state == .speaking {
+                    if o.state.busy || o.state == .speaking || o.showing != nil {
                         Button { o.stop() } label: {
                             Image(systemName: "stop.fill").font(.system(size: 8.5, weight: .bold)).frame(width: 22, height: 22)
                         }
@@ -5061,7 +5097,7 @@ struct NotchView: View {
                         NotchBars(state: o.display, level: o.level).transition(.opacity)
                     }
                 }
-                .animation(Ink.settle, value: o.state.busy || o.state == .speaking)
+                .animation(Ink.settle, value: o.state.busy || o.state == .speaking || o.showing != nil)
                 .frame(width: NotchView.sideWidth)
             }
             .frame(height: Notch.height)
@@ -5245,9 +5281,11 @@ struct RootView: View {
         GeometryReader { g in
             ZStack {
                 NotchView().modifier(NotchReveal(revealed: o.revealed))
-                Shockwave(trigger: o.burst,
-                          origin: OrbAnchor.full(g.size),
-                          colors: o.display.palette)
+                if !Wow.on {   // Wow Factor has its own entrance (`Wow.appear`)
+                    Shockwave(trigger: o.burst,
+                              origin: OrbAnchor.full(g.size),
+                              colors: o.display.palette)
+                }
             }
         }
         .preferredColorScheme(.dark)
@@ -6051,7 +6089,7 @@ private struct ShowGlass: View {
 struct PlainCardView: View {
     let spec: ScreenSpec
     @ObservedObject var st: ShowState
-    @State private var on = false
+    @State private var on = Wow.on   // Wow Factor brings the whole card in itself (`Wow.arrive`)
     static let width: CGFloat = 420
     static let maxRows = 12
 
@@ -6100,7 +6138,7 @@ struct PlainCardView: View {
 struct ShowCardView: View {
     let spec: ScreenSpec
     @ObservedObject var st: ShowState
-    @State private var on = false
+    @State private var on = Wow.on
     @State private var drain = false
     static let width: CGFloat = 440
     static let maxRows = 12
@@ -6177,6 +6215,7 @@ final class ScreenShow {
     private var fx: NSWindow?
     private var st = ShowState()
     private var gen = 0
+    private var inset: CGFloat = 30   // the room the card's window keeps around it
 
     func show(_ spec: ScreenSpec) {
         gen += 1
@@ -6200,7 +6239,8 @@ final class ScreenShow {
             p.contentView = host
             let o = origin(for: spec.position, size: size, in: vis)
             p.setFrame(NSRect(origin: o, size: size), display: true)
-            p.orderFrontRegardless()
+            inset = spec.themed ? 40 : 30
+            Wow.arrive(p, room: .all(inset), radius: spec.themed ? 22 : Ink.rCard) { p.orderFrontRegardless() }
             focus = CGPoint(x: o.x + size.width / 2 - screen.frame.minX, y: screen.frame.maxY - (o.y + size.height / 2))
         } else {
             content?.orderOut(nil)
@@ -6354,6 +6394,9 @@ final class ScreenShow {
         hideDrawing()
         gen += 1
         let g = gen
+        if let p = content {   // Wow Factor: the card comes apart into light
+            Wow.leave(p, room: .all(inset)) { [weak self] in if self?.gen == g { p.orderOut(nil) } }
+        }
         st.out = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self, self.gen == g else { return }
@@ -6830,6 +6873,9 @@ final class ScreenServer {
         case "/fx":
             // Jarvis action effects (Sources/JarvisFX.swift); for testing.
             text = JarvisFX.http(Self.query(path))
+        case "/wow":
+            // Wow Factor (Sources/Wow.swift): its state, on/off, the demo, or one effect by hand for testing.
+            text = Wow.http(Self.query(path))
         case "/done":
             // The "task done" orb ring under the notch; for testing.
             DoneRing.shared.pop()
@@ -7120,6 +7166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         Journal.shared.startDaily()
         ClaudeJobs.shared.startScout()   // any Claude chat that asks something gets said
         Kokoro.shared.warmUp()
+        Wow.start()   // the Wow Factor setting (Wow.swift)
         showAnimated()
         Welcome.shared.watch()   // once a day: the 3D head + today's to-do list, until you say "ready"
         // Being opened gives Ollie the keyboard, though the app you were in still looks like the front one: give it back
@@ -7204,6 +7251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     /// It stays centered on the notch and hangs from the top edge.
     func fitNotch(open: Bool, chat: Bool) {
         guard panel != nil else { return }
+        Wow.panelMoves(settles: 0.6)
         func resize(_ w: CGFloat, _ h: CGFloat) {
             let f = panel.frame
             guard abs(f.height - h) > 0.5 || abs(f.width - w) > 0.5 else { return }
@@ -7224,6 +7272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let f = Notch.screen.frame
         let w = min(fullSize.width, f.width), h = min(NotchView.height(open: false, chat: Ollie.shared.notchChat), f.height)
         panel.setFrame(NSRect(x: f.midX - w / 2, y: f.maxY - h, width: w, height: h), display: false)
+        Wow.place()
     }
 
     func showAnimated() {
@@ -7238,6 +7287,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         DispatchQueue.main.async {
             withAnimation(.spring(response: 0.5, dampingFraction: 0.84)) { o.revealed = true }
             o.burst += 1
+            Wow.appear()
             if Prefs.shared.openPop { NSSound(named: "Pop")?.play() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { o.panelShown() }
         }
@@ -7521,6 +7571,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: "Settings"))
+        pref("Wow Factor", "wowFactor", "toggle", on: pf.wowFactor, in: menu)
+        dress(menu.items.last, "wand.and.rays", nil, "Light and motion on everything Ollie does. Say “wow factor”")
         sub("Model", "cpu", speedMenu, modelNow)
         var voiceNow = current.flatMap { id in VoiceIO.choices.first { $0.identifier == id }?.name }
         if case .kokoro(let id) = sel { voiceNow = Kokoro.voices.first { $0.0 == id }?.1 }
@@ -7693,6 +7745,8 @@ if CommandLine.arguments.contains("--hearing-test") { exit(Hearing.selfTest(hist
 if CommandLine.arguments.contains("--claude-control-test") { exit(ClaudeControl.selfTest() ? 0 : 1) }
 if CommandLine.arguments.contains("--hands-test") { exit(Hands.selfTest() ? 0 : 1) }
 if CommandLine.arguments.contains("--multitask-test") { exit(Multitask.selfTest() ? 0 : 1) }
+// `Ollie --wow-test`: Wow Factor's voice phrases, and that its shaders build here.
+if CommandLine.arguments.contains("--wow-test") { exit(Wow.selfTest() ? 0 : 1) }
 if CommandLine.arguments.contains("--questions-test") { exit(Questions.selfTest() ? 0 : 1) }
 // `Ollie --youtube-test [--online]` ("play X on YouTube" matching; --online runs one real search), `--page-test` (/page's text helpers).
 if CommandLine.arguments.contains("--youtube-test") { exit(YouTube.selfTest(online: CommandLine.arguments.contains("--online")) ? 0 : 1) }

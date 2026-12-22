@@ -90,6 +90,7 @@ final class ClaudeCard {
     func hide() {
         hideAt = nil
         guard model.shown else { return }
+        if let p = panel { Wow.leave(p, room: Self.room) { [weak self] in if self?.model.shown == false { p.orderOut(nil) } } }
         withAnimation(.easeIn(duration: 0.18)) { model.shown = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in
             guard let self, !self.model.shown else { return }
@@ -118,9 +119,16 @@ final class ClaudeCard {
         let p = panel ?? make()
         panel = p
         if !model.shown || !p.isVisible {
-            p.alphaValue = 1
-            p.orderFrontRegardless()
-            DispatchQueue.main.async { withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { self.model.shown = true } }
+            if Wow.on {   // put together from light, where `fit` (which runs a moment later) puts it
+                p.alphaValue = 0
+                model.shown = true
+                p.orderFrontRegardless()
+                DispatchQueue.main.async { DispatchQueue.main.async { Wow.arrive(p, room: Self.room) {} } }
+            } else {
+                p.alphaValue = 1
+                p.orderFrontRegardless()
+                DispatchQueue.main.async { withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { self.model.shown = true } }
+            }
         }
         fit()
         if timer == nil {
@@ -135,6 +143,9 @@ final class ClaudeCard {
     }
 
     func setHovering(_ on: Bool) { hovering = on }
+
+    /// Around the card, for its shadow.
+    static let room = NSEdgeInsets(top: 6, left: 12, bottom: 22, right: 12)
 
     /// Size the window to its content, pinned to the top right of the screen.
     func fit() {
@@ -209,7 +220,7 @@ struct ClaudeCardView: View {
                     .frame(width: ClaudeCard.width)
                     .clipShape(RoundedRectangle(cornerRadius: Ink.rCard, style: .continuous))
                     .inkCard()
-                    .padding(EdgeInsets(top: 6, leading: 12, bottom: 22, trailing: 12))
+                    .padding(EdgeInsets(top: ClaudeCard.room.top, leading: ClaudeCard.room.left, bottom: ClaudeCard.room.bottom, trailing: ClaudeCard.room.right))
                     .opacity(still || m.shown ? 1 : 0)
                     .offset(x: still || m.shown ? 0 : 24)
                     .onHover { card?.setHovering($0) }
