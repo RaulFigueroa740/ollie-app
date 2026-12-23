@@ -3,3 +3,42 @@ build/
 .claude/settings.local.json
 ios/**/xcuserdata/
 ios/build/
+
+# Secrets and personal data: never commit these.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.mobileprovision
+secrets/
+credentials*.json
+phone.json
+# Ollie's runtime data lives in ~/Library/Application Support/Ollie; keep any copies of it out of git.
+memory.md
+memory.md.bak
+history.jsonl
+questions.json
+watchers.json
+gestures.json
+gestures-recording.json
+said.txt
+shots/
+boxes/
+tasks/
+# The 3D head is made from a photo of a real face.
+Resources/avatar/face.png
+Resources/avatar/mesh.json
+Resources/avatar/photo.*
+# Models and built binaries (downloaded or built locally).
+*.onnx
+*.bin
+whisper/
+kokoro/
+# Recordings and videos Ollie makes.
+*.mp4
+*.mov
+*.wav
+# Owner-only notes and the private export kit.
+*.local.*
+publish/
